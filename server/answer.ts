@@ -41,23 +41,27 @@ async function sendOnce(key, whenBusy, send) {
   try { return { status: await send() } } catch { return { status: 'failed' } } finally { going.delete(key) }
 }
 
+// Codex names the call in "itemId" and keys the answer by header. Paseo sends the first option when nothing
+// matches, so both must be exactly what was shown
+const callOf = (need, request) => need.tool === 'codex' ? request.metadata?.itemId : request.metadata?.toolUseId
 async function sendOption(agent, need, option) {
-  const label = need.options[option]
+  const isCodex = need.tool === 'codex', label = need.options[option]
   if (label === undefined) return 'refused'
   const matches = (agent.pendingPermissions || []).filter(request => {
     const questions = request.input?.questions, q = questions?.[0]
     if (request.kind !== 'question' || questions?.length !== 1 || q.multiSelect || mask(plainWords(q.question)) !== need.text) return false
     // The label sent is the permission's own, and it must read as the one that was clicked
     const real = q.options?.[option]?.label
+    if (isCodex && (!q.header || clip(mask(q.header), 300) !== need.context)) return false
     return !!real && clip(mask(real), 120) === label
   })
   if (!matches.length) return 'gone'
   // Two questions can read the same, so the call that asked decides; words alone only when there is no doubt
-  const call = need.id.split(':').at(-1), isUnnamed = matches.length === 1 && !matches[0].metadata?.toolUseId
-  const request = matches.find(r => r.metadata?.toolUseId === call) || (isUnnamed ? matches[0] : null)
+  const call = need.id.split(':').at(-1), isUnnamed = !isCodex && matches.length === 1 && !matches[0].metadata?.toolUseId
+  const request = matches.find(r => callOf(need, r) === call) || (isUnnamed ? matches[0] : null)
   if (!request) return 'refused'
   const [q] = request.input.questions
-  return deliver(() => agent.respondToPermission({ requestId: request.id, response: { behavior: 'allow', updatedInput: { answers: { [q.question]: q.options[option].label } } } }))
+  return deliver(() => agent.respondToPermission({ requestId: request.id, response: { behavior: 'allow', updatedInput: { answers: { [isCodex ? q.header : q.question]: q.options[option].label } } } }))
 }
 async function sendText(agent, text) {
   if (/^(running|initializing)$/.test(agent.status) || agent.pendingPermissions?.length) return 'busy'

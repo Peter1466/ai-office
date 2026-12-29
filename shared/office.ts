@@ -17,6 +17,7 @@ const place = z.object({ app: z.string(), folder: z.string() });
 
 // Something only you can answer; agentId is the Paseo chat to open, empty when the session has none
 const need = z.object({
+  tool: z.enum(["claude", "codex"]).default("claude"),
   id: z.string(), person: z.string(), agentId: z.string(), who: z.string(), session: z.string(),
   kind: z.enum(["question", "plan", "permission", "reply", "background"]),
   text: z.string(), context: z.string(), options: z.array(z.string()), at: z.number(),
@@ -65,6 +66,7 @@ export const officeRpc = defineRpc({
     sessions: z.array(z.object({ id: z.string(), name: z.string(), project: z.string() })),
     people: z.array(z.object({
       id: z.string(), lead: z.boolean(), name: z.string(), role: z.string(), task: z.string(),
+      tool: z.enum(["claude", "codex"]).default("claude"),
       // Whose team, so a teammate keeps their place while the lead is away
       session: z.string().default(""),
       status: z.enum(["working", "thinking", "waiting", "idle", "done"]),
@@ -76,7 +78,9 @@ export const officeRpc = defineRpc({
       proof: proof.nullable().default(null), canAskCheck: z.boolean().default(false), context: context.nullable().default(null),
       files: z.array(file).default([]), fileCount: z.number().default(0),
       // The turn is over, but a command it started in the background still runs
-      isShellRunning: z.boolean().default(false), place: place.nullable().default(null),
+      isShellRunning: z.boolean().default(false),
+      // Codex only: it may be waiting for an approval, which its log never says; or its log is in a shape not read yet
+      isMaybeWaiting: z.boolean().default(false), isUnreadable: z.boolean().default(false), place: place.nullable().default(null),
     })),
   }),
 });
