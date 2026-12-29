@@ -27,6 +27,7 @@ const asked = pruneOld(loadKept('asked'), Date.now())
 
 const dismissed = pruneOld(loadKept('dismissed'), Date.now(), DISMISSED_KEPT)
 export const isDismissed = need => dismissed.has(need.id)
+export const dismissedAt = need => dismissed.get(need.id)
 
 const editKey = p => `${p.id}:${p.proof?.editedAt}`
 export const hasAskedCheck = p => asked.has(editKey(p))

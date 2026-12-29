@@ -2619,11 +2619,22 @@ test('a pull request GitHub stops answering about is kept, and marked old', need
 })
 
 const QUESTIONLESS = 'Let me know which option you prefer.'
+function startedAt(s, minutes) {
+  const file = path.join(process.env.CLAUDE_CONFIG_DIR, 'sessions', s.id + '.json')
+  write(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), startedAt: Date.now() - minutes * MINUTE }))
+}
+// A dated after now, so it follows anything the test did a moment ago
+const later = (text, type = said) => ({ ...type(text), timestamp: new Date(Date.now() + 1000).toISOString() })
 const notification = () => ({ type: 'user', timestamp: ago(2), origin: { kind: 'task-notification' }, promptSource: 'system', message: { role: 'user', content: '<task-notification>done</task-notification>' } })
 const readReady = s => officeRpc.output.parse(officeState('all')).ready.filter(r => r.person === s.id)
 // An answer is listed only once the whole log has been read
 async function untilRead(s) {
   await until(s, r => r.people.filter(p => p.id === s.id).every(p => p.tokens))
+  return readReady(s)
+}
+// The whole log is read again a few seconds after it grew
+async function untilReady(s) {
+  for (let i = 0; i < 400 && !readReady(s).length; i++) await sleep(20)
   return readReady(s)
 }
 
@@ -2636,11 +2647,11 @@ test('a finished answer is ready to look at until you write again, and never cou
   assert.equal(countNeeds().needs, before)
   assert.match(officeSummary(s.id).text, /Ready to look at \(1\)\n- Lead/)
   s.add(notification())
-  assert.equal(readReady(s)[0]?.id, ready.id, 'a notification is not you')
+  assert.equal((await untilReady(s))[0]?.id, ready.id, 'a notification is not you')
   s.add(asked('The second one', { ago: 1 }))
   assert.deepEqual(readReady(s), [])
   s.add(said('Took the second.', { ago: 0 }))
-  assert.equal((await untilRead(s))[0]?.text, 'Took the second.')
+  assert.equal((await untilReady(s))[0]?.text, 'Took the second.')
 })
 
 test('an answer marked as looked at stays away after a reload', async () => {
@@ -2658,6 +2669,7 @@ test('a dismissed reply does not come back as ready, and a day-old answer is old
   configure(BASE)
   const s = replyAsked('Should I open the pull request?'), old = makeSession([asked('Start', { ago: 26 * 60 }), said(QUESTIONLESS, { ago: 25 * 60 })])
   const gone = makeSession([asked('Start', { ago: 9 * 24 * 60 }), said(QUESTIONLESS, { ago: 8 * 24 * 60 })])
+  for (const chat of [old, gone]) startedAt(chat, 30 * 24 * 60)
   assert.deepEqual(await untilRead(s), [], 'a need is not also ready')
   assert.equal(dismiss({ needId: needOf(s.id).id }).status, 'sent')
   assert.deepEqual(readReady(s), [])
@@ -2816,3 +2828,51 @@ test('check setup reads the Codex chats, and a missing codex command is no probl
   assert.match((await setupRows()).codex.found, /codex 9\.8\.7 is installed/)
   fs.rmSync(path.join(HOME, 'codex-bin', 'codex'))
 }))
+
+test('a lead is not ready while a teammate is quietly thinking', async () => {
+  configure(BASE)
+  const s = makeSession([asked('Start'), said(QUESTIONLESS)], { team: { slow: { rows: [said('Looking into it.', { ago: 5 })] } } })
+  const file = path.join(process.env.CLAUDE_CONFIG_DIR, 'projects', '-tmp-demo', s.id, 'subagents', 'agent-slow.jsonl'), quiet = new Date(Date.now() - 5 * MINUTE)
+  fs.utimesSync(file, quiet, quiet)
+  assert.deepEqual(await untilRead(s), [])
+})
+
+test('a dismissed reply hides itself, not the answers after it', async () => {
+  configure(BASE)
+  const s = replyAsked('Should I open the pull request?')
+  assert.equal(dismiss({ needId: needOf(s.id).id }).status, 'sent')
+  s.add(notification(), said('The job finished.', { ago: 1 }))
+  assert.deepEqual((await untilReady(s)).map(r => r.text), ['The job finished.'])
+})
+
+test('a dismissed background job hides only the answers from before', async () => {
+  configure(BASE)
+  const s = makeSession([asked('Start'), said(QUESTIONLESS, { ago: 10 })])
+  const state = path.join(process.env.CLAUDE_CONFIG_DIR, 'jobs', 'laterjob', 'state.json')
+  write(state, JSON.stringify({ state: 'blocked', needs: 'Which one then?', sessionId: s.id, updatedAt: ago(5) }))
+  try {
+    assert.deepEqual(await untilRead(s), [])
+    const job = officeState('all').needs.find(n => n.person === 'job:laterjob')
+    assert.equal(dismiss({ needId: job.id }).status, 'sent')
+    assert.deepEqual(await untilRead(s), [])
+    s.add(notification(), later('Finished after all.'))
+    assert.deepEqual((await untilReady(s)).map(r => r.text), ['Finished after all.'])
+  } finally { fs.rmSync(path.dirname(state), { recursive: true }) }
+})
+
+test('an answer from before a terminal chat was resumed is not ready; in Paseo it can be', async () => {
+  configure(BASE)
+  const rows = () => [asked('Start', { ago: 130 }), said(QUESTIONLESS, { ago: 120 })]
+  const outside = makeSession(rows()), inside = makeSession(rows())
+  inPaseo(inside)
+  assert.equal((await untilRead(inside)).length, 1)
+  assert.deepEqual(await untilRead(outside), [])
+})
+
+test('an answer waits until the whole log is read as far, so a new background command does not flash', async () => {
+  configure(BASE)
+  const s = makeSession([asked('Start'), said(QUESTIONLESS)])
+  assert.equal((await untilRead(s)).length, 1)
+  s.add(...inBackground('bg-flash'), said('Started it.', { ago: 0 }))
+  assert.deepEqual(readReady(s), [])
+})
