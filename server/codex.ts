@@ -143,7 +143,8 @@ const diffLines = (diff, mark) => String(diff || '').split('\n').filter(l => l[0
 
 // One per log: it remembers the model and folder that later lines leave out
 export function createReader() {
-  let model = '', folder = ''
+  // Only a chat set to ask the person can be waiting on them
+  let model = '', folder = '', isAskingPerson = true
   const questions = new Set()
   // Every turn this can read ends items; one that ended without any, or a line of an unknown kind, is another format
   let hasItem = false, isStrange = false
@@ -157,7 +158,11 @@ export function createReader() {
       { ...said([{ type: 'tool_use', id, name, input }]), timestamp: at(item.started_at_ms), cwd: asFolder(p.item.cwd) || folder },
       { type: 'user', timestamp: at(item.completed_at_ms), cwd: asFolder(p.item.cwd) || folder, message: { content: [{ type: 'tool_result', tool_use_id: id, content: output, is_error: isError }] } },
     ]
-    if (row.type === 'turn_context') { model = p.model || model; folder = asFolder(p.cwd) || folder; return [said([])] }
+    if (row.type === 'turn_context') {
+      model = p.model || model; folder = asFolder(p.cwd) || folder
+      isAskingPerson = (p.approvals_reviewer || 'user') === 'user' && p.approval_policy !== 'never'
+      return [said([])]
+    }
     if (row.type === 'response_item') {
       // Commands run inside a script or a call that is logged before they are, so it stands for them meanwhile
       if (p.type === 'function_call' && p.name === 'request_user_input') {
@@ -165,7 +170,7 @@ export function createReader() {
         return [said([{ type: 'tool_use', id: p.call_id, name: 'AskUserQuestion', input: parse(p.arguments) }])]
       }
       if (p.type === 'custom_tool_call' || p.type === 'function_call') {
-        const escalation = readEscalation(String(p.input ?? p.arguments ?? ''))
+        const escalation = isAskingPerson && readEscalation(String(p.input ?? p.arguments ?? ''))
         const step = STEPS[p.name] || { name: 'Bash', kind: 'terminal', text: p.name === 'exec' ? 'Running a script' : 'Running a command' }
         return [{ type: 'step-started', timestamp, id: p.call_id, ...step, ...(escalation && { isEscalated: true, command: escalation.command }) }]
       }

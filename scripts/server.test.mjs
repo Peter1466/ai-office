@@ -1636,6 +1636,7 @@ test('a Codex call asking to leave the sandbox is only a maybe outside Paseo, an
   inPaseo(inside, { requiresAttention: true, attentionReason: 'permission' })
   const person = (r, s) => r.people.find(p => p.id === s.id)
   const state = await untilCodex(r => [outside, inside, plain].every(s => person(r, s)?.now))
+  // Paseo has not been asked here, so its chat is as much a maybe as the other
   assert.deepEqual([outside, inside, plain].map(s => person(state, s).isMaybeWaiting), [true, false, false])
   assert.deepEqual([person(state, outside).status, person(state, outside).blocker], ['working', null])
   assert.equal(person(state, outside).place.folder, 'demo-codex')
@@ -1692,6 +1693,64 @@ test('a Codex question outside Paseo is announced as Codex', () => withCodex(asy
   assert.deepEqual(sent.map(n => n.body), ['A Codex chat has a question'])
   stopNotify()
   configure(BASE)
+}))
+
+const escalatedCall = (id, minutes = 1) => codexRow('response_item', { type: 'custom_tool_call', name: 'exec', call_id: id, input: 'tools.exec_command({cmd:"touch /tmp/demo-out",sandbox_permissions:"require_escalated"});' }, minutes)
+const approval = { id: 'permission-exec-1', kind: 'tool', name: 'CodexBash', title: 'Run command: touch', description: 'May I write outside? API_KEY=abcd1234SECRETVALUE', input: { command: 'touch /tmp/demo-out' } }
+// A daemon that answers for every agent with what the test says it holds
+function fakeDaemon(state) {
+  return { agents: { ref: () => ({ get pendingPermissions() { return state.pending }, refresh: async () => { state.asked++; if (state.isDown) throw new Error('down') } }) } }
+}
+
+test('an approval a Codex chat waits on in Paseo comes from the daemon, not from its record', () => withCodex(async () => {
+  configure(BASE)
+  const { watchPaseo } = await load('approvals.ts')
+  const person = (r, s) => r.people.find(p => p.id === s.id), needsFor = (r, s) => r.needs.filter(n => n.person === s.id)
+  const open = async (daemon, rows = [escalatedCall('a1')]) => {
+    watchPaseo(fakeDaemon(daemon))
+    const s = makeThread([...prompted('Start'), ...rows])
+    inPaseo(s)
+    await untilCodex(r => person(r, s)?.now)
+    return s
+  }
+  try {
+    const waiting = { pending: [approval], asked: 0 }, s = await open(waiting)
+    const state = await untilCodex(r => needsFor(r, s).length)
+    const [need] = needsFor(state, s)
+    assert.deepEqual([need.kind, need.tool, need.answer, need.context, need.isOther, need.agentId], ['permission', 'codex', 'none', 'touch /tmp/demo-out', false, 'agent-' + s.id])
+    assert.match(need.text, /May I write outside/)
+    assert.doesNotMatch(need.text, /SECRETVALUE/)
+    assert.deepEqual([person(state, s).status, person(state, s).blocker.kind, person(state, s).isMaybeWaiting], ['waiting', 'you', false])
+    for (let i = 0; i < 5; i++) codexRead()
+    assert.equal(waiting.asked, 1, 'asked at most every few seconds')
+    // Once the call has its result, nothing is pending and the need goes
+    s.add(codexRow('response_item', { type: 'custom_tool_call_output', call_id: 'a1', output: [] }, 0))
+    waiting.pending = []
+    assert.equal(needsFor(await untilCodex(r => person(r, s).status !== 'waiting'), s).length, 0)
+
+    const approved = { pending: [], asked: 0 }, t = await open(approved)
+    const running = await untilCodex(r => approved.asked && !person(r, t).isMaybeWaiting)
+    assert.deepEqual([person(running, t).isMaybeWaiting, needsFor(running, t).length, person(running, t).status], [false, 0, 'working'])
+
+    const down = { pending: [approval], asked: 0, isDown: true }, u = await open(down)
+    const unsure = await untilCodex(() => down.asked)
+    assert.deepEqual([person(unsure, u).isMaybeWaiting, needsFor(unsure, u).length], [true, 0])
+
+    // A change to files asks too, without the words "require_escalated" in the log
+    const patch = { pending: [{ id: 'permission-patch', kind: 'tool', title: 'Apply a change' }], asked: 0 }
+    const v = await open(patch, [codexRow('response_item', { type: 'custom_tool_call', name: 'exec', call_id: 'p1', input: 'tools.apply_patch("x")' })])
+    assert.equal(needsFor(await untilCodex(r => needsFor(r, v).length), v)[0]?.text, 'Apply a change')
+  } finally { watchPaseo(null) }
+}))
+
+test('a Codex chat that does not ask the person is never waiting on them', () => withCodex(async () => {
+  configure(BASE)
+  const context = extra => codexRow('turn_context', { model: 'gpt-6-astra', ...extra }, 2)
+  const auto = makeThread([...prompted('Start'), context({ approvals_reviewer: 'auto_review' }), escalatedCall('b1')])
+  const never = makeThread([...prompted('Start'), context({ approval_policy: 'never' }), escalatedCall('b2')])
+  const asks = makeThread([...prompted('Start'), context({ approvals_reviewer: 'user', approval_policy: 'on-request' }), escalatedCall('b3')])
+  const state = await untilCodex(r => [auto, never, asks].every(s => r.people.find(p => p.id === s.id)?.now))
+  assert.deepEqual([auto, never, asks].map(s => state.people.find(p => p.id === s.id).isMaybeWaiting), [false, false, true])
 }))
 
 test('a send that may have arrived is not offered again', async () => {

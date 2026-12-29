@@ -5,6 +5,7 @@ import path from 'node:path'
 import os from 'node:os'
 import { createHash } from 'node:crypto'
 import { hasAskedCheck, isDismissed } from './answer.ts'
+import { readPending } from './approvals.ts'
 import { CLAUDE, listCrew, liveSessions as claudeSessions, readJson, sessionFile } from './claude.ts'
 import { liveSessions as codexSessions } from './codex.ts'
 import { blockerOf, isHeld, needsOf, warningsOf, OLD_AFTER } from './attention.ts'
@@ -200,6 +201,14 @@ function jobNeeds(live, asking, now) {
     }))
 }
 
+// Paseo is asked only while a Codex step is unfinished; nothing back means it has not said
+function askPaseo(s, record, people) {
+  if (s.tool !== 'codex' || !record) return undefined
+  const started = people.flatMap(p => [...p.t.pending.values()].map(d => d.at))
+  return started.length ? readPending(record.id, Math.max(...started)) : []
+}
+const isEscalated = p => [...p.t.pending.values()].some(d => d.isEscalated)
+
 const fileOf = p => tallies.get(p.t.file)
 // Every teammate the session has had, at a desk or not
 const teamTallies = (s, file) => {
@@ -223,7 +232,8 @@ function readOffice(want) {
       const mine = [leadOf(s, file, chosen.length > 1 ? ` ${chosen.indexOf(s) + 1}` : ''), ...team.here]
       const room = { session: s, record, name: nick(s.name), people: mine }
       const place = record ? null : placeOf(s)
-      const asked = unanswered(needsOf({ ...room, now })).map(n => ({ ...n, place }))
+      const requests = askPaseo(s, record, mine)
+      const asked = unanswered(needsOf({ ...room, now, requests })).map(n => ({ ...n, place }))
       // An old reply raises no sign and keeps nobody at a desk
       const fresh = asked.filter(n => !n.isOld)
       for (const p of mine) {
@@ -231,7 +241,8 @@ function readOffice(want) {
         p.agentId = record?.id || ''
         p.tool = s.tool || 'claude'
         // Codex never logs that it waits for an approval, so outside Paseo an unanswered request for one is only a hint
-        p.isMaybeWaiting = p.tool === 'codex' && !record && [...p.t.pending.values()].some(d => d.isEscalated)
+        // In Paseo the daemon knows; where it has not said, the same hint stands
+        p.isMaybeWaiting = p.tool === 'codex' && (!record || !requests) && !asked.some(n => n.person === p.id) && isEscalated(p)
         p.isUnreadable = p.t.isUnreadable
         p.place = place
         p.blocker = blockerOf(p, room, fresh, now)
@@ -258,7 +269,8 @@ function readOffice(want) {
     try {
       const file = logOf(s)
       if (!file) continue
-      const record = records.get(s.sessionId), found = unanswered(needsOf({ session: s, record, name: nick(s.name), people: [leadOf(s, file, '')], now }))
+      const record = records.get(s.sessionId), people = [leadOf(s, file, '')]
+      const found = unanswered(needsOf({ session: s, record, name: nick(s.name), people, now, requests: askPaseo(s, record, people) }))
       needs.push(...found.map(n => ({ ...n, place: record ? null : placeOf(s), isOther: !isShown(s), ...(!isShown(s) && { answer: 'none' }) })))
     } catch { /* never break the office */ }
   }
