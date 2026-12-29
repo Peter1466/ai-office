@@ -2522,6 +2522,18 @@ test('a kept answer opens no approval check', () => withCodex(async () => {
   } finally { Date.now = real; watchPaseo(null) }
 }))
 
+test('a look in the background forgets a conflict only when GitHub says it is gone', async t => {
+  configure(BASE)
+  await withPulls({ 1: { ...GREEN, mergeable: 'CONFLICTING' } }, async ({ pulls, answer: change }) => {
+    let ahead = 0
+    const real = Date.now
+    t.mock.method(Date, 'now', () => real() + ahead)
+    const later = async mergeable => { change(1, { ...GREEN, title: mergeable, mergeable }); ahead += 3_600_000; pulls(); await sleep(400); return pulls()[0].fix }
+    assert.equal(await later('UNKNOWN'), 'conflicts')
+    assert.equal(await later('MERGEABLE'), null)
+  })
+})
+
 test('a conflict GitHub is still working out is tried again, and not forgotten', async () => {
   configure(BASE)
   await withPulls({ 1: { ...GREEN, mergeable: 'CONFLICTING' }, 2: { ...GREEN, mergeable: 'CONFLICTING' } }, async ({ urls, pulls, answer: change }) => {

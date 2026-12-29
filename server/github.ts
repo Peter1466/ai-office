@@ -105,15 +105,13 @@ export const isUnreadable = url => !!views.get(url)?.isFailed
 function viewPr(url, done) {
   try { gh(['pr', 'view', url, '--json', FIELDS], undefined, v => { try { done(v && readPr(url, v)) } catch { done(null) } }) } catch { done(null) }
 }
+// A known conflict stands until GitHub says otherwise
 function keepPr(view, pr) {
+  if (isMergeUnsettled(pr) && view.pr?.isConflicting) return
   if (pr && JSON.stringify(pr) !== JSON.stringify(view.pr)) { view.pr = pr; save() }
 }
 // Asks GitHub now about one already listed, for a click; nothing when it could not be read
-export const rereadPr = url => new Promise(resolve => viewPr(url, pr => {
-  const view = views.get(url)
-  if (!(isMergeUnsettled(pr) && view.pr?.isConflicting)) keepPr(view, pr)
-  resolve(pr)
-}))
+export const rereadPr = url => new Promise(resolve => viewPr(url, pr => { keepPr(views.get(url), pr); resolve(pr) }))
 // Answers from the last reading, and asks GitHub again in the background when that is old; a failure keeps what was known
 export function prState(url) {
   if (!views.has(url)) views.set(url, { pr: null, askedAt: 0, isBusy: false })
