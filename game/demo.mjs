@@ -1,0 +1,45 @@
+// A made-up office with every status and screen kind, for the demo button and for bench.mjs
+const kinds = ['code', 'terminal', 'read', 'web', 'team', 'prod', 'staging']
+const lorem = 'Keep the old value when a user saves the form again, or take the new one?'
+export const office = (count, isEmpty, at = Date.parse('2026-01-15T12:00:00Z')) => {
+  const people = Array.from({ length: count }, (_, i) => {
+    const status = ['working', 'working', 'thinking', 'waiting', 'idle', 'idle', 'done', 'idle', 'idle', 'working', 'idle', 'idle'][i % 12]
+    const act = { id: 'a' + i, kind: kinds[i % 7], text: 'Editing file_' + i + '.js', at, state: status === 'working' ? 'running' : 'ok', peek: { title: 'file_' + i + '.js', lines: ['+const value = read(input, 42) // note', '-let old = null', ' return value'], out: ['ok  package 0.3s', 'PASS all tests'] } }
+    return { id: 'p' + i, lead: i === 0, name: 'Worker ' + i, role: 'executor', task: 'A task for worker ' + i, status, now: status === 'working' || status === 'waiting' ? act : null, lastAction: act, log: [{ ...act, peek: undefined }], model: 'claude-sonnet-5-6', tools: 12 + i, startedAt: at }
+  })
+  const now = at + 14 * 60000, pr = (number, state, checks, review, turn, next) => ({ number, title: 'fix: keep the office tidy, part ' + (number - 101), url: 'https://github.com/demo/demo/pull/' + number, state, checks, review, turn, next, updatedAt: at })
+  const prs = isEmpty ? [] : [pr(101, 'open', 'pass', 'approved', 'reviewer', 'Ready to merge: ask reviewer'), pr(102, 'draft', 'running', 'waiting', 'you', 'Mark it ready'), pr(103, 'open', 'fail', 'waiting', 'agent', 'Fix the failing checks'),
+    pr(104, 'open', 'running', 'waiting', 'ci', 'Checks running'), pr(105, 'open', 'pass', 'changes', 'agent', 'Address requested changes'), pr(106, 'merged', 'pass', 'approved', 'nobody'), pr(107, 'closed', 'none', 'waiting', 'nobody')]
+  const need = (i, kind, text, context, options = [], answer = 'none', descriptions = []) => ({ id: 'n' + i, person: 'p' + i, agentId: i === 3 ? '' : 'agent-' + i, who: 'Worker ' + i, session: 'Demo session', kind, text, context, options, answer, descriptions, at: at + i * 60000 })
+  const needs = isEmpty || count < 8 ? [] : [need(3, 'question', lorem, 'The old value is what users see today.', ['Keep old', 'Take new'], 'options', ['Users see no change', 'The form wins']), need(4, 'plan', 'Plan ready: load the cart in one query', '3 files, no schema change'),
+    need(5, 'permission', 'Run: npm test -- --coverage', 'Bash'), need(7, 'reply', 'Should I open the pull request as a draft?', 'The tests pass and the branch is pushed.', [], 'text')]
+  if (count >= 8) for (const [i, hours] of [4, 9, 30, 52, 270].entries()) needs.push({ id: 'o' + i, person: 'other' + i, agentId: i === 1 ? 'agent-other' : '', who: 'Lead · Opus 5.5', session: ['Docs cleanup', 'Untitled session', 'Billing page', 'Mobile app', 'Release checklist'][i], kind: i % 2 ? 'question' : 'reply', text: lorem, context: '', options: i ? [] : ['Yes', 'No'], answer: i === 1 ? 'text' : 'none', at: now - hours * 3600000, isOther: true })
+  const warn = (i, kind, text, who, url) => ({ id: 'w' + i, kind, text, people: who, url, at: at + i * 60000 })
+  const warnings = isEmpty || count < 8 ? [] : [warn(1, 'prod-write', 'Looks like a write on PROD', ['p5']), warn(2, 'same-file', 'Both wrote src/cart/total.js', ['p1', 'p2']), 
+    warn(4, 'stuck', 'No output for 12 minutes', ['p9']), warn(5, 'failing', 'Worker 1 stopped with a failed check: npm run build', ['p1'])]
+  if (!isEmpty) for (const [i, p] of people.entries()) {
+    Object.assign(p, { agentId: i === 3 ? '' : 'agent-' + i, tokens: { input: 1200, cached: 840000, output: 31000 }, cost: p.lead ? '$4.18' : undefined, busyMs: 500000 })
+    if (needs.some(n => n.person === p.id)) p.blocker = { kind: 'you', text: 'Waiting for your answer', since: at }
+    else if (i === 0) p.blocker = { kind: 'agent', text: 'Waiting for Worker 1 and Worker 2', since: at, on: ['p1', 'p2'] }
+    else if (i === 9) p.blocker = { kind: 'stuck', text: 'This step has run for 12 minutes', since: now - 12 * 60000 }
+  }
+  // One person for each thing a check can say, with the files and chat size the card shows
+  if (!isEmpty) for (const [i, p] of people.entries()) {
+    const proof = (state, minutes) => ({ state, command: 'npm test', checkedAt: state === 'none' ? 0 : now - minutes * 60000, editedAt: now - 5 * 60000 })
+    p.proof = [proof('passed', 3), proof('stale', 9), proof('none', 0), null, proof('failed', 2), null, proof('failed', 4)][i % 7]
+    p.canAskCheck = p.proof?.state === 'stale' || p.proof?.state === 'failed'
+    p.context = i % 4 === 3 ? null : { used: 310000, compactions: i % 4, tokensBeforeCompaction: i % 4 ? 780000 : undefined }
+    p.fileCount = i % 5 === 4 ? 0 : i ? 3 : 24
+    p.files = Array.from({ length: Math.min(p.fileCount, 20) }, (_, k) => ({ path: `/demo/shop/src/cart/${['total', 'items', 'tax', 'coupon', 'order'][k % 5]}${k > 4 ? k : ''}.js`, at: now - k * 60000, via: k % 4 === 2 ? 'shell' : 'edit' }))
+  }
+  return { now, selected: 'all', left: 0, home: [], prs, needs, warnings, canOpen: true, sessions: count ? [{ id: 's', name: 'Demo', project: 'demo' }] : [], people }
+}
+// The same office with names a visitor can read
+export function showcase(at) {
+  const team = [['Lead · Opus', 'Add the checkout page'], ['Sonnet Builder', 'Build the cart API'], ['Sonnet Designer', 'Draw the empty states'], ['Opus Architect', 'Review the data model'], ['Sonnet Tester', 'Write the checkout tests'], ['Sonnet Security', 'Check the login flow'], ['Haiku Writer', 'Update the docs'], ['Sonnet Verifier', 'Run the release checks']]
+  const demo = office(12, false, at); demo.sessions = [{ id: 's', name: 'Demo shop', project: 'shop' }]; demo.warnings = demo.warnings.slice(1, 3)
+  demo.people.forEach((p, i) => { p.name = team[i % team.length][0] + (i < team.length ? '' : ' 2'); p.task = team[i % team.length][1] })
+  for (const n of demo.needs) if (!n.isOther) { n.who = demo.people.find(p => p.id === n.person).name; n.session = 'Demo shop' }
+  for (const p of demo.prs) p.title = ['Add the checkout page', 'Cart totals', 'Fix the login redirect', 'Faster search', 'New empty states', 'Update the docs', 'Old experiment'][p.number - 101]
+  return demo
+}

@@ -1,12 +1,14 @@
-# Claude Office
+# AI Office
 
-Your Claude Code agents, working in a 3D office you can watch.
+Your Claude Code agents, working in a 3D office you can watch. It shows Claude Code agents today.
 
 ![The office](docs/office.png)
 
-Every agent is a person with a desk. You see who is working, who is stuck, and what is waiting for you:
+Every working agent is a person with a desk. Idle ones go home after 3 minutes and come back when they are needed. You see who is working, who is stuck, and what is waiting for you:
 
-- **Needs you:** every question an agent is waiting on. Click it to open the chat.
+- **Needs you:** every question an agent is waiting on. Click an option to answer it there, or open the chat. Long questions open in the chat, so you never answer one you can't read in full. Most questions are plain text: to answer those from the office, set `"replies": true`. A chat running outside Paseo is shown, but you can't open or answer it from here.
+- **Was it checked?** Whether tests or a build ran after an agent's last edit. When the office can't tell, it says so. **Ask it to check** sends the agent a short message.
+- **Files:** what each agent changed. Edits made through shell commands can be missing.
 - **PRs:** the next step for each pull request your agents opened.
 - **Warnings:** two agents editing the same file, a step that has hung, what looks like a write on a production database. They are hints, not a safety net: no warning does not mean nothing happened.
 - **Today:** what was merged, what is open and what is waiting, ready to copy.
@@ -17,9 +19,11 @@ It shows **your own** agents, read from the Claude Code sessions on your compute
 
 Open Claude Code in any folder and paste this:
 
-> Set up https://github.com/Peter1466/claude-office for me. Clone it, then follow SETUP.md step by step.
+> Set up https://github.com/Peter1466/ai-office for me.
 
-Claude installs [Paseo](https://paseo.sh) if you don't have it, adds the office, and opens it. It asks you before it installs an app or turns plugins on.
+Claude installs [Paseo](https://paseo.sh) if you don't have it (or gives you the download), adds the office, and shows you where to open it. It asks you before it installs an app or turns plugins on.
+
+**If you are Claude:** the exact steps are in [SETUP.md](SETUP.md) ([plain text](https://raw.githubusercontent.com/Peter1466/ai-office/main/SETUP.md)). Read all of it first, then follow it in order. You don't need to clone this repo.
 
 ## Set it up yourself
 
@@ -32,7 +36,7 @@ You need:
 Then:
 
 1. In Paseo, open **Settings → Plugins** and turn on **Enable plugins**.
-2. Under **Plugin source**, enter `git:Peter1466/claude-office` and choose **Install plugin**.
+2. Under **Plugin source**, enter `git:Peter1466/ai-office` and choose **Install plugin**.
 3. Open a Claude chat in Paseo and click **Office** above the message box.
 
 Built and tested on macOS. It has not been tried on Linux or Windows yet.
@@ -59,7 +63,8 @@ Without settings, every running Claude Code session shows. To change that, creat
   "show": ["my project"],
   "nicknames": { "my very long session name": "Website" },
   "cannotMerge": ["my-company/app"],
-  "workflow": true
+  "workflow": true,
+  "notify": true
 }
 ```
 
@@ -67,13 +72,19 @@ Without settings, every running Claude Code session shows. To change that, creat
 - `nicknames`: a shorter name for a session.
 - `cannotMerge`: repos where someone else merges, so an approved PR there isn't shown as your move.
 - `workflow`: give every new Claude chat you start in Paseo the team workflow below. Off unless you turn it on.
+- `notify`: a notification when an agent is stuck or stops with a failed check, or a chat outside Paseo asks you something. It contains no chat text. Off unless you turn it on.
+- `replies`: set it to `true` to also type a reply to a chat's question from the office. Off unless you turn it on.
+- `checks`: your own scripts that count as a check, for example `["scripts/verify.sh"]`.
+- `databases`: which databases are production or staging, as text found in their address: `{ "production": ["db.example.com"], "staging": ["db-test"] }`. Without it, the office goes by names such as `prod`, `staging` or `test`.
+- `checkUpdates`: set it to `false` to stop the daily look for a newer version.
 - `standingTeams`: ids of sessions whose team keeps its desks between tasks. An id is the file name of the session in `~/.claude/projects`, without `.jsonl`.
 
 ## Privacy
 
-- It only reads your Claude Code and Paseo files, and never changes them. It keeps one small file of its own, `~/.cache/agent-office/pulls.json`, with pull request titles and links.
+- It reads your Claude Code and Paseo files and never edits them. It writes to a chat only when you click an answer, send a reply or click **Ask it to check**. Installs no Claude Code hooks and never edits your Claude settings.
+- It keeps a few small files of its own in `~/.cache/agent-office`, readable only by you. From your session logs: the paths of changed files and their folders, the check commands it saw (passwords hidden) and whether they passed, token counts, ids and times. From GitHub: pull request links, titles, states and reviewer names. Also what it already asked or notified you about. No chat messages and no command output.
 - It tries to hide passwords and keys in the text it shows, but no filter catches everything. Be careful when you share your screen.
-- The only thing it contacts is GitHub, through your own `gh` login, to read pull requests.
+- The only thing it contacts is GitHub: through your own `gh` login to read pull requests, and once a day to read the newest version number of the office. It never updates itself.
 
 ## The team workflow
 
@@ -97,22 +108,24 @@ Before building, it checks that the work isn't already done or declined and writ
 You need Node 24 or newer. Run your own copy instead of the installed one:
 
 ```bash
-git clone https://github.com/Peter1466/claude-office
-cd claude-office
+git clone https://github.com/Peter1466/ai-office
+cd ai-office
 npm install
-paseo plugin remove agent-office   # only if it is already installed
+paseo plugin remove ai-office   # only if it is already installed (agent-office if you came from 0.1.0)
 paseo plugin install "$PWD"
 ```
 
-Then open the folder in Claude Code and type `/team <what you want>`. After a change, `npm run typecheck` and `paseo plugin reload agent-office` show it in Paseo. The repo has its own team of agents (architect, builder, designer, tester and two reviewers) in `.claude/`, so there is nothing else to install. See [CLAUDE.md](CLAUDE.md) for the rules, and copy `.claude/agents` and `.claude/skills/team` to use the same team in your other projects.
+Then open the folder in Claude Code and type `/team <what you want>`. After a change, `npm run typecheck` and `paseo plugin reload ai-office` show it in Paseo. The repo has its own team of agents (architect, builder, designer, tester and two reviewers) in `.claude/`, so there is nothing else to install. See [CLAUDE.md](CLAUDE.md) for the rules, and copy `.claude/agents` and `.claude/skills/team` to use the same team in your other projects.
 
 ## Update or remove
 
 ```bash
-paseo plugin update agent-office
-paseo plugin remove agent-office
+paseo plugin update ai-office
+paseo plugin remove ai-office
 rm -r ~/.cache/agent-office        # its own small cache
 ```
+
+If you installed version 0.1.0, your copy is still called `agent-office`: use that name instead of `ai-office` in the commands here.
 
 On a Mac, if `paseo` is not found, use `/Applications/Paseo.app/Contents/Resources/bin/paseo`, or do it in **Settings → Plugins**.
 
@@ -120,10 +133,10 @@ On a Mac, if `paseo` is not found, use `/Applications/Paseo.app/Contents/Resourc
 
 | What you see | What to do |
 |---|---|
-| No Office button | Check that plugins are on, and that `paseo plugin ls` shows `agent-office` as `running` |
-| Nobody in the office | Start a Claude Code chat. Only running sessions show |
+| No Office button | Check that plugins are on, and that `paseo plugin ls` shows `ai-office` as `running` |
+| Nobody in the office | Start a Claude Code chat. Only running sessions show, and agents with nothing to do go home after 3 minutes (the Team list still shows chats that went home). **See a demo** shows made-up people |
 | No pull requests | Run `gh auth status`. Only pull requests your agents opened with `gh pr create` show |
-| Something else | `paseo plugin logs agent-office` |
+| Something else | `paseo plugin logs ai-office` |
 
 ## License
 

@@ -1,0 +1,26 @@
+# What's new
+
+To update: `paseo plugin update ai-office`
+
+**From 0.1.0:** run `paseo plugin update agent-office`. Your copy keeps the id `agent-office`, shows the new name, and keeps your settings. Only if you want the new id too: `paseo plugin remove agent-office`, then `paseo plugin install git:Peter1466/ai-office`.
+
+## 0.2.0
+
+- **New name:** the office is now AI Office, plugin id `ai-office`. Your settings stay where they are. It shows Claude Code agents today.
+- **Was it checked?** Each agent shows whether tests or a build ran after its last edit, or that it can't tell, and one click asks an idle chat to run them.
+- **Answer from the office.** Click an option, without opening the chat. It never interrupts a working agent.
+- **Needs you** lists chats stuck on a question first, then replies, newest first. Text shows without Markdown marks.
+- **Files changed** by each agent. Edits made through shell commands can be missing.
+- **Chat size:** how many tokens a chat holds, and how often it was compacted.
+- **Alerts on your computer** when an agent is stuck, stops with a failed check, or a chat outside Paseo needs you. Off until you turn them on.
+- **Databases of any kind** find the right cabinet, with your own names in the settings.
+- **Idle agents go home** after 3 minutes and come back when they are needed. Anyone who needs you stays.
+- **Demo office** when no agent is running.
+- **Update note** when a newer version is out.
+- **Fewer calls to GitHub:** a pull request finished more than a day ago is not asked about again, and open ones are asked less while the office is closed.
+- **Removed:** the warnings for several failed steps in a row and for a pull request that already exists.
+- **Fixed:** a chat hidden by your `show` setting no longer reads as ended, the card keeps the keyboard focus, long names and right-to-left text lay out properly, and more.
+
+## 0.1.0
+
+- The 3D office, the "Needs you" list, pull requests with their next step, warnings, the day's summary, and the team workflow.

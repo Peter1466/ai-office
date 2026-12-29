@@ -2,7 +2,7 @@
 // Follows one live transcript: what somebody is doing now, and whether they are waiting to hear back.
 import fs from 'node:fs'
 import { describeTool, peekAt } from './describe.ts'
-import { clip, findQuestion, isUserQueued, isUserRow, mask, resultText, screenLines } from './text.ts'
+import { clip, findQuestion, isUserQueued, isUserRow, mask, resultText, screenLines, plainWords } from './text.ts'
 
 const FIRST_READ = 1024 * 1024
 const LOG_SIZE = 40
@@ -12,10 +12,7 @@ const SHELL_LIMIT = 15 * MINUTE
 const TOOL_LIMIT = 10 * MINUTE
 // These take as long as the work or the person they wait for
 const OPEN_ENDED = new Set(['Agent', 'Task', 'TaskOutput', 'Monitor', 'AskUserQuestion', 'ExitPlanMode', 'Workflow'])
-// Refused or cancelled calls say nothing about whether the work itself is failing
-const REFUSED = /^(<tool_use_error>|Cancelled)|requires? approval|requested permissions|permission (for|to)|denied by|user (doesn't want|answered)/i
 // A shell command that ran and failed says its exit code; a refusal or a permission notice does not
-const isFailure = (name, text, decision) => decision !== 'reject' && (name === 'Bash' ? /^Exit code \d|timed out/.test(text) : !REFUSED.test(text))
 
 function limitOf(name, input = {}) {
   if (OPEN_ENDED.has(name) || input.run_in_background) return Infinity
@@ -32,7 +29,7 @@ export class Transcript {
     this.pending = new Map(); this.seen = new Set(); this.log = []
     this.last = null; this.model = ''; this.tools = 0
     // said is the latest text of this turn; ask is a question from an earlier turn that nobody answered
-    this.said = null; this.ask = null; this.isEnded = false; this.streak = 0; this.streakAt = 0; this.lastAt = 0
+    this.said = null; this.ask = null; this.isEnded = false; this.lastAt = 0
   }
   refresh(isSidechainFile) {
     let stat
@@ -91,7 +88,7 @@ export class Transcript {
       for (const b of content) {
         if (b.type === 'tool_use') this.startTool(b.id, b.name, b.input, at)
         else if (b.type === 'text' && b.text.trim()) {
-          this.note({ kind: 'say', text: clip(mask(b.text), 400), at })
+          this.note({ kind: 'say', text: clip(mask(plainWords(b.text)), 400), at })
           this.said = { text: b.text, at }; this.isEnded = row.message.stop_reason === 'end_turn'
         }
       }
@@ -103,8 +100,6 @@ export class Transcript {
         if (doing) {
           doing.state = b.is_error ? 'failed' : 'ok'; doing.took = at - doing.at
           if (doing.peek) doing.peek.out = screenLines(resultText(b.content), 9, doing.peek.isShell)
-          if (!b.is_error) this.streak = 0
-          else if (isFailure(doing.name, resultText(b.content), row.permissionDecision?.decision)) { this.streak++; this.streakAt = at }
         }
         this.pending.delete(b.tool_use_id)
       }

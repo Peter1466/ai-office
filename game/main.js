@@ -1,11 +1,12 @@
 // Puts the office together: takes each reading from the panel and moves everything on, frame by frame.
 import { buildRoom, COLS } from './world.js'
 import { Cat } from './person.js'
-import { $, set, office, workers, taken, isStill, watched } from './state.js'
+import { $, set, office, workers, taken, isStill, watched, settle } from './state.js'
 import { renderer, scene, camera, orbit, daylight, fitSun, fitDisplay, fitFog, frameAll, glide, keepInside } from './view.js'
 import { player, youTag, keys, movePlayer, resetPlayer } from './player.js'
 import { writeHeader, sharpenCard, tags, detail, postSign } from './hud.js'
-import { drawPanel, takeReport } from './inbox.js'
+import { drawPanel, takeReport, onDemo, leaveDemo, drawUpdate } from './inbox.js'
+import { showcase } from './demo.mjs'
 import { drawBoard } from './board.js'
 import { Worker } from './worker.js'
 import { startLoop } from './loop.js'
@@ -23,6 +24,7 @@ function setRoom(n) {
   resetPlayer(); cat.path = []; cat.g.position.set(-2, 0, room.D - 1.6); daylight(); frameAll(true)
 }
 
+const desks = new Map()
 // Nabil comes to tell you about something that needs you, once for each
 let known = null
 function announce(d, isSwitch) {
@@ -32,17 +34,23 @@ function announce(d, isSwitch) {
 
 function render(d) {
   const isSwitch = d.selected !== office.selected; office.data = d
-  if (isSwitch) { for (const w of [...workers.values()]) w.remove(); office.selected = d.selected }
+  if (isSwitch) { for (const w of [...workers.values()]) w.remove(); desks.clear(); office.selected = d.selected }
   const here = new Set(d.people.map(p => p.id))
   for (const w of workers.values()) if (!here.has(w.id)) w.isLeaving = true
-  const used = new Set([...workers.values()].map(w => w.slot)), fresh = d.people.filter(p => !workers.has(p.id)), slots = new Map()
-  for (const p of fresh) { let s = 0; while (used.has(s)) s++; used.add(s); slots.set(p.id, s) }
+  // Somebody who went home keeps the desk, and walks back to it
+  for (const w of workers.values()) desks.set(w.id, w.slot)
+  // Whoever is coming back is seated first, so nobody new takes the desk on the way
+  const used = new Set([...workers.values()].map(w => w.slot)), slots = new Map()
+  const fresh = d.people.filter(p => !workers.has(p.id)).sort((a, b) => desks.has(b.id) - desks.has(a.id))
+  for (const h of d.home || []) if (desks.has(h.id)) used.add(desks.get(h.id))
+  for (const p of fresh) { let s = desks.get(p.id); if (s === undefined || used.has(s)) for (s = 0; used.has(s); s++); used.add(s); slots.set(p.id, s) }
   setRoom(Math.max(1, isSwitch ? 0 : office.rows, Math.ceil((Math.max(-1, ...used) + 1) / COLS)))
   for (const p of d.people) { const w = workers.get(p.id); if (w) { w.isLeaving = false; w.take(p) } else workers.set(p.id, new Worker(p, slots.get(p.id), !isSwitch)) }
   for (const p of d.people) postSign(workers.get(p.id), p, d)
   const { title, counts } = writeHeader(d)
-  drawPanel(); announce(d, isSwitch)
+  drawUpdate(d.update); drawPanel(); announce(d, isSwitch)
   drawBoard(title, counts, d.prs || [])
+  $('#tags').hidden = false
   office.room.outside.park(d.people.length)
   if (office.openId) detail()
 }
@@ -84,9 +92,23 @@ const touch = () => { inputAt = performance.now() }
 for (const type of ['pointerdown', 'pointerup', 'wheel', 'keydown', 'resize']) addEventListener(type, touch, { capture: true, passive: true })
 addEventListener('pointermove', e => { if (e.buttons) touch() }, { capture: true, passive: true })
 
+// The demo lives in this page only, and gives way as soon as a real session appears
+let reading = null
+function setDemo(isOn) {
+  office.isDemo = isOn; if (!isOn) leaveDemo(); $('#demo').hidden = !isOn; set($('#demo span'), 'made-up data')
+  // Nobody walks from the demo into the real office, or the other way
+  office.selected = null
+  render(isOn ? { ...showcase(Date.now() - 14 * 60000), selected: 'all' } : reading)
+}
+onDemo(() => setDemo(true)); $('#demo button').onclick = () => setDemo(false)
+
 startLoop(renderer, renderer.domElement, frame, rate)
 addEventListener('message', e => {
   if (e.source !== parent) return
-  if (e.data?.people) render(e.data); else if (e.data?.report) takeReport(e.data.report); else if (e.data?.error) set($('#counts'), 'Lost touch with the office: ' + e.data.error)
+  if (e.data?.people) {
+    reading = e.data
+    if (!office.isDemo) render(e.data); else if (e.data.sessions.length) setDemo(false)
+  } else if (e.data?.report) takeReport(e.data.report)
+  else if (e.data?.answered) { settle(e.data.answered.key, e.data.answered.status); drawPanel(); if (office.openId) detail() } else if (e.data?.error) set($('#counts'), 'Lost touch with the office: ' + e.data.error)
 })
 parent.postMessage({ ready: true }, '*')

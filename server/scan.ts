@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import { databaseOf } from './describe.ts'
+import { settle, startScript, takeEdit, takeShellEdits } from './proof.ts'
 import { resultText } from './text.ts'
 
 export const RECENT = 30 * 60_000
@@ -21,12 +22,15 @@ export const newTally = () => ({
   offset: 0, ino: 0, rest: Buffer.alloc(0), isRead: false, asked: new Map(), found: new Map(),
   ids: new Map(), tokens: { input: 0, cached: 0, output: 0 }, busy: 0, mark: 0,
   asking: new Set(), writing: new Map(), writes: new Map(), risky: new Map(), prod: [],
+  files: new Map(), edit: null, checking: new Map(), checks: new Map(), unsure: new Map(), scripts: new Map(), blind: new Map(), monitors: new Map(), background: new Map(), context: { used: 0, compactions: 0 },
 })
-const MAPS = ['asked', 'found', 'ids', 'writing', 'writes', 'risky']
+const MAPS = ['asked', 'found', 'ids', 'writing', 'writes', 'risky', 'files', 'checking', 'checks', 'unsure', 'scripts', 'blind', 'monitors', 'background']
 
 function takeUsage(tally, message) {
   const u = message.usage
   if (!u || !message.id) return
+  const held = (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0)
+  if (held) tally.context.used = held
   const was = tally.ids.get(message.id) || [0, 0, 0]
   const is = [(u.input_tokens || 0) + (u.cache_creation_input_tokens || 0), u.cache_read_input_tokens || 0, u.output_tokens || 0].map((n, i) => Math.max(n, was[i]))
   tally.tokens.input += is[0] - was[0]; tally.tokens.cached += is[1] - was[1]; tally.tokens.output += is[2] - was[2]
@@ -34,11 +38,33 @@ function takeUsage(tally, message) {
   if (tally.ids.size > IDS_KEPT) tally.ids.delete(tally.ids.keys().next().value)
 }
 
+// A command sent to the background runs on after its turn, until a notification or a stop says it ended
+function trackBackground(tally, id, result, at) {
+  const task = result?.backgroundTaskId || (tally.monitors.delete(id) && result?.taskId)
+  if (task) tally.background.set(id, { task, at })
+  for (const [key, run] of tally.background) if (result?.task_id === run.task) tally.background.delete(key)
+}
+function settleNotified(tally, text, at) {
+  if (typeof text === 'string' && text.includes('<status>')) tally.background.delete(/<tool-use-id>([\w-]+)<\/tool-use-id>/.exec(text)?.[1])
+  settle(tally, text, at)
+}
+// Commands started before this run of the session ended with the run before
+export const isAwaiting = (tally, since) => [...tally.background.values()].some(run => run.at >= since)
+
 export function takeRow(tally, row) {
   const at = Date.parse(row.timestamp) || 0
   const askPr = (id, name, input) => { if (id && name === 'Bash' && isPrCreate(input?.command)) tally.asked.set(id, at) }
   if (row.type === 'call-started') return askPr(row.toolUseId, row.name, row.input)
-  if (row.type === 'attachment' && row.attachment?.type === 'queued_command') { tally.mark = at; return }
+  if (row.type === 'system' && row.subtype === 'compact_boundary') {
+    const { preTokens, postTokens } = row.compactMetadata || {}
+    tally.context = { used: postTokens || 0, compactions: tally.context.compactions + 1, tokensBeforeCompaction: preTokens }
+    return
+  }
+  if (row.type === 'attachment' && row.attachment?.type === 'queued_command') {
+    tally.mark = at
+    if (row.attachment.origin?.kind === 'task-notification') settleNotified(tally, row.attachment.prompt, at)
+    return
+  }
   const content = row.message?.content
   // Time between two rows of one turn is time spent working; a new prompt starts the clock again
   const spend = () => { if (tally.mark) tally.busy += Math.max(0, at - tally.mark); tally.mark = at }
@@ -47,16 +73,22 @@ export function takeRow(tally, row) {
     for (const b of content) {
       if (b.type !== 'tool_use') continue
       askPr(b.id, b.name, b.input)
+      if (b.name === 'Monitor') tally.monitors.set(b.id, true)
       if (b.name === 'AskUserQuestion' || b.name === 'ExitPlanMode') tally.asking.add(b.id)
       else if (/^(Edit|Write|NotebookEdit)$/.test(b.name)) tally.writing.set(b.id, b.input?.file_path || b.input?.notebook_path)
       else if (b.name === 'Bash') {
+        startScript(tally, b.id, b.input?.command, at, row.cwd)
         const db = databaseOf(b.input?.command, b.input?.description)
         if (db?.kind === 'prod' && db.isWrite) tally.risky.set(b.id, at)
       }
     }
   } else if (row.type === 'user') {
     const results = Array.isArray(content) ? content.filter(b => b.type === 'tool_result') : []
-    if (!results.length) { tally.mark = at; return }
+    if (!results.length) {
+      tally.mark = at
+      if (row.origin?.kind === 'task-notification' && typeof content === 'string') settleNotified(tally, content, at)
+      return
+    }
     for (const b of results) {
       const id = b.tool_use_id
       // The wait for an answer is the person's time, not the agent's
@@ -66,13 +98,19 @@ export function takeRow(tally, row) {
         if (url) tally.found.set(url, tally.asked.get(id))
         tally.asked.delete(id)
       }
-      if (tally.writing.has(id)) { if (!b.is_error) tally.writes.set(tally.writing.get(id), at); tally.writing.delete(id) }
+      if (tally.writing.has(id)) {
+        if (!b.is_error) { tally.writes.set(tally.writing.get(id), at); takeEdit(tally, tally.writing.get(id), at, 'edit') }
+        tally.writing.delete(id)
+      }
+      if (!b.is_error) trackBackground(tally, id, row.toolUseResult, at)
+      takeShellEdits(tally, b, row.toolUseResult, at)
+      settle(tally, b, at, row.toolUseResult)
       if (tally.risky.has(id)) { if (!b.is_error) tally.prod.push({ id, at }); tally.risky.delete(id) }
     }
   }
 }
 function takeLine(tally, line, isSide) {
-  if (line.startsWith('{"type":"api-request') || !/"type":"(assistant|user|call-started|queued_command)"/.test(line)) return
+  if (line.startsWith('{"type":"api-request') || !/"type":"(assistant|user|call-started|queued_command)"|"subtype":"compact_boundary"/.test(line)) return
   try {
     const row = JSON.parse(line)
     if (!row.isSidechain || isSide) takeRow(tally, row)
@@ -90,7 +128,7 @@ let saving = null
 function restore() {
   try {
     const kept = JSON.parse(fs.readFileSync(CACHE, 'utf8'))
-    if (kept.version !== 3) return
+    if (kept.version !== 7) return
     for (const [file, v] of kept.scans) tallies.set(file, { ...newTally(), ...v, ...Object.fromEntries(MAPS.map(k => [k, new Map(v[k])])), asking: new Set(v.asking) })
     for (const [id, urls] of kept.opened) opened.set(id, { urls: new Map(urls), isBusy: false, isRead: false, at: 0 })
     // Shown at once; unfinished ones are asked about again straight away, merged and closed ones at their usual pace
@@ -101,7 +139,7 @@ export function save() {
   saving ||= setTimeout(() => {
     saving = null
     const kept = {
-      version: 3,
+      version: 7,
       // A half read line is read again next time, so the offset stops before it
       scans: [...tallies].map(([file, { rest, ...v }]) => [file, { ...v, offset: v.offset - rest.length, ...Object.fromEntries(MAPS.map(k => [k, [...v[k]]])), asking: [...v.asking] }]),
       opened: [...opened].map(([id, v]) => [id, [...v.urls]]),

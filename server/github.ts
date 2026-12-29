@@ -69,7 +69,17 @@ function gh(args, cwd, done, bins = GH) {
   })
 }
 const FIELDS = 'number,title,state,isDraft,reviewDecision,statusCheckRollup,reviewRequests,latestReviews,author,updatedAt,mergedAt,closedAt,mergeable,commits'
-export const refreshAfter = pr => pr?.state === 'merged' || pr?.state === 'closed' ? 600_000 : 60_000
+const DAY = 24 * 3600_000
+// A panel asks every second and the button every ten, so this long without the panel means it is closed
+const PANEL_GONE = 15_000
+let watchedAt = 0
+export const noteWatched = () => { watchedAt = Date.now() }
+export const isWatched = () => Date.now() - watchedAt < PANEL_GONE
+// A merged one is never asked about again after a day; a closed one can be reopened, so it is, now and then
+export function refreshAfter(pr, isSeen) {
+  if (pr?.state === 'merged' || pr?.state === 'closed') return Date.now() - (pr.endedAt || 0) < DAY ? 1800_000 : pr.state === 'merged' ? Infinity : DAY / 4
+  return isSeen ? 60_000 : 300_000
+}
 // Whether GitHub has been heard from about this one, well or badly
 export const isSettled = url => !!views.get(url)?.pr || !!views.get(url)?.isSettled
 // gh failed or is missing and nothing was ever read, which is not the same as there being nothing
@@ -78,22 +88,10 @@ export const isUnreadable = url => !!views.get(url)?.isFailed
 export function prState(url) {
   if (!views.has(url)) views.set(url, { pr: null, askedAt: 0, isBusy: false })
   const view = views.get(url)
-  if (!view.isBusy && asking < GH_AT_ONCE && Date.now() - view.askedAt > refreshAfter(view.pr)) {
+  if (!view.isBusy && asking < GH_AT_ONCE && Date.now() - view.askedAt > refreshAfter(view.pr, isWatched())) {
     view.isBusy = true; view.askedAt = Date.now(); asking++
     const settle = pr => { view.isBusy = false; view.isSettled = true; view.isFailed = !pr && !view.pr; asking--; if (pr && JSON.stringify(pr) !== JSON.stringify(view.pr)) { view.pr = pr; save() } }
     try { gh(['pr', 'view', url, '--json', FIELDS], undefined, v => { try { settle(v && readPr(url, v)) } catch { settle(null) } }) } catch { settle(null) }
   }
   return withMerger(view.pr)
-}
-
-const lists = new Map()
-// Every open pull request of the repository a session works in, asked at most every five minutes
-export function openPrs(cwd) {
-  if (!lists.has(cwd)) lists.set(cwd, { prs: [], askedAt: 0 })
-  const list = lists.get(cwd)
-  if (Date.now() - list.askedAt > 300_000) {
-    list.askedAt = Date.now()
-    try { gh(['pr', 'list', '--state', 'open', '--limit', '300', '--json', 'number,title,url,body'], cwd, v => { if (v) list.prs = v }) } catch { /* no gh, or no repository */ }
-  }
-  return list.prs
 }

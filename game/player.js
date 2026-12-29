@@ -64,7 +64,8 @@ export function movePlayer(t, dt) {
   }
 }
 addEventListener('keydown', e => {
-  if (e.key === 'Escape') return office.openId ? closeCard() : hidePanel()
+  // In the reply box Escape only leaves the box
+  if (e.key === 'Escape') return e.target.tagName === 'INPUT' ? e.target.blur() : office.openId ? closeCard() : hidePanel()
   if (/^(SELECT|INPUT|TEXTAREA)$/.test(e.target.tagName) || e.metaKey || e.ctrlKey || e.altKey) return
   const k = e.key.toLowerCase(); if (k === 'e') return use()
   if (k === 'n') return nextNeed()

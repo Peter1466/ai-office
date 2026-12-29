@@ -13,7 +13,11 @@ process.env.PASEO_HOME = path.join(HOME, 'paseo')
 process.env.AGENT_OFFICE_CACHE = path.join(HOME, 'cache', 'pulls.json')
 process.env.AGENT_OFFICE_SETTINGS = path.join(HOME, 'config', 'settings.json')
 const STANDING = '11111111-2222-3333-4444-555555555555'
-const BASE = { show: ['demo'], nicknames: { demo: 'Demo' }, standingTeams: [STANDING], cannotMerge: ['acme/locked'] }
+// PLAIN names no database hosts; BASE names them the way one RDS setup would
+const PLAIN = { show: ['demo'], nicknames: { demo: 'Demo' }, standingTeams: [STANDING], cannotMerge: ['acme/locked'] }
+const BASE = { ...PLAIN, databases: { production: ['rds.amazonaws.com'], staging: ['staging-'] } }
+// No test reaches the network: the version question is answered only by a fake
+globalThis.fetch = async () => { throw new Error('offline in tests') }
 // No argument removes the file; text is written as it is
 function configure(value) {
   const file = process.env.AGENT_OFFICE_SETTINGS
@@ -27,7 +31,6 @@ const load = name => import(pathToFileURL(path.join(SERVER, name)).href)
 const { officeState, officeSummary } = await load('office.ts')
 const { officeRpc } = await import(new URL('../shared/office.ts', import.meta.url).href)
 const { nextStep, readPr } = await load('github.ts')
-const { isAboutCard, cardWarnings } = await load('attention.ts')
 const { databaseOf } = await load('describe.ts')
 const { mask } = await load('text.ts')
 const github = await load('github.ts')
@@ -45,11 +48,11 @@ const result = (id, content = 'fine', isError = false, minutes = 1) => ({ type: 
 
 let made = 0
 // A live session with its own transcript and, when asked, a team of subagents
-function makeSession(rows, { status = 'idle', team = {}, name, id: fixed } = {}) {
+function makeSession(rows, { status = 'idle', team = {}, name, id: fixed, cwd = '/tmp/demo' } = {}) {
   made++
   const id = fixed || `00000000-0000-0000-0000-${String(made).padStart(12, '0')}`
   const dir = path.join(process.env.CLAUDE_CONFIG_DIR, 'projects', '-tmp-demo'), file = path.join(dir, id + '.jsonl')
-  write(path.join(process.env.CLAUDE_CONFIG_DIR, 'sessions', id + '.json'), JSON.stringify({ pid: process.pid, sessionId: id, cwd: '/tmp/demo', name: name || `Demo ${made}`, startedAt: Date.now() - 3600_000, status }))
+  write(path.join(process.env.CLAUDE_CONFIG_DIR, 'sessions', id + '.json'), JSON.stringify({ pid: process.pid, sessionId: id, cwd, name: name || `Demo ${made}`, startedAt: Date.now() - 3600_000, status }))
   write(file, lines(rows))
   for (const [name, member] of Object.entries(team)) {
     write(path.join(dir, id, 'subagents', `agent-${name}.meta.json`), JSON.stringify({ agentType: member.type || 'executor', description: member.task || 'Invented task' }))
@@ -159,14 +162,10 @@ test('an idle lead with working subagents waits for them', () => {
   assert.equal(people[1].blocker, null)
 })
 
-test('three failures in a row warn; refusals and a success in between do not', () => {
-  const tries = (texts) => ({ rows: texts.flatMap((text, i) => [called(`f${made}-${i}-${text}`, 'Bash', { command: 'make' }), result(`f${made}-${i}-${text}`, text, text !== 'ok')]).concat(called('open' + Math.random(), 'Read', { file_path: '/tmp/demo/a' })) })
-  const s = makeSession([asked('Start')], { status: 'busy', team: {
-    failing: tries(['Exit code 1', 'Exit code 2', 'Exit code 1']),
-    refused: tries(['This command requires approval', 'This command requires approval', 'Permission for this action was denied']),
-    mended: tries(['Exit code 1', 'Exit code 1', 'ok', 'Exit code 1']),
-  } })
-  assert.deepEqual(s.read().warnings.filter(w => w.kind === 'failing').map(w => w.people[0]), ['agent-failing'])
+test('failed steps and a card that already has a pull request are not warnings', () => {
+  const tries = { rows: ['a', 'b', 'c', 'd'].flatMap(n => [called(`f${made}-${n}`, 'Bash', { command: 'make' }), result(`f${made}-${n}`, 'Exit code 1', true)]) }
+  const s = makeSession([asked('Start')], { status: 'busy', team: { failing: tries } })
+  assert.deepEqual(s.read().warnings.filter(w => w.kind === 'failing' || w.kind === 'pr-exists'), [])
 })
 
 test('each pull request gets its next step and whose move it is', () => {
@@ -187,18 +186,6 @@ test('each pull request gets its next step and whose move it is', () => {
   const read = readPr('https://github.com/o/app/pull/2', { number: 2, title: 't', state: 'OPEN', reviewRequests: [{ login: 'ann' }, { login: 'copilot-pull-request-reviewer' }], updatedAt: '2026-01-02T00:00:00Z' })
   assert.deepEqual(read.reviewers, ['ann'])
   assert.equal(read.updatedAt, Date.parse('2026-01-02T00:00:00Z'))
-})
-
-test('a card is covered only by a pull request that declares it, and not by the session\'s own', () => {
-  const declares = body => isAboutCard({ title: 'fix: x', body }, '3.4')
-  assert.ok(declares('## Ticket\nlink\n\nCard 3.4 of the tracker.'))
-  assert.ok(declares('Master bug. Card 3.4 of the tracker.'))
-  assert.ok(!declares('Card 3.41 of the tracker.'))
-  assert.ok(!declares('This follows card 3.4 of the tracker.'))
-  assert.ok(!declares('Card 3.4 is not affected.'))
-  const builder = { id: 'b', name: 'Builder', task: 'Build card 3.4 fix' }, open = { number: 9, url: 'u9', title: 'Card 3.4: x' }
-  assert.equal(cardWarnings([builder], [open], new Set(), 1)[0].url, 'u9')
-  assert.equal(cardWarnings([builder], [open], new Set(['u9']), 1).length, 0)
 })
 
 test('secrets are masked in needs, warnings and the summary', () => {
@@ -316,6 +303,22 @@ test('secrets are hidden and ordinary text stays readable', () => {
   for (const text of plain) assert.equal(mask(text), text)
 })
 
+test('a closed pull request is asked about again now and then, a merged one is not', () => {
+  const old = Date.now() - 3 * 24 * 3600_000
+  assert.equal(github.refreshAfter({ state: 'merged', endedAt: old }, true), Infinity)
+  assert.ok(Number.isFinite(github.refreshAfter({ state: 'closed', endedAt: old }, true)))
+})
+
+test('a password in an address is hidden whatever signs it holds, and quickly', () => {
+  for (const sign of ['?', '#', "'", '"', '/', '@']) assert.doesNotMatch(mask(`postgres://bob:Zq9x${sign}Vb7Nm4@db:5432/x`), /Zq9x|Vb7Nm4/, sign)
+  assert.doesNotMatch(mask('redis://:Zq9xVb7Nm4@db'), /Zq9x/)
+  for (const start of ['glpat-', 'npm_', 'sk_' + 'live_', 'AIza']) assert.doesNotMatch(mask(start + 'Zq9xVb7Nm4'.repeat(3)), /Zq9x/, start)
+  for (const plain of ['http://localhost:3000/a', 'see https://x.dev:8080/a?b=c and me@x.dev']) assert.equal(mask(plain), plain)
+  const start = performance.now()
+  mask('://a:'.repeat(40000))
+  assert.ok(performance.now() - start < 1000)
+})
+
 test('every text that leaves is masked before it is clipped', () => {
   const secret = 'ghp_abcdefghijklmnopqrstuvwxyz012345'
   const pad = n => 'word '.repeat(n / 5)
@@ -341,9 +344,25 @@ test('conflicts, unanswered comments, cancelled checks and unset review decision
   is(view({ reviewDecision: 'CHANGES_REQUESTED', latestReviews: [], reviewRequests: [{ login: 'ann' }] }), 'reviewer', /review again/)
 })
 
-test('closed pull requests are asked about as seldom as merged ones', () => {
-  assert.equal(github.refreshAfter({ state: 'closed' }), github.refreshAfter({ state: 'merged' }))
-  assert.ok(github.refreshAfter({ state: 'open' }) < github.refreshAfter({ state: 'merged' }))
+test('GitHub is left alone about old pull requests, and asked less when no panel is open', async t => {
+  const bin = path.join(HOME, 'gh-count'), log = path.join(bin, 'calls'), was = process.env.PATH
+  const answer = state => JSON.stringify({ number: 1, title: 't', state, mergedAt: state === 'MERGED' ? new Date().toISOString() : null })
+  write(path.join(bin, 'gh'), `#!/bin/sh\necho "$3" >> '${log}'\ncase "$3" in */1) echo '${answer('OPEN')}';; */2) echo '${answer('MERGED')}';; *) echo '${answer('MERGED').replace(/\d{4}-/, '2020-')}';; esac\n`)
+  fs.chmodSync(path.join(bin, 'gh'), 0o755)
+  process.env.PATH = `${bin}:${was}`
+  let clock = Date.now()
+  t.mock.method(Date, 'now', () => clock)
+  try {
+    const [open, today, old] = [1, 2, 3].map(n => `https://github.com/octo/calls/pull/${n}`)
+    const read = async () => { for (const url of [open, today, old]) github.prState(url); for (let i = 0; i < 100 && ![open, today, old].every(github.isSettled); i++) await sleep(20); await sleep(100) }
+    const calls = () => { const all = fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n') : []; fs.rmSync(log, { force: true }); return [open, today, old].map(url => all.filter(l => l === url).length) }
+    const after = async (seconds, isSeen) => { clock += seconds * 1000; if (isSeen) github.noteWatched(); await read(); return calls() }
+    assert.deepEqual(await after(0, true), [1, 1, 1])
+    assert.deepEqual(await after(61, true), [1, 0, 0])
+    assert.deepEqual(await after(61, false), [0, 0, 0])
+    assert.deepEqual(await after(240, false), [1, 0, 0])
+    assert.deepEqual(await after(1800, false), [1, 1, 0])
+  } finally { process.env.PATH = was }
 })
 
 test('the summary says it is still reading before the first scan is done', async () => {
@@ -392,16 +411,16 @@ function scene() {
   const team = makeSession([asked('Start')], { id, name: 'Demo crew', team: { done } })
   const meta = path.join(process.env.CLAUDE_CONFIG_DIR, 'projects', '-tmp-demo', id, 'subagents', 'agent-done.meta.json')
   write(meta, JSON.stringify({ agentType: done.type, finished: true }))
-  const old = new Date(Date.now() - 20 * MINUTE)
+  const old = new Date(Date.now() - 2 * MINUTE)
   fs.utimesSync(meta.replace('.meta.json', '.jsonl'), old, old)
   const plain = makeSession([asked('Start'), said('Shall I a.c it?')], { name: 'abc plain chat' })
   return { team, plain, read: () => {
     const r = officeState('all')
     const need = r.needs.find(n => n.person === plain.id)
-    return { isListed: r.sessions.some(x => x.id === plain.id), name: r.sessions.find(x => x.id === team.id)?.name, isOther: need.isOther, members: r.people.filter(p => p.session === team.id).length }
+    return { isListed: r.sessions.some(x => x.id === plain.id), name: r.sessions.find(x => x.id === team.id)?.name, isOther: need.isOther, isStanding: r.people.some(p => p.id.startsWith(team.id + ':')) }
   } }
 }
-const DEFAULTED = { isListed: true, name: 'Demo crew', isOther: false, members: 1 }
+const DEFAULTED = { isListed: true, name: 'Demo crew', isOther: false, isStanding: false }
 const approved = () => nextStep({ url: 'https://github.com/acme/locked/pull/5', state: 'open', checks: 'pass', review: 'approved' })
 
 test('without a settings file every chat shows under its own name, with no standing team', () => {
@@ -428,7 +447,7 @@ test('the settings file picks chats, names, standing teams and repos merged by o
   configure({ nicknames: { CREW: 'The Crew' } })
   assert.equal(s.read().name, 'The Crew')
   configure({ standingTeams: [s.team.id] })
-  assert.equal(s.read().members, 2)
+  assert.equal(s.read().isStanding, true)
   configure({ cannotMerge: ['Acme/Locked'] })
   assert.equal(approved().turn, 'reviewer')
   configure({ cannotMerge: ['acme/lock'] })
@@ -459,7 +478,11 @@ test('old session files, odd rows and missing folders do not break the office', 
   const odd = makeSession([asked('Start'), called('o1', 'AskUserQuestion', { questions: [{ question: 'Which?', options: 'red' }] })])
   const read = () => officeRpc.output.parse(officeState('all'))
   assert.ok(read().people.some(p => p.id === id))
-  assert.ok(!read().people.some(p => p.id === odd.id))
+  // Options in a shape nobody expects are only read in the chat
+  assert.ok(read().people.some(p => p.id === odd.id))
+  assert.deepEqual(read().needs.filter(n => n.person === odd.id).map(n => [n.text, n.options, n.answer]), [['Which?', [], 'none']])
+  const holes = makeSession([asked('Start'), called('o2', 'AskUserQuestion', { questions: [{ question: 'And?', options: [null] }] })])
+  assert.ok(read().people.some(p => p.id === holes.id))
   const hidden = folder => {
     const full = path.join(process.env.CLAUDE_CONFIG_DIR, folder)
     fs.renameSync(full, full + '.away')
@@ -524,11 +547,11 @@ test('a call unanswered for hours is gone, not stuck, unless the session is held
     return officeState(s.id).people.filter(p => !p.lead)
   }
   assert.deepEqual(scene(undefined, 'executor', 'busy'), [])
-  assert.equal(scene(undefined, 'executor', 'waiting')[0].status, 'working')
+  assert.equal(scene(undefined, 'executor', 'waiting')[0].status, 'waiting')
   const [resting] = scene(STANDING, 'executor', 'busy')
   assert.equal(resting.status, 'idle')
   assert.equal(resting.blocker, null)
-  assert.equal(scene(STANDING, 'executor', 'waiting')[0].status, 'working')
+  assert.equal(scene(STANDING, 'executor', 'waiting')[0].status, 'waiting')
 })
 
 test('the roles this repo ships keep their desks in a standing team', () => {
@@ -536,9 +559,10 @@ test('the roles this repo ships keep their desks in a standing team', () => {
     const s = makeSession([asked('Start')], { id: STANDING, team: { [type.replace(':', '-')]: { type, rows: [said('Done.')] } } })
     const meta = path.join(process.env.CLAUDE_CONFIG_DIR, 'projects', '-tmp-demo', STANDING, 'subagents', `agent-${type.replace(':', '-')}.meta.json`)
     write(meta, JSON.stringify({ agentType: type, finished: true }))
-    const old = new Date(Date.now() - 20 * MINUTE)
+    const old = new Date(Date.now() - 2 * MINUTE)
     fs.utimesSync(meta.replace('.meta.json', '.jsonl'), old, old)
-    const listed = officeState(s.id).people.some(p => !p.lead && p.role === type.split(':').at(-1))
+    // A desk of the standing team is named by its job, not by the agent who sits at it
+    const listed = officeState(s.id).people.some(p => !p.lead && p.id.startsWith(STANDING + ':') && p.role === type.split(':').at(-1))
     assert.equal(listed, type !== 'general-purpose', type)
     fs.rmSync(path.join(path.dirname(meta)), { recursive: true })
   }
@@ -576,4 +600,794 @@ test('the workflow goes to new Claude chats only when it is turned on, and keeps
     write(own, 'My own steps.')
     assert.equal(addWorkflow(chat).systemPrompt, 'Be brief.\n\nMy own steps.')
   } finally { fs.rmSync(own, { force: true }); configure(BASE) }
+})
+
+const done = (id, out = 'fine', extra = {}, minutes = 1) => ({ ...result(id, out, !!extra.isError, minutes), toolUseResult: extra.isError ? `Error: ${out}` : { stdout: out, ...extra.tur } })
+const edited = (id, file, minutes) => [called(id, 'Edit', { file_path: file }, minutes), done(id, 'ok', {}, minutes)]
+const ran = (id, command, minutes, out = 'ok', extra) => [called(id, 'Bash', { command }, minutes), done(id, out, extra, minutes)]
+const notified = (toolId, status, code, minutes) => ({ type: 'user', timestamp: ago(minutes), origin: { kind: 'task-notification' }, promptSource: 'system', message: { role: 'user', content: `<task-notification>\n<task-id>b1</task-id>\n<tool-use-id>${toolId}</tool-use-id>\n<status>${status}</status>\n<summary>Background command "x" ${status} with exit code ${code}</summary>\n</task-notification>` } })
+const shell = (id, command, diff, minutes = 1, cwd = '/repo/demo') => [{ ...called(id, 'Bash', { command }, minutes), cwd }, { ...result(id, 'ok', false, minutes), toolUseResult: { stdout: 'ok', bashEditDiff: { moreFiles: 0, ...diff } } }]
+const leadOf = async (s, ready) => (await until(s, r => r.people[0]?.tokens && (!ready || ready(r.people[0])))).people[0]
+
+test('files are listed from edits and from shell changes that can be put down to the command', async () => {
+  const s = makeSession([
+    ...edited('f1', '/tmp/demo/src/a.go', 9), ...edited('f2', '/repo/other/b.go', 8), ...edited('f6', '/tmp/copy/server/x.go', 8), ...edited('f7', '/private/var/folders/x/T/y.go', 8),
+    ...shell('f3', 'sed -i s/a/b/ src/c.go', { files: [{ filePath: '/tmp/demo/src/c.go' }, { filePath: '/tmp/demo/.omc/state/x.json' }] }, 7, '/tmp/demo'),
+    ...shell('f4', 'git commit -m x', { shared: true, files: [{ filePath: '/tmp/demo/src/theirs.go' }] }, 6, '/tmp/demo'),
+    ...edited('f5', '/tmp/demo/src/a.go', 5),
+  ])
+  const p = await leadOf(s)
+  assert.deepEqual(p.files.map(f => [f.path, f.via]), [['src/a.go', 'edit'], ['src/c.go', 'shell'], ['/repo/other/b.go', 'edit']])
+  assert.equal(p.fileCount, 3)
+  const many = makeSession(Array.from({ length: 35 }, (_, i) => edited('m' + i, `/tmp/demo/f${i}.go`, 90 - i)).flat())
+  const q = await leadOf(many)
+  assert.deepEqual([q.files.length, q.fileCount, q.files[0].path], [30, 35, 'f34.go'])
+})
+
+const proofOf = async (...rows) => (await leadOf(makeSession([asked('Start'), ...rows.flat()]))).proof
+// Most cases only care that nothing is claimed, so "unknown" reads as nothing here
+const stateOf = async (...rows) => { const s = (await proofOf(...rows))?.state; return !s || s === 'unknown' ? null : s }
+const EDIT = () => edited('e' + Math.random(), '/tmp/demo/a.go', 20)
+const check = (command, out, extra, minutes = 10) => ran('c' + Math.random(), command, minutes, out, extra)
+
+test('proof says whether a check ran after the last edit, and how it ended', async () => {
+  assert.equal(await stateOf(check('go test ./...')), null)
+  assert.equal(await stateOf(edited('d1', '/tmp/demo/README.md', 20), edited('d2', '/tmp/demo/docs/notes.txt', 19)), null)
+  assert.equal(await stateOf(EDIT()), 'none')
+  assert.equal(await stateOf(EDIT(), check('cat go.mod && grep test a.go')), 'none')
+  const p = await proofOf(EDIT(), check('cd /tmp/demo && go test ./... 2>&1'))
+  assert.equal(p.state, 'passed')
+  assert.match(p.command, /^go test/)
+  assert.ok(p.checkedAt > p.editedAt)
+  assert.equal(await stateOf(EDIT(), check('npm run typecheck', 'Exit code 2\nsrc/a.ts(1,1): error TS2322: no', { isError: true })), 'failed')
+  assert.equal(await stateOf(check('pytest -q'), edited('d3', '/tmp/demo/a.py', 5)), 'stale')
+  assert.equal(await stateOf(EDIT(), check('pytest -q'), edited('d4', '/tmp/demo/README.md', 5)), 'passed')
+  for (const command of ['cargo test', 'pnpm --filter web lint', 'npx tsc --noEmit', 'python -m pytest', 'make test', './gradlew build', 'timeout 60 node --test scripts/x.mjs', 'uv run ruff check .', 'go vet ./... && golangci-lint run']) {
+    assert.equal(await stateOf(EDIT(), check(command)), 'passed', command)
+  }
+  for (const command of ['go test -list .', 'tsc --version', 'echo go test', 'npm install jest', 'git commit -m "go test passes"']) assert.equal(await stateOf(EDIT(), check(command)), 'none', command)
+})
+
+test('a hidden exit status is never read as passed', async () => {
+  for (const command of ['go test ./... | tail -5', 'go test ./...; echo done', 'go test ./... || true', 'for i in 1 2; do go test ./...; done', 'go vet ./...; go test ./...', '! go test ./...']) {
+    assert.equal(await stateOf(EDIT(), check(command)), null, command)
+  }
+  assert.equal(await stateOf(EDIT(), check('set -o pipefail; go test ./... | tail -5')), 'passed')
+  assert.equal(await stateOf(EDIT(), check('go test ./... | tail -5', '--- FAIL: TestX\nFAIL\tdemo 1s')), 'failed')
+  assert.equal(await stateOf(EDIT(), check('pytest | tail -1', '== 2 failed, 5 passed in 1s ==')), 'failed')
+  assert.equal(await stateOf(EDIT(), check('node --test x.mjs | grep fail', 'ℹ fail 0')), null)
+  assert.equal(await stateOf(EDIT(), check('go test -run Nope ./...', 'ok  demo 0.1s [no tests to run]')), null)
+  assert.equal(await stateOf(EDIT(), check('go test ./... && git push', 'Exit code 1\nrejected', { isError: true })), null)
+  assert.equal(await stateOf(EDIT(), check('go test ./...', "The user doesn't want to proceed", { isError: true })), 'none')
+  assert.equal(await stateOf(EDIT(), check('go test ./...', 'ok', { tur: { interrupted: true } })), 'none')
+})
+
+test('a background check counts when its result arrives', async () => {
+  const start = [called('bg1', 'Bash', { command: 'make test', run_in_background: true }, 10), done('bg1', 'Command running in background with ID: b1', { tur: { backgroundTaskId: 'b1' } }, 10)]
+  assert.equal(await stateOf(EDIT(), start), 'none')
+  assert.equal(await stateOf(EDIT(), start, notified('bg1', 'completed', 0, 8)), 'passed')
+  assert.equal(await stateOf(EDIT(), start, notified('bg1', 'failed', 1, 8)), 'failed')
+  assert.equal(await stateOf(EDIT(), start, edited('d5', '/tmp/demo/b.go', 9), notified('bg1', 'completed', 0, 8)), 'stale')
+  const typed = { ...notified('bg1', 'completed', 0, 8), origin: { kind: 'human' } }
+  assert.equal(await stateOf(EDIT(), start, typed), 'none')
+})
+
+test('a passing check by a teammate after the last edit proves the lead\'s work, and a failing one does not count', async () => {
+  const run = async (out, extra, minutes) => {
+    const s = makeSession([asked('Start'), ...edited('l1', '/tmp/demo/a.go', 20)], { team: { qa: { rows: [...ran('t1', 'go test ./...', minutes, out, extra)] } } })
+    return (await leadOf(s, p => p.proof?.state !== 'none' || extra)).proof.state
+  }
+  assert.equal(await run('ok', undefined, 10), 'passed')
+  assert.equal(await run('Exit code 1\nFAIL', { isError: true }, 10), 'none')
+  assert.equal(await run('ok', undefined, 30), 'stale')
+})
+
+test('a turn that ends on a failed check warns once; a passing or unfinished one does not', async () => {
+  const failing = [asked('Start'), ...EDIT(), ...check('go test ./...', 'Exit code 1\nFAIL', { isError: true })]
+  const of = async (rows, opts) => {
+    const s = makeSession(rows, opts)
+    const r = await until(s, r => r.people[0]?.proof)
+    return r.warnings.filter(w => w.kind === 'failing').map(w => w.text)
+  }
+  const [text, ...more] = await of([...failing, said('Done.')])
+  assert.match(text, /go test/)
+  assert.equal(more.length, 0)
+  assert.deepEqual(await of(failing, { status: 'busy' }), [])
+  assert.deepEqual(await of([...failing, ...check('go test ./...'), said('Done.')]), [])
+})
+
+test('project scripts named in the settings are checks', async () => {
+  configure({ ...BASE, checks: ['scripts/verify.sh'] })
+  assert.equal(await stateOf(EDIT(), check('bash scripts/verify.sh --all')), 'passed')
+  assert.equal(await stateOf(EDIT(), check('cat scripts/verify.sh')), 'none')
+  configure(BASE)
+})
+
+test('context is what the latest reply held, and what was held before the last compaction', async () => {
+  const usage = (input, read, made) => ({ input_tokens: input, cache_read_input_tokens: read, cache_creation_input_tokens: made, output_tokens: 1 })
+  const boundary = { type: 'system', subtype: 'compact_boundary', timestamp: ago(5), compactMetadata: { trigger: 'auto', preTokens: 150000, postTokens: 20000 } }
+  const s = makeSession([asked('Start'), said('one', { usage: usage(10, 1000, 100) })])
+  assert.deepEqual((await leadOf(s)).context, { used: 1110, compactions: 0 })
+  // A log is read again at most every five seconds
+  await sleep(5100)
+  s.add(boundary)
+  const after = await leadOf(s, p => p.context?.compactions)
+  assert.deepEqual(after.context, { used: 20000, compactions: 1, tokensBeforeCompaction: 150000 })
+  await sleep(5100)
+  s.add(said('two', { usage: usage(5, 25000, 0) }))
+  assert.equal((await leadOf(s, p => p.context.used === 25005)).context.used, 25005)
+})
+
+test('a check speaks only for the repository it ran in', async () => {
+  for (const repo of ['one', 'two']) fs.mkdirSync(path.join(HOME, 'repos', repo, '.git'), { recursive: true })
+  const at = repo => path.join(HOME, 'repos', repo)
+  const inRepo = (command, minutes = 10) => ran('r' + Math.random(), command, minutes).map(row => ({ ...row, cwd: at('one') }))
+  const edit = repo => edited('r' + Math.random(), path.join(at(repo), 'a.go'), 20)
+  assert.equal(await stateOf(edit('one'), inRepo('go test ./...')), 'passed')
+  assert.equal(await stateOf(edit('two'), inRepo('go test ./...')), 'none')
+  assert.equal(await stateOf(edit('two'), inRepo(`cd "${at('two')}" && go test ./...`)), 'passed')
+  assert.equal(await stateOf(edit('two'), inRepo(`W="${at('two')}"; cd $W && go test ./...`)), 'passed')
+  assert.equal(await stateOf(edit('one'), inRepo('cd $ELSEWHERE && go test ./...')), null)
+  assert.equal(await stateOf(edit('one'), inRepo('go test ./...'), edit('one').map(r => ({ ...r, timestamp: ago(5) })), inRepo('cd ../two && go test ./...', 2)), 'stale')
+})
+
+test('a failure on files the same script rewrote is not the work failing', async () => {
+  for (const command of ["sed -i '' 's/a/b/' a.go && go test ./...; git checkout a.go", 'cp old.go a.go; go test ./... | tail -3', 'python3 - <<E\nopen("a.go","w").write("x")\nE\ngo test ./...',
+    "run() { go test ./... | tail -3; }; sed -i '' 's/a/b/' a.go; run; cp /tmp/a.go.bak a.go"]) {
+    const extra = command.startsWith('python3') ? { isError: true } : undefined
+    assert.equal(await stateOf(EDIT(), check(command, 'Exit code 1\n--- FAIL: TestX\nFAIL demo', extra)), null, command)
+  }
+  assert.equal(await stateOf(EDIT(), check('go test ./... > /tmp/log; cp /tmp/log /tmp/kept', '--- FAIL: TestX')), 'failed')
+})
+
+test('a script that edits and then checks has checked its own edit', async () => {
+  const both = shell('s1', 'gofmt -w a.go && go test ./...', { files: [{ filePath: '/tmp/demo/a.go' }] }, 10, '/tmp/demo')
+  assert.equal(await stateOf(EDIT(), [both[0], { ...both[1], timestamp: ago(8) }]), 'passed')
+})
+
+const { answer, askCheck } = await load('answer.ts')
+const { notifyPass, stopNotify, syncNotify } = await load('notify.ts')
+
+const inPaseo = (session, extra = {}) => write(path.join(process.env.PASEO_HOME, 'agents', 'demo', 'agent-' + session.id + '.json'), JSON.stringify({ id: 'agent-' + session.id, updatedAt: ago(1), persistence: { sessionId: session.id }, ...extra }))
+// A Paseo that only writes down what it is asked to do
+function fakePaseo(snapshot = {}) {
+  const sent = []
+  const paseo = { agents: { ref: id => {
+    const now = { status: 'idle', pendingPermissions: [], archivedAt: null, ...snapshot }
+    return { id, ...now, refresh: async () => ({ agent: now }),
+      send: async (text, options) => { await sleep(5); sent.push({ id, text, options }) },
+      respondToPermission: async options => { await sleep(5); sent.push({ id, ...options }) } }
+  } } }
+  return { paseo, sent }
+}
+const QUESTION = { question: 'Which colour should the door be?', header: 'Colour', options: [{ label: 'Red' }, { label: 'Green' }] }
+const questioning = (questions = [QUESTION], { isHidden, isArchived, isOutside } = {}) => {
+  const s = makeSession([asked('Start'), called('q' + Math.random(), 'AskUserQuestion', { questions })], { status: 'busy', ...(isHidden && { name: 'private chat' }) })
+  if (!isOutside) inPaseo(s, isArchived ? { archivedAt: ago(1) } : {})
+  const need = () => officeState('all').needs.find(n => n.person === s.id)
+  return { ...s, need }
+}
+const permission = (questions = [QUESTION], kind = 'question') => ({ id: 'perm-1', kind, name: 'AskUserQuestion', input: { questions } })
+
+test('only one single-choice question in a live Paseo chat can be answered from the panel', () => {
+  configure(BASE)
+  assert.equal(questioning().need().answer, 'options')
+  assert.equal(questioning([QUESTION, QUESTION]).need().answer, 'none')
+  assert.equal(questioning([{ ...QUESTION, multiSelect: true }]).need().answer, 'none')
+  assert.equal(questioning([{ question: 'Name it?' }]).need().answer, 'none')
+  assert.equal(questioning([QUESTION], { isHidden: true }).need().answer, 'none')
+  assert.equal(questioning([QUESTION], { isOutside: true }).need().answer, 'none')
+  const archived = questioning([QUESTION], { isArchived: true }).need()
+  assert.deepEqual([archived.answer, archived.agentId], ['none', ''])
+})
+
+test('an answer is the original label sent to the permission that asks the same question, once', async () => {
+  const s = questioning(), need = s.need()
+  const other = permission([{ ...QUESTION, question: 'Something else?' }])
+  const { paseo, sent } = fakePaseo({ pendingPermissions: [{ ...permission(), id: 'tool', kind: 'tool' }, { ...other, id: 'other' }, permission()] })
+  const twice = await Promise.all([answer({ needId: need.id, option: 1, text: 'ignore me' }, paseo), answer({ needId: need.id, option: 1 }, paseo)])
+  assert.deepEqual(twice.map(r => r.status).sort(), ['gone', 'sent'])
+  assert.deepEqual(sent, [{ id: 'agent-' + s.id, requestId: 'perm-1', response: { behavior: 'allow', updatedInput: { answers: { [QUESTION.question]: 'Green' } } } }])
+  assert.equal((await answer({ needId: need.id, option: 0 }, paseo)).status, 'gone')
+})
+
+test('nothing is sent when the question is gone, changed or out of range', async () => {
+  const run = async (snapshot, input = { option: 0 }) => {
+    const need = questioning().need(), { paseo, sent } = fakePaseo(snapshot)
+    const { status } = await answer({ needId: need.id, ...input }, paseo)
+    assert.equal(sent.length, 0)
+    return status
+  }
+  assert.equal(await run({ pendingPermissions: [] }), 'gone')
+  assert.equal(await run({ pendingPermissions: [permission([{ ...QUESTION, question: 'Which colour?' }])] }), 'gone')
+  assert.equal(await run({ pendingPermissions: [permission([{ ...QUESTION, options: [{ label: 'Blue' }] }])] }), 'gone')
+  assert.equal(await run({ pendingPermissions: [permission()], archivedAt: ago(1) }), 'refused')
+  assert.equal(await run({ pendingPermissions: [permission()] }, { option: 7 }), 'refused')
+  assert.equal(await run({ pendingPermissions: [permission()] }, { text: 'Red' }), 'refused')
+  assert.equal((await answer({ needId: 'nobody:nothing', option: 0 }, fakePaseo().paseo)).status, 'gone')
+})
+
+test('a typed reply needs the setting, an idle agent and a reply question, and is queued', async () => {
+  const replying = () => { const s = makeSession([asked('Start'), said('Shall I publish it?')]); inPaseo(s); return { ...s, need: () => officeState('all').needs.find(n => n.person === s.id) } }
+  configure(BASE)
+  const off = replying()
+  assert.equal(off.need().answer, 'none')
+  assert.equal((await answer({ needId: off.need().id, text: 'yes' }, fakePaseo().paseo)).status, 'refused')
+  configure({ ...BASE, replies: true })
+  const s = replying(), need = s.need()
+  assert.equal(need.answer, 'text')
+  const busy = fakePaseo({ status: 'running' })
+  assert.equal((await answer({ needId: need.id, text: 'yes' }, busy.paseo)).status, 'busy')
+  assert.equal((await answer({ needId: need.id, text: '  ' }, fakePaseo().paseo)).status, 'refused')
+  const { paseo, sent } = fakePaseo()
+  assert.equal((await answer({ needId: need.id, text: 'yes, publish' }, paseo)).status, 'sent')
+  assert.deepEqual(sent, [{ id: 'agent-' + s.id, text: 'yes, publish', options: { activeTurnBehavior: 'queue' } }])
+  assert.equal(busy.sent.length, 0)
+  configure(BASE)
+})
+
+test('a check can be asked for once per edit, only of an idle lead with a live agent', async () => {
+  const work = async (status = 'idle', isOutside) => {
+    const s = makeSession([asked('Start'), ...EDIT()], { status })
+    if (!isOutside) inPaseo(s)
+    const lead = () => officeState(s.id).people[0]
+    await until(s, r => r.people[0]?.proof)
+    return { ...s, lead }
+  }
+  assert.equal((await work('busy')).lead().canAskCheck, false)
+  assert.equal((await work('idle', true)).lead().canAskCheck, false)
+  const s = await work()
+  assert.equal(s.lead().canAskCheck, true)
+  assert.equal((await askCheck({ person: s.id }, fakePaseo({ status: 'running' }).paseo)).status, 'busy')
+  const { paseo, sent } = fakePaseo()
+  const twice = await Promise.all([askCheck({ person: s.id }, paseo), askCheck({ person: s.id }, paseo)])
+  assert.deepEqual(twice.map(r => r.status).sort(), ['refused', 'sent'])
+  assert.deepEqual(sent, [{ id: 'agent-' + s.id, text: "Run this project's checks on the final version and show the output. Don't change anything else.", options: { activeTurnBehavior: 'queue' } }])
+  assert.equal(s.lead().canAskCheck, false)
+  assert.equal((await askCheck({ person: s.id }, paseo)).status, 'refused')
+})
+
+test('a notification is sent once, only for what appears later and Paseo does not announce', async () => {
+  const sent = [], notifications = { send: async input => (sent.push(input), { status: 'sent' }) }
+  const before = questioning([QUESTION], { isOutside: true })
+  configure(BASE)
+  await notifyPass(notifications)
+  assert.equal(sent.length, 0)
+  configure({ ...BASE, notify: true })
+  const passes = async () => { for (let i = 0; i < 3; i++) { await sleep(150); await notifyPass(notifications) } }
+  // As on a machine that never notified: what is already there is recorded, not announced
+  fs.rmSync(path.join(path.dirname(process.env.AGENT_OFFICE_CACHE), 'notified.json'), { force: true })
+  stopNotify()
+  await passes()
+  assert.equal(sent.length, 0)
+  const after = questioning([QUESTION], { isOutside: true }), inside = questioning()
+  await passes()
+  assert.equal(sent.length, 1, JSON.stringify(sent))
+  assert.equal(sent[0].title, 'AI Office')
+  assert.equal(sent[0].body, 'A Claude chat has a question')
+  assert.doesNotMatch(JSON.stringify(sent), /colour|door|Demo/i)
+  // Forgetting what is in memory, as a reload does, repeats nothing
+  stopNotify()
+  await passes()
+  assert.equal(sent.length, 1)
+  configure(BASE)
+  const late = questioning([QUESTION], { isOutside: true })
+  await passes()
+  assert.equal(sent.length, 1)
+  assert.ok(late)
+  stopNotify()
+  assert.ok(before && after && inside)
+})
+
+test('the notify timer runs only while the setting is on', async t => {
+  const started = t.mock.method(globalThis, 'setInterval'), cleared = t.mock.method(globalThis, 'clearInterval')
+  const notifications = { send: async () => ({ status: 'sent' }) }
+  configure(BASE)
+  syncNotify(notifications)
+  assert.equal(started.mock.callCount(), 0)
+  configure({ ...BASE, notify: true })
+  syncNotify(notifications)
+  syncNotify(notifications)
+  assert.equal(started.mock.callCount(), 1)
+  assert.equal(started.mock.calls[0].arguments[1], 30000)
+  configure(BASE)
+  syncNotify(notifications)
+  assert.ok(cleared.mock.callCount() >= 1)
+  await sleep(50)
+})
+
+const db = command => databaseOf(command)?.kind ?? null
+test('a database host is read from its own name, from any provider', () => {
+  configure(PLAIN)
+  for (const host of ['db.prod.acme.io', 'acme-production.postgres.example.net', 'live-db.acme.io', 'prod_1.abc.eu-west-1.rds.amazonaws.com']) assert.equal(db(`psql -h ${host} -c 'select 1'`), 'prod', host)
+  for (const host of ['staging-db.acme.io', 'db.stage.acme.io', 'dev-db.abc.eu-west-1.rds.amazonaws.com', 'acme-qa.example.net', 'uat.acme.io', 'sandbox-pg.example.net', 'db.stg.acme.io', 'test-db.acme.io']) assert.equal(db(`mysql -h ${host} -e 'select 1'`), 'staging', host)
+  for (const host of ['db.acme.io', 'devon.acme.io', 'alive.acme.io', 'products.acme.io', '10.2.3.4', 'x.abc.eu-west-1.rds.amazonaws.com', 'localhost', 'host.docker.internal']) assert.equal(db(`psql -h ${host} -c 'select 1'`), null, host)
+  assert.equal(db('psql postgres://u:p@db.prod.acme.io:5432/app -c "select 1"'), 'prod')
+  assert.equal(db('psql "$DATABASE_URL" -c "select 1"'), null)
+  assert.equal(databaseOf('psql "$DATABASE_URL" -c "select 1"', 'count rows in the prod database'), null)
+  assert.equal(databaseOf('psql -h db.acme.io -c "select 1"', 'count rows in the prod database').kind, 'prod')
+  assert.equal(db('DATABASE_URL=postgres://u:p@db.dev.acme.io/app; psql "$DATABASE_URL" -c "select 1"'), 'staging')
+})
+
+test('the settings name hosts over everything, staging first', () => {
+  configure({ ...PLAIN, databases: { production: ['shop.example', 'blue-cluster'], staging: ['shop.example/test', 'prod-copy'] } })
+  assert.equal(db("psql -h db.shop.example -c 'select 1'"), 'prod')
+  assert.equal(db("psql -h blue-cluster.internal -c 'select 1'"), 'prod')
+  assert.equal(db("psql -h prod-copy.acme.io -c 'select 1'"), 'staging')
+  assert.equal(db("psql postgres://db.shop.example/test -c 'select 1'"), 'staging')
+  configure({ ...PLAIN, databases: { production: ['shop'], staging: ['shop'] } })
+  assert.equal(db("psql -h shop.acme.io -c 'select 1'"), 'staging')
+  configure(PLAIN)
+})
+
+test('mongo and redis calls are recognised, and a write is claimed only when it shows', () => {
+  configure(PLAIN)
+  const of = command => { const d = databaseOf(command); return d && [d.kind, d.isWrite] }
+  assert.deepEqual(of("mongosh 'mongodb+srv://u:p@cluster.prod.acme.io/app' --eval 'db.users.find()'"), ['prod', false])
+  assert.deepEqual(of("mongosh --host db.prod.acme.io --eval 'db.users.updateMany({}, {})'"), ['prod', true])
+  assert.deepEqual(of("mongo mongodb://db.stage.acme.io/app --eval 'db.users.deleteOne({})'"), ['staging', true])
+  assert.deepEqual(of('redis-cli -h cache.prod.acme.io get user:1'), ['prod', false])
+  assert.deepEqual(of('redis-cli -h cache.prod.acme.io -p 6379 del user:1'), ['prod', true])
+  assert.deepEqual(of('redis-cli -u redis://cache.stg.acme.io flushall'), ['staging', true])
+  assert.equal(of('redis-cli set a b'), null)
+  assert.equal(databaseOf('redis-cli set a b', 'seed the prod database'), null)
+  assert.equal(of('mongosh --eval "db.users.drop()"'), null)
+})
+
+test('a newer published version is reported; anything else is silence, asked seldom', async t => {
+  const { version } = await load('version.ts')
+  const later = version.replace(/\d+$/, n => Number(n) + 1), older = '0.0.1'
+  let clock = 1_000_000, n = 0
+  t.mock.method(Date, 'now', () => clock)
+  const fresh = () => import(pathToFileURL(path.join(SERVER, 'update.ts')).href + '?' + n++)
+  const reply = (found, ok = true) => { const read = async url => (read.asked.push(url), { ok, body: [Buffer.from(JSON.stringify({ version: found }))] }); read.asked = []; return read }
+  const offline = () => { const read = async () => { read.asked.push(1); throw new Error('offline') }; read.asked = []; return read }
+  configure(BASE)
+  for (const [read, expected, wait] of [[reply(later), { current: version, latest: later }, 24], [reply(version), null, 24], [reply(older), null, 24], [reply('v9 beta'), null, 1], [reply(later, false), null, 1], [offline(), null, 1]]) {
+    const { newVersion } = await fresh()
+    newVersion(read)
+    await sleep(5)
+    assert.deepEqual(newVersion(read), expected)
+    clock += wait * 3600_000 - 1
+    newVersion(read)
+    assert.equal(read.asked.length, 1)
+    clock += 2
+    newVersion(read)
+    assert.equal(read.asked.length, 2)
+    await sleep(5)
+  }
+  // The address may not exist yet: nothing is said, and it is asked again the next day
+  const gone = async () => { gone.asked++; return { ok: false, status: 404 } }, { newVersion: beforeRename } = await fresh()
+  gone.asked = 0
+  beforeRename(gone)
+  await sleep(5)
+  clock += 24 * 3600_000 - 1
+  assert.equal(beforeRename(gone), null)
+  assert.equal(gone.asked, 1)
+  clock += 2
+  beforeRename(gone)
+  assert.equal(gone.asked, 2)
+  configure({ ...BASE, checkUpdates: false })
+  const read = reply(later), { newVersion } = await fresh()
+  assert.equal(newVersion(read), null)
+  await sleep(5)
+  assert.equal(read.asked.length, 0)
+  configure(BASE)
+  assert.equal(officeState('all').update, null)
+})
+
+test('a resting standing teammate leaves after three idle minutes and returns under the same name', async () => {
+  const id = '88888888-0000-0000-0000-' + String(Date.now()).slice(-12)
+  configure({ ...BASE, standingTeams: [id] })
+  const s = makeSession([asked('Start')], { id, team: { artist: { type: 'oh-my-claudecode:designer', rows: [...edited('d1', '/tmp/demo/a.go', 30)] } } })
+  const dir = path.join(process.env.CLAUDE_CONFIG_DIR, 'projects', '-tmp-demo', id, 'subagents'), log = path.join(dir, 'agent-artist.jsonl')
+  write(path.join(dir, 'agent-artist.meta.json'), JSON.stringify({ agentType: 'oh-my-claudecode:designer', finished: true }))
+  const quietFor = minutes => { const at = new Date(Date.now() - minutes * MINUTE); fs.utimesSync(log, at, at) }
+  const mate = () => { const r = officeState(id); return { left: r.left, it: r.people.find(p => !p.lead), lead: r.people.length } }
+  quietFor(2)
+  const before = mate()
+  assert.equal(before.it?.status, 'idle')
+  quietFor(4)
+  const away = mate()
+  // Only who the Team list shows is counted, and it lists no teammates
+  assert.deepEqual([away.it, away.left, away.lead], [undefined, before.left, 1])
+  assert.equal(away.left, officeState(id).home.length)
+  write(path.join(dir, 'agent-artist2.meta.json'), JSON.stringify({ agentType: 'oh-my-claudecode:designer' }))
+  write(path.join(dir, 'agent-artist2.jsonl'), lines([called('d2', 'Bash', { command: 'make' })]))
+  const back = mate().it
+  assert.deepEqual([back.id, back.name, back.status], [before.it.id, before.it.name, 'working'])
+  configure(BASE)
+})
+
+test('a quiet teammate with a step waiting stays, however long the log has been still', () => {
+  const id = '77777777-0000-0000-0000-' + String(Date.now()).slice(-12)
+  configure({ ...BASE, standingTeams: [id] })
+  makeSession([asked('Start')], { id, status: 'waiting', team: { builder: { type: 'executor', rows: [called('b1', 'Bash', { command: 'make' }, 30)] } } })
+  const log = path.join(process.env.CLAUDE_CONFIG_DIR, 'projects', '-tmp-demo', id, 'subagents', 'agent-builder.jsonl'), old = new Date(Date.now() - 30 * MINUTE)
+  fs.utimesSync(log, old, old)
+  assert.equal(officeState(id).people.filter(p => !p.lead).length, 1)
+  configure(BASE)
+})
+
+// A repository outside the temporary folders, which only has to be named
+const WORK = () => edited('e' + Math.random(), '/repo/demo/a.go', 20)
+const at = (rows, minutes) => rows.map(r => ({ ...r, timestamp: ago(minutes) }))
+const fail = (command, minutes) => check(command, 'Exit code 1\n--- FAIL: TestX', { isError: true }, minutes)
+
+test('a failed check is not undone by another check, or a narrower one, that passed', async () => {
+  assert.equal(await stateOf(EDIT(), fail('npm test', 10), check('tsc --noEmit', '', {}, 5)), 'failed')
+  assert.equal(await stateOf(EDIT(), fail('go test ./...', 10), check('go test ./one', 'ok', {}, 5)), 'failed')
+  assert.equal(await stateOf(EDIT(), fail('go test ./...', 10), check('go test ./...', 'ok', {}, 5)), 'passed')
+  assert.equal((await proofOf(EDIT(), fail('npm test', 10), check('tsc --noEmit', '', {}, 5))).command, 'npm test')
+})
+
+test('a visible exit status of zero is trusted over the words in the output', async () => {
+  for (const out of ['✖ 2 problems (0 errors, 2 warnings)', 'retrying after 1 failed attempt\nok', 'npm error cleanup\nok']) assert.equal(await stateOf(EDIT(), check('npm test', out)), 'passed', out)
+  assert.equal(await stateOf(EDIT(), check('npm test | tail -3', '2 tests failed')), 'failed')
+})
+
+test('an edit after the check in the same script is not covered by it', async () => {
+  const list = { files: [{ filePath: '/repo/demo/a.go' }] }
+  for (const [command, state] of [["go test ./... && sed -i '' s/a/b/ a.go", 'stale'], ['npm test && npm run format', 'stale'], ['go test ./... && ./regenerate.sh', null]]) {
+    const rows = shell('s1', command, list)
+    assert.equal(await stateOf(WORK(), [rows[0], { ...rows[1], timestamp: ago(0.5) }]), state, command)
+  }
+  const rows = shell('s2', 'gofmt -w a.go && go test ./... && git status && echo done', list, 10)
+  assert.equal(await stateOf(WORK(), [rows[0], { ...rows[1], timestamp: ago(8) }]), 'passed')
+})
+
+test('a failure followed by a re-run that cannot be read says nothing', async () => {
+  assert.equal(await stateOf(EDIT(), fail('go test ./...', 10), check('go test ./... | tail -3', 'ok', {}, 5)), null)
+  assert.equal(await stateOf(EDIT(), fail('go test ./...', 10), check('tsc | tail -3', 'ok', {}, 5)), 'failed')
+})
+
+test('a shared list that names code after the check takes the pass back', async () => {
+  const shared = (minutes, file) => shell('s' + Math.random(), 'sleep 1', { shared: true, files: [{ filePath: file }] }, minutes)
+  const pass = check('go test ./...', 'ok', {}, 10)
+  assert.equal(await stateOf(WORK(), pass, shared(5, '/repo/demo/a.go')), null)
+  assert.equal(await stateOf(WORK(), pass, shared(5, '/repo/demo/README.md')), 'passed')
+  assert.equal(await stateOf(WORK(), pass, shared(15, '/repo/demo/a.go')), 'passed')
+})
+
+test('a shell command that clearly writes code, with nothing listing it, takes the pass back', async () => {
+  const pass = check('go test ./...', 'ok', {}, 10)
+  const writes = ["sed -i '' s/a/b/ a.go", "perl -pi -e s/a/b/ a.go", 'echo x > a.go', 'cat >> pkg/a.go <<E\nx\nE', 'echo x | tee a.go', 'cp /tmp/a.go a.go', 'mv b.go c.go', 'git checkout -- a.go', 'git restore .',
+    'git apply /tmp/x.patch', 'go generate ./...', 'dd if=/tmp/a of=a.go', 'ln -sf /tmp/a.go a.go', 'truncate -s 0 a.go', 'prettier --write .', 'ruff format .', 'gofmt -w .', "python3 - <<E\nopen('a.go','w').write('x')\nE", `node -e "require('fs').writeFileSync('a.ts','x')"`, "bash -c 'sed -i s/a/b/ a.go'", "ls | xargs sed -i '' s/a/b/", 'cd pkg && echo x > "$NAME.go"']
+  for (const command of writes) {
+    assert.equal(await stateOf(WORK(), pass, shell('w', command, { shared: true, files: [] }, 5)), null, command)
+    assert.equal(await stateOf(WORK(), pass, ran('w', command, 5)), null, command)
+  }
+  const reads = ['git status', 'grep -r x .', 'go list ./... 2>/dev/null', 'echo x > /tmp/x.go', 'echo x > "$TMPDIR/x.go"', 'sed -n 1,5p a.go', "sed -i '' s/a/b/ README.md", 'git checkout -b feature', 'git stash list', 'git log --grep revert', 'D=/tmp/x; cat a.go > $D/a.go',
+    "python3 -c \"open('/tmp/out.json','w').write('x')\"", "f=/tmp/body; python3 - \"$f\" <<E\nimport sys\nopen(sys.argv[1],'w').write('x')\nE", 'prettier --check .', 'black --check .']
+  for (const command of reads) assert.equal(await stateOf(WORK(), pass, shell('r', command, { shared: true, files: [] }, 5)), 'passed', command)
+  const there = check('cd /repo/demo && go test ./...', 'ok', {}, 10)
+  assert.equal(await stateOf(WORK(), there, shell('r', 'cd /elsewhere && sed -i s/a/b/ a.go', { shared: true, files: [] }, 5)), 'passed')
+  assert.equal(await stateOf(WORK(), there, shell('w', 'cd /repo/demo/pkg && sed -i s/a/b/ a.go', { shared: true, files: [] }, 5)), null)
+  // A list that can be put down to the command is believed
+  assert.equal(await stateOf(WORK(), pass, shell('w', 'gofmt -w .', { files: [{ filePath: '/repo/demo/README.md' }] }, 5)), 'passed')
+  // Refused calls ran nothing
+  assert.equal(await stateOf(WORK(), pass, ran('w', 'echo x > a.go', 5, 'Permission to use Bash has been denied', { isError: true })), 'passed')
+  // Before the check, or in its own script before it, the check saw the write
+  assert.equal(await stateOf(WORK(), ran('w', 'echo x > a.go', 15), pass), 'passed')
+  assert.equal(await stateOf(WORK(), check('echo x > a.go && go test ./...', 'ok')), 'passed')
+  assert.equal(await stateOf(WORK(), check("go test ./... && echo x > a.go", 'ok')), null)
+  // Only files known for sure are named
+  assert.deepEqual((await leadOf(makeSession([asked('Start'), ...WORK(), ...ran('w', 'echo x > b.go', 5)]))).files.map(f => f.path).length, 1)
+})
+
+test('dry runs are not checks, and build files are not documents', async () => {
+  for (const command of ['make -n test', 'make --dry-run test', 'just -n test']) assert.equal(await stateOf(EDIT(), check(command, 'go test')), 'none', command)
+  assert.equal(await stateOf(EDIT(), check('make -j8 test', 'ok')), 'passed')
+  for (const file of ['requirements.txt', 'requirements-dev.txt', 'CMakeLists.txt']) assert.equal(await stateOf(EDIT(), check('go test ./...', 'ok'), edited('b', '/tmp/demo/' + file, 5)), 'stale', file)
+})
+
+test('long blank output and long tokens are read quickly', async () => {
+  const { hasFailure, databaseOf } = await import('../server/describe.ts')
+  const from = performance.now()
+  hasFailure('\n'.repeat(100_000) + 'ok')
+  databaseOf('mysql -h db -e "select 1" # ' + 'a'.repeat(100_000))
+  assert.ok(performance.now() - from < 500)
+})
+
+test('a click answers the call it was shown for, not another that reads the same', async () => {
+  configure(BASE)
+  const named = (id, call) => ({ ...permission(), id, ...(call && { metadata: { toolUseId: call } }) })
+  for (const [pending, status, to] of [
+    [call => [named('perm-8', 'other'), named('perm-9', call)], 'sent', 'perm-9'], [() => [named('perm-8', 'other')], 'refused'],
+    [() => [named('a'), named('b')], 'refused'], [() => [named('only')], 'sent', 'only']]) {
+    const need = questioning().need(), { paseo, sent } = fakePaseo({ pendingPermissions: pending(need.id.split(':').at(-1)) })
+    assert.equal((await answer({ needId: need.id, option: 0 }, paseo)).status, status)
+    assert.deepEqual(sent.map(x => x.requestId), to ? [to] : [])
+  }
+})
+
+test('a question that would be cut is only read in the chat', () => {
+  configure(BASE)
+  const asks = (question, option = { label: 'Keep' }) => questioning([{ question, options: [option] }]).need()
+  assert.equal(asks('fine').answer, 'options')
+  assert.equal(asks('x'.repeat(1001)).answer, 'none')
+  assert.equal(asks('fine', { label: 'y'.repeat(121) }).answer, 'none')
+  assert.equal(asks('fine', { label: 'y', description: 'z'.repeat(301) }).answer, 'none')
+  assert.deepEqual(asks('fine', { label: 'y', description: 'Nothing moves' }).descriptions, ['Nothing moves'])
+})
+
+test('a refusal that passes says busy, and a thrown error says failed', async () => {
+  configure(BASE)
+  const thrown = { agents: { ref: () => ({ refresh: async () => { throw new Error('down') } }) } }
+  assert.equal((await answer({ needId: questioning().need().id, option: 0 }, thrown)).status, 'failed')
+  const edited = async status => {
+    const s = makeSession([asked('Start'), ...EDIT()], { status })
+    inPaseo(s)
+    await until(s, r => r.people[0]?.proof)
+    return s
+  }
+  assert.equal((await askCheck({ person: (await edited('busy')).id }, fakePaseo().paseo)).status, 'busy')
+  const idle = await edited('idle')
+  assert.equal((await askCheck({ person: idle.id }, fakePaseo({ status: 'running' }).paseo)).status, 'busy')
+  assert.equal((await askCheck({ person: idle.id }, fakePaseo({ status: 'error' }).paseo)).status, 'refused')
+})
+
+test('a later stuck step or failed check is news again, and one failed send holds up nothing', async t => {
+  configure({ ...BASE, notify: true })
+  stopNotify()
+  const keys = []
+  let throwing = ''
+  const notifications = { send: async n => { if (n.key.includes(throwing) && throwing) throw new Error('down'); keys.push(n.key); return { status: 'sent' } } }
+  await notifyPass(notifications)
+  await sleep(100)
+  await notifyPass(notifications)
+  const slow = since => called('s' + since, 'Bash', { command: 'sleep 1' }, since)
+  const s = makeSession([asked('Start'), slow(30)], { status: 'busy' })
+  const isStuck = r => r.warnings.some(w => w.id === 'stuck:' + s.id)
+  await until(s, isStuck)
+  await notifyPass(notifications)
+  s.add(done('s30'), slow(20))
+  await sleep(5100)
+  await until(s, r => isStuck(r) && r.warnings.some(w => w.id === 'stuck:' + s.id && w.at < Date.now() - 19 * 60_000 && w.at > Date.now() - 21 * 60_000))
+  await notifyPass(notifications)
+  assert.equal(keys.filter(k => k.startsWith('stuck:' + s.id)).length, 2)
+  keys.length = 0
+  const first = makeSession([asked('Start'), said('Should I go on?')]), second = makeSession([asked('Start'), said('Should I stop?')])
+  throwing = first.id
+  await notifyPass(notifications)
+  await notifyPass(notifications)
+  assert.equal(keys.filter(k => k.startsWith(second.id)).length, 1)
+  throwing = ''
+  await notifyPass(notifications)
+  assert.equal(keys.filter(k => k.startsWith(first.id)).length, 1)
+  stopNotify()
+  configure(BASE)
+})
+
+test('secrets in quotes, in URLs and in Go database names stay hidden', async () => {
+  const { checkOf } = await import('../server/describe.ts')
+  for (const command of ['go test --password "open sesame"', 'go test --token "open sesame"', 'go test postgres://u:open@sesame@db/x', 'go test -dsn "root:open@sesame@tcp(db:3306)/x"', 'go test ./... -args "u:sesame@unix(/s)/x"']) {
+    assert.doesNotMatch(mask(checkOf(command).command), /sesame/, command)
+  }
+})
+
+test('a broken field keeps the others, and never turns the update check back on', async () => {
+  const { settings } = await load('settings.ts')
+  for (const broken of ['{nope', '[]', '{"checkUpdates":false,"show":"demo"}', '{"nicknames":1}']) {
+    configure(broken)
+    assert.equal(settings().checkUpdates, false, broken)
+  }
+  configure({ show: 'demo', cannotMerge: ['a/b'] })
+  assert.deepEqual([settings().show, settings().cannotMerge], [[], ['a/b']])
+  configure(BASE)
+  assert.equal(settings().checkUpdates, true)
+})
+
+test('an odd or endless published version is ignored, and never breaks the reading', async t => {
+  const { version } = await load('version.ts')
+  const later = version.replace(/\d+$/, n => Number(n) + 1)
+  const fresh = () => import(pathToFileURL(path.join(SERVER, 'update.ts')).href + '?odd' + Math.random())
+  const reply = body => async () => ({ ok: true, body: [Buffer.from(body)] })
+  configure(BASE)
+  for (const body of [JSON.stringify({ version: [later] }), JSON.stringify({ version: later, long: 'x'.repeat(70_000) }), 'nope']) {
+    const { newVersion } = await fresh()
+    newVersion(reply(body))
+    await sleep(5)
+    assert.equal(newVersion(reply(body)), null, body.slice(0, 30))
+  }
+  const { newVersion } = await fresh()
+  newVersion(reply(JSON.stringify({ version: later })))
+  await sleep(5)
+  // A list that reads as a version must not replace the one already known
+  let clock = Date.now() + 2 * 24 * 3600_000
+  t.mock.method(Date, 'now', () => clock)
+  newVersion(reply(JSON.stringify({ version: ['99.0.0'] })))
+  await sleep(5)
+  assert.deepEqual(newVersion(reply('')), { current: version, latest: later })
+  const find = Array.prototype.findIndex
+  t.after(() => { Array.prototype.findIndex = find })
+  Array.prototype.findIndex = function (...args) { if (this.length === 3 && this.every(n => typeof n === 'number')) throw new Error('boom'); return find.apply(this, args) }
+  assert.equal(newVersion(reply('')), null)
+  Array.prototype.findIndex = find
+})
+
+test('what was asked is forgotten after some days', async () => {
+  const { loadKept, saveKept } = await load('keep.ts')
+  saveKept('asked', new Map([['old:1', Date.now() - 8 * 24 * 3600_000], ['new:1', Date.now()]]))
+  const later = await import(pathToFileURL(path.join(SERVER, 'answer.ts')).href + '?later')
+  assert.deepEqual([later.hasAskedCheck({ id: 'old', proof: { editedAt: 1 } }), later.hasAskedCheck({ id: 'new', proof: { editedAt: 1 } })], [false, true])
+  assert.ok(loadKept('asked'))
+})
+
+// A lead seen from "everyone", after its log has been still this long
+async function restedFor(s, minutes) {
+  await until(s, r => r.people[0]?.tokens)
+  const at = new Date(Date.now() - minutes * MINUTE)
+  fs.utimesSync(s.file, at, at)
+  const r = officeState('all')
+  return { here: r.people.find(p => p.id === s.id), gone: r.home.find(h => h.id === s.id), left: r.left, r }
+}
+const question1 = () => called('q' + Math.random(), 'AskUserQuestion', { questions: [QUESTION] })
+const inBackground = id => [called(id, 'Bash', { command: 'npm run dev', run_in_background: true }, 10), { ...result(id, 'started', false, 10), toolUseResult: { backgroundTaskId: 'b1' } }]
+
+test('an idle lead goes home after three minutes, keeps its chat, and returns as itself', async () => {
+  configure(BASE)
+  const s = makeSession([asked('Start'), said('Done.')])
+  inPaseo(s)
+  const early = await restedFor(s, 2.9)
+  assert.ok(early.here && !early.gone)
+  const late = await restedFor(s, 3.1)
+  assert.deepEqual([late.here, late.gone?.id, late.gone?.agentId], [undefined, s.id, 'agent-' + s.id])
+  assert.equal(late.left, early.left + 1)
+  assert.ok(late.r.sessions.some(x => x.id === s.id))
+  assert.ok(officeState(s.id).people.some(p => p.id === s.id), 'the picked session is never an empty room')
+  s.add(called('again', 'Bash', { command: 'ls' }, 0))
+  const back = officeState('all').people.find(p => p.id === s.id)
+  assert.deepEqual([back?.id, back?.name.split(' ')[0]], [s.id, early.here.name.split(' ')[0]])
+})
+
+test('a lead with something to do or to show stays', async () => {
+  configure(BASE)
+  const stays = {
+    'a prose question': makeSession([asked('Start'), said('Should I open the pull request?')]),
+    'a question tool': makeSession([asked('Start'), question1()]),
+    'a plan': makeSession([asked('Start'), called('p' + made, 'ExitPlanMode', { plan: 'x' })]),
+    'a session waiting for permission': makeSession([asked('Start'), said('Done.')], { status: 'waiting' }),
+    'a busy session': makeSession([asked('Start'), said('Done.')], { status: 'busy' }),
+    'a step still running': makeSession([asked('Start'), called('r' + made, 'Bash', { command: 'make' })]),
+    'a failed check': makeSession([asked('Start'), ...EDIT(), ...fail('go test ./...', 10), said('Done.')]),
+    'a write on production': makeSession([asked('Start'), ...ran('w' + made, 'mysql -h prod-db -e "delete from t"', 5), said('Done.')]),
+    'a background command': makeSession([asked('Start'), ...inBackground('bg' + made), said('Started it.')]),
+    'a teammate at work': makeSession([asked('Start'), said('Done.')], { team: { mate: { type: 'executor', rows: [called('m' + made, 'Bash', { command: 'make' })] } } }),
+  }
+  for (const [why, s] of Object.entries(stays)) assert.ok((await restedFor(s, 10)).here, why)
+  // A teammate between steps for a few minutes is still shown at work, so the lead waits too
+  const slow = makeSession([asked('Start'), said('Done.')], { team: { mate: { type: 'executor', rows: [said('Thinking it over.')] } } })
+  const log = path.join(path.dirname(slow.file), slow.id, 'subagents', 'agent-mate.jsonl'), old = new Date(Date.now() - 5 * MINUTE)
+  fs.utimesSync(log, old, old)
+  assert.ok((await restedFor(slow, 10)).here, 'a teammate thinking')
+  const ended = makeSession([asked('Start'), ...inBackground('bg-end'), notified('bg-end', 'completed', 0, 5), said('Done.')])
+  assert.ok((await restedFor(ended, 10)).gone, 'a finished background command holds nobody')
+  const stopped = makeSession([asked('Start'), ...inBackground('bg-stop'), called('ts', 'TaskStop', { task_id: 'b1' }, 5), { ...result('ts', 'stopped'), toolUseResult: { task_id: 'b1' } }, said('Done.')])
+  assert.ok((await restedFor(stopped, 10)).gone, 'nor does a stopped one')
+})
+
+const inDefaultView = id => officeState('all').people.some(p => p.id === id)
+
+test('a lead at home can still be asked for its check from its own chat', async () => {
+  configure(BASE)
+  const s = makeSession([asked('Start'), ...EDIT()])
+  inPaseo(s)
+  await restedFor(s, 10)
+  await until(s, r => r.people[0]?.proof)
+  assert.equal(inDefaultView(s.id), false)
+  assert.equal((await askCheck({ person: s.id }, fakePaseo().paseo)).status, 'sent')
+})
+
+test('a send that may have arrived is not offered again', async () => {
+  configure(BASE)
+  const lost = [], breaks = async (...x) => { lost.push(x); throw new Error('timed out') }
+  const paseo = { agents: { ref: () => ({ status: 'idle', pendingPermissions: [permission()], refresh: async () => {}, respondToPermission: breaks, send: breaks }) } }
+  const need = questioning().need()
+  assert.equal((await answer({ needId: need.id, option: 0 }, paseo)).status, 'unsure')
+  assert.equal((await answer({ needId: need.id, option: 0 }, paseo)).status, 'gone')
+  const s = makeSession([asked('Start'), ...EDIT()])
+  inPaseo(s)
+  await until(s, r => r.people[0]?.canAskCheck)
+  const idle = { agents: { ref: () => ({ status: 'idle', pendingPermissions: [], refresh: async () => {}, send: breaks }) } }
+  assert.equal((await askCheck({ person: s.id }, idle)).status, 'unsure')
+  assert.equal((await askCheck({ person: s.id }, idle)).status, 'refused')
+  assert.equal(lost.length, 2)
+})
+
+test('a reply question whose context is cut, or a choice with a preview, is only read in the chat', async () => {
+  configure({ ...BASE, replies: true })
+  const replyTo = context => { const s = makeSession([asked('Start'), said(`${context}\n\nShould I go on?`)]); inPaseo(s); return s.read().needs[0] }
+  assert.equal(replyTo('Short.').answer, 'text')
+  assert.equal(replyTo('word '.repeat(80)).answer, 'none')
+  configure(BASE)
+  assert.equal(questioning([{ question: 'Which?', options: [{ label: 'A', preview: 'code' }, { label: 'B' }] }]).need().answer, 'none')
+})
+
+test('secrets quoted as part of a word stay hidden in the name of a check', async () => {
+  const { checkOf } = await import('../server/describe.ts')
+  const commands = ['go test --password="open sesame"', 'go test -args TOKEN="open sesame"', "go test -args DB_PASSWORD='ab;sesame'", 'go test -args "PGPASSWORD=open sesame"',
+    'go test -dsn "Server=db;Password=open sesame;"', 'go test --db-password "open sesame"', 'go test --db-password sesame', 'go test -dsn "root:open sesame@tcp(db)/x"',
+    'go test postgres://u:open/sesame@db/x', 'go test -args "--password open sesame"', 'go test --auth-code sesame']
+  for (const command of commands) assert.doesNotMatch(mask(checkOf(command).command), /sesame/, command)
+  for (const raw of ['psql --db-password "open sesame"', 'x -dsn "root:open sesame@tcp(db)/x"', 'curl postgres://u:open/sesame@db/x']) assert.doesNotMatch(mask(raw), /sesame/, raw)
+  assert.equal(checkOf('go test -args "--password open sesame"').command, 'go test')
+  assert.equal(checkOf('pytest -k "not slow"').command, 'pytest -k "not slow"')
+  assert.notEqual(checkOf('go test --db-password a').id, checkOf('go test --db-password b').id)
+})
+
+test('a background command started long before the end of the log still holds its lead', async () => {
+  configure(BASE)
+  const long = Array.from({ length: 300 }, (_, i) => said('x'.repeat(5000) + i + '. Done.'))
+  const s = makeSession([asked('Start'), ...inBackground('bg-far'), ...long])
+  assert.ok((await restedFor(s, 10)).here)
+  const watched = makeSession([asked('Start'), called('mon', 'Monitor', { command: 'tail -f x' }, 10), { ...result('mon', 'watching', false, 10), toolUseResult: { taskId: 'm1' } }, ...long])
+  assert.ok((await restedFor(watched, 10)).here)
+})
+
+test('a shell change is credited only to a command that can have made it, and shown by its repository', async () => {
+  fs.mkdirSync(path.join(os.homedir(), '.cache'), { recursive: true })
+  const base = fs.mkdtempSync(path.join(os.homedir(), '.cache', 'office-paths-')), [mine, other] = ['mine', 'other'].map(n => path.join(base, n))
+  for (const dir of [mine, other]) fs.mkdirSync(path.join(dir, '.git'), { recursive: true })
+  try {
+    const theirs = { files: [{ filePath: `${other}/copy/a.ts` }, { filePath: `${mine}/b.ts` }] }
+    const s = makeSession([
+      ...shell('o1', 'curl -s https://example.com | jq .', theirs, 9),
+      ...shell('o2', 'git status && ls', theirs, 8),
+      ...shell('o3', 'sed -i s/a/b/ src/c.go', { files: [{ filePath: `${mine}/src/c.go` }, ...theirs.files] }, 7),
+      ...shell('o4', `cd ${other} && gofmt -w ./...`, { files: [{ filePath: `${other}/pkg/d.go` }, { filePath: `${mine}/b.ts` }] }, 6),
+      ...shell('o5', 'echo x > notes/list.json', { files: [{ filePath: `${mine}/notes/list.json` }] }, 5),
+    ].map(row => ({ ...row, cwd: mine })), { cwd: mine })
+    const p = await leadOf(s)
+    assert.deepEqual(p.files.map(f => f.path), ['notes/list.json', 'other/pkg/d.go', 'src/c.go'])
+  } finally { fs.rmSync(base, { recursive: true, force: true }) }
+})
+
+test('Markdown is read as plain words in the activity list and in what needs you', async () => {
+  const text = '**Done.** See `a.go`, [the notes](docs/x.md) and *both* tables.\n\n## Result\n| name | state |\n|------|:-----:|\n| one | ok |\n\nShould I **merge** it?'
+  const s = makeSession([asked('Start'), said(text)])
+  const p = await leadOf(s, p => p.log.some(e => e.kind === 'say'))
+  const note = p.log.find(e => e.kind === 'say').text
+  assert.equal(note, 'Done. See a.go, the notes and both tables. Result name, state one, ok Should I merge it?')
+  assert.equal(s.read().needs[0].text, 'Should I merge it?')
+  const plain = 'rm **/*.go and *.ts, keep __init__.py and 2 ** 8'
+  const { plainWords } = await load('text.ts')
+  assert.equal(plainWords(plain), plain)
+})
+
+test('somebody waiting on the person shows that one state, with the question as the step', async () => {
+  const s = makeSession([asked('Start'), said('Which **colour** should the door be?')], { status: 'busy' })
+  const p = await leadOf(s, p => p.blocker?.kind === 'you')
+  assert.equal(p.status, 'waiting')
+  assert.equal(p.now.text, 'Which colour should the door be?')
+})
+
+test('an edit with nothing sure to say about its check reads as unknown, and no edit as nothing', async () => {
+  const unread = await proofOf(EDIT(), check('go test ./... | tail -3', 'ok', {}, 5))
+  assert.deepEqual([unread.state, unread.command, unread.checkedAt, unread.editedAt > 0], ['unknown', '', 0, true])
+  assert.equal(await proofOf(asked('Again')), null)
+  const s = makeSession([asked('Start'), ...EDIT(), ...check('go test ./... | tail -3', 'ok', {}, 5)])
+  inPaseo(s)
+  assert.equal((await leadOf(s, p => p.proof)).canAskCheck, true)
+})
+
+test('a stuck chat comes before a reply, the longest stuck first and the newest reply first', () => {
+  configure(BASE)
+  const reply = minutes => makeSession([asked('Start', { ago: minutes + 1 }), said('Shall I go on?', { ago: minutes })])
+  const stuck = minutes => makeSession([asked('Start', { ago: minutes + 1 }), called('s' + Math.random(), 'AskUserQuestion', { questions: [{ question: 'Which?' }] }, minutes)], { status: 'busy' })
+  const oldReply = reply(900), freshStuck = stuck(2), newReply = reply(5), oldStuck = stuck(60)
+  const ids = [oldReply, freshStuck, newReply, oldStuck].map(s => s.id)
+  assert.deepEqual(officeState('all').needs.map(n => n.person).filter(id => ids.includes(id)), [oldStuck.id, freshStuck.id, newReply.id, oldReply.id])
+})
+
+test('a live chat the show setting leaves out is called hidden, not ended', () => {
+  const out = makeSession([asked('Start')], { name: 'left out' })
+  configure({ ...BASE, show: ['nothing matches this'] })
+  try {
+    assert.deepEqual([officeState(out.id).isHidden, officeState('all').isHidden, officeState('no-such-session').isHidden], [true, true, false])
+    assert.equal(officeRpc.output.parse(officeState(out.id)).isHidden, true)
+  } finally { configure(BASE) }
+  configure()
+  assert.equal(officeState(out.id).isHidden, false)
+  configure(BASE)
 })

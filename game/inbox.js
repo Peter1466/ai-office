@@ -1,21 +1,37 @@
 // The one panel: what needs you first, then pull requests, warnings, today and the team.
-import { $, set, office, names, canChat, openChat, openUrl, isGithub, byTurn, TURN, isDone, watched } from './state.js'
+import { $, set, office, names, canChat, openChat, openUrl, isGithub, byTurn, TURN, isDone, watched, send, sent, sendOnce, statusOf, isTaken, SAID } from './state.js'
 import { show, closeCard } from './hud.js'
 import { focusOn, reframe } from './view.js'
 
 const ASKS = { question: 'Question', plan: 'Plan to approve', permission: 'Permission', reply: 'Reply' }
-const WARNS = { 'same-file': 'Same file', 'pr-exists': 'PR exists', 'prod-write': 'Prod write', stuck: 'Stuck', failing: 'Failing' }
+const WARNS = { 'same-file': 'Same file', 'prod-write': 'Prod write', stuck: 'Stuck', failing: 'Failing' }
 const EMPTY = { needs: 'Nothing needs you', prs: 'No pull requests yet. Those your agents open show up here, read with the GitHub CLI (gh auth login).', warnings: 'No warnings', today: 'Reading the day…' }
+const DEMO_DAY = 'Merged today\n- #106 Update the docs\n\nWaiting on you\n- Keep the old value, or take the new one?\n\nStill running\n- Build the cart API'
+let startDemo = () => {}
+export const onDemo = start => { startDemo = start }
+// A newer version is one quiet line in the head panel, hidden by Not now until the page is opened again
+let skipped = ''
+export function drawUpdate(update) {
+  const box = $('#update'), latest = update?.latest || ''
+  box.hidden = !latest || latest === skipped; set(box.querySelector('span'), latest && `Version ${latest} is out`)
+}
+function setHowOpen(isOn) { $('#update .cmd').hidden = !isOn; $('#update .how').setAttribute('aria-expanded', isOn) }
+$('#update .how').onclick = () => setHowOpen($('#update .cmd').hidden)
+$('#update .later').onclick = () => { skipped = office.data.update.latest; setHowOpen(false); drawUpdate(office.data.update) }
+$('#update .take').onclick = e => copy(e.target, $('#update code').textContent, $('#update code'))
 // Merged and closed pull requests pile up, so only the latest of them are listed
 const PAST = 10
 // What to do when there is nobody to show
-const emptyOffice = d => !d.sessions.length ? 'No Claude Code sessions yet. Run claude in any project and your team walks in.' : !d.people.length ? 'This session has ended. Pick another one at the top left.' : ''
+const HIDDEN = { all: 'Every chat is hidden by your `show` setting. Change it in the settings file to see them here.', one: 'This chat is hidden by your `show` setting. Choose Everyone at the top left for the other chats.' }
+const emptyOffice = d => d.isHidden ? HIDDEN[d.selected === 'all' ? 'all' : 'one'] : !d.sessions.length ? 'No Claude Code sessions yet. Run claude in any project and your team walks in.' : !d.people.length && !d.home?.length ? 'This session has ended. Pick another one at the top left.' : ''
 const isNarrow = () => innerWidth <= 640
 
+// Words typed but not sent yet, kept while the rows are rebuilt
+const drafts = new Map()
 let tab = 'needs', isOpen = null, isOthersOpen = null, drawn = '', report = null, at = -1, seenAt = 0
 // A sandboxed frame may refuse storage, then the marker lasts as long as the page
 try { seenAt = Number(localStorage.getItem('seenAt')) || 0 } catch { /* no storage */ }
-function markSeen() { if (!office.data) return; seenAt = office.data.now; try { localStorage.setItem('seenAt', seenAt) } catch { /* no storage */ } }
+function markSeen() { if (!office.data || office.isDemo) return; seenAt = office.data.now; try { localStorage.setItem('seenAt', seenAt) } catch { /* no storage */ } }
 addEventListener('blur', markSeen); document.addEventListener('visibilitychange', () => document.hidden && markSeen())
 
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e }
@@ -32,22 +48,51 @@ const waited = ms => { const m = Math.floor(ms / 60000); return m < 1 ? 'now' : 
 const isNew = since => seenAt > 0 && since > seenAt
 const go = text => el('span', 'go', text)
 
+const press = (cls, text, onClick) => { const b = el('button', cls, text); b.type = 'button'; b.onclick = onClick; return b }
+// The buttons or the reply box for a question the panel may answer
+function controls(n) {
+  const key = 'need:' + n.id, status = statusOf(key), isDone = isTaken(status), answer = message => { if (sendOnce(key, { answer: { id: n.id, ...message } })) draw() }
+  const note = status && el('span', 'state', SAID[status]); if (note) note.setAttribute('role', 'status')
+  if (n.answer === 'options') {
+    const box = el('span', 'opts'); box.append(...n.options.map((label, i) => {
+      const b = press('', label, () => answer({ option: i })), about = n.descriptions?.[i]; b.disabled = isDone; b.dataset.role = 'option' + i
+      if (about) b.append(el('small', '', about))
+      return b
+    }))
+    return [box, note]
+  }
+  // Not a form: the panel's sandbox never submits one
+  const line = el('span', 'reply'), input = el('input'), submit = () => { const text = input.value.trim(); if (text) answer({ text }) }, go = press('', 'Send', submit)
+  input.maxLength = 2000; input.placeholder = 'Reply'; input.setAttribute('aria-label', 'Reply to ' + (n.isOther ? n.session : n.who)); input.value = drafts.get(n.id) || ''; input.dataset.role = 'input'; go.dataset.role = 'send'
+  input.disabled = go.disabled = isDone; input.oninput = () => drafts.set(n.id, input.value)
+  input.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing && !e.repeat) { e.preventDefault(); submit() } }
+  line.append(input, go); return [line, note]
+}
+// Choices that cannot be picked here are only words
+const choices = n => n.options.length > 0 && el('span', 'choices', 'Choices: ' + n.options.join(' · '))
+// A row with controls cannot be one big button, so it carries its own link
+function answerRow(n, meta, parts, open, label) {
+  const link = open && press('go', label, open), box = row(null, meta, ...parts, ...controls(n), link)
+  if (link) link.dataset.role = 'open'
+  box.tabIndex = -1; box.classList.add('full'); return box
+}
 function needRow(n) {
-  const isChat = canChat(n.agentId), options = n.options.length ? el('span', 'opts') : null
-  options?.append(...n.options.map(o => el('span', '', o)))
-  const b = row(() => isChat ? openChat(n.agentId) : show(n.person),
-    [el('em', 'ask', ASKS[n.kind]), el('b', '', n.who), el('i', '', n.session), isNew(n.at) && el('mark', '', 'New'), age(n.at)],
-    el('span', 'what', n.text), n.context && el('span', 'ctx', n.context), options, go(isChat ? 'Open chat' : 'Show at desk'))
-  b.dataset.person = n.person; return b
+  const isChat = canChat(n.agentId), open = () => isChat ? openChat(n.agentId) : show(n.person), label = isChat ? 'Open chat' : 'Show at desk'
+  const meta = [el('em', 'ask', ASKS[n.kind]), el('b', '', n.who), el('i', '', n.session), isNew(n.at) && el('mark', '', 'New'), age(n.at)]
+  const parts = [el('span', 'what', n.text), n.context && el('span', 'ctx', n.context)]
+  const b = n.answer === 'none' || !n.answer ? row(open, meta, ...parts, choices(n), go(label)) : answerRow(n, meta, parts, open, label)
+  b.dataset.person = n.person; b.dataset.id = n.id; return b
 }
 // A chat the office does not show has no desk to go to, so without a chat to open it is only read
 function otherRow(n) {
-  const isChat = canChat(n.agentId), b = row(isChat ? () => openChat(n.agentId) : null,
-    [el('em', 'quiet', ASKS[n.kind]), el('b', '', n.session), isNew(n.at) && el('mark', '', 'New'), age(n.at, 'waiting ')], el('span', 'what', n.text), isChat && go('Open chat'))
-  b.classList.add('other'); return b
+  const isChat = canChat(n.agentId), open = isChat ? () => openChat(n.agentId) : null
+  const meta = [el('em', 'quiet', ASKS[n.kind]), el('b', '', n.session), isNew(n.at) && el('mark', '', 'New'), age(n.at, 'waiting ')], parts = [el('span', 'what', n.text)]
+  const b = n.answer === 'none' || !n.answer ? row(open, meta, ...parts, choices(n), isChat && go('Open chat')) : answerRow(n, meta, parts, open, 'Open chat')
+  b.classList.add('other'); b.dataset.id = n.id; return b
 }
 function needRows(all) {
   const mine = watched(all), others = all.filter(n => n.isOther), rows = mine.length ? mine.map(needRow) : [el('p', 'empty', emptyOffice(office.data) || EMPTY.needs)]
+  if (!office.data.sessions.length && !office.data.isHidden && !office.isDemo) rows.push(press('act', 'See a demo', () => startDemo()))
   if (!others.length) return rows
   const isShown = isOthersOpen ?? others.length <= 3, head = el('button', 'group', 'Other chats'); head.append(el('span', '', String(others.length)))
   head.setAttribute('aria-expanded', isShown); head.onclick = () => { isOthersOpen = !isShown; draw() }
@@ -65,12 +110,12 @@ function warningRow(w) {
   const person = w.people[0], act = isGithub(w.url) ? () => openUrl(w.url) : person ? () => show(person) : null
   return row(act, [el('em', 'warn', WARNS[w.kind]), el('b', '', names(w.people)), isNew(w.at) && el('mark', '', 'New'), age(w.at)], el('span', 'what', w.text), act && go(isGithub(w.url) ? 'Open pull request' : 'Show at desk'))
 }
-const ask = () => { report = null; parent.postMessage({ summary: true }, '*') }
-async function copy(button, text) {
+const ask = () => { report = office.isDemo ? { text: DEMO_DAY } : null; if (!office.isDemo) send({ summary: true }) }
+async function copy(button, text, shown) {
   try { await navigator.clipboard.writeText(text) } catch {
     // Frames without clipboard access still allow the old way
     const box = el('textarea'); box.value = text; document.body.append(box); box.select(); const isCopied = document.execCommand('copy'); box.remove()
-    if (!isCopied) { getSelection().selectAllChildren($('#side pre')); return set(button, 'Press ⌘C') }
+    if (!isCopied) { getSelection().selectAllChildren(shown); return set(button, 'Press ⌘C') }
   }
   set(button, 'Copied')
 }
@@ -81,7 +126,7 @@ function prRows(prs) {
 function todayRows() {
   if (!report) return [el('p', 'empty', EMPTY.today)]
   if (report.error) { const again = el('button', 'act', 'Try again'); again.onclick = () => { ask(); draw() }; return [el('p', 'empty', 'Could not read the day: ' + report.error), again] }
-  const bar = el('div', 'bar'), take = el('button', 'act', 'Copy'), again = el('button', 'act', 'Refresh'); take.onclick = () => copy(take, report.text); again.onclick = () => { ask(); draw() }; bar.append(take, again)
+  const bar = el('div', 'bar'), take = el('button', 'act', 'Copy'), again = el('button', 'act', 'Refresh'); take.onclick = () => copy(take, report.text, $('#side pre')); take.dataset.role = 'copy'; again.dataset.role = 'again'; again.onclick = () => send({ summary: true }); bar.append(take, again)
   return [bar, el('pre', '', report.text)]
 }
 
@@ -92,11 +137,15 @@ function draw() {
   for (const b of $('#tabs').children) { const t = b.dataset.tab, n = b.querySelector('span'); b.setAttribute('aria-selected', open && t === tab); if (n) { n.hidden = !counts[t]; set(n, String(counts[t])) } }
   const isToggled = $('#body').hidden === open; $('#body').hidden = !open
   $('#list').hidden = tab !== 'team'; const box = $('#items'); box.hidden = tab === 'team'
-  const list = all[tab], key = JSON.stringify([tab, list, report, seenAt, isOthersOpen, d.canOpen, emptyOffice(d), list && names(all.warnings.flatMap(w => w.people))])
+  const list = all[tab], key = JSON.stringify([tab, list, report, seenAt, isOthersOpen, d.canOpen, office.isDemo, [...sent], emptyOffice(d), list && names(all.warnings.flatMap(w => w.people))])
   if (tab !== 'team' && key !== drawn) {
-    drawn = key; const focused = box.contains(document.activeElement) ? [...box.children].indexOf(document.activeElement) : -1
+    drawn = key; const active = box.contains(document.activeElement) ? document.activeElement : null, held = active?.closest('[data-id]'), at = held ? -1 : [...box.children].indexOf(active)
+    const caret = active?.tagName === 'INPUT' ? [active.selectionStart, active.selectionEnd] : null
     box.replaceChildren(...tab === 'today' ? todayRows() : tab === 'needs' ? needRows(list) : list.length ? tab === 'prs' ? prRows(list) : list.map(warningRow) : [el('p', 'empty', EMPTY[tab])])
-    if (focused >= 0) box.children[focused]?.focus()
+    if (at >= 0) box.children[at]?.focus()
+    else if (active && !held && active.dataset.role) box.querySelector(`[data-role="${active.dataset.role}"]`)?.focus()
+    const again = held && box.querySelector(`[data-id="${CSS.escape(held.dataset.id)}"]`), target = again && (active.dataset.role && again.querySelector(`[data-role="${active.dataset.role}"]:not(:disabled)`) || again)
+    target?.focus(); if (caret && target?.tagName === 'INPUT') target.setSelectionRange(...caret)
   }
   for (const t of box.querySelectorAll('time')) set(t, t.dataset.lead + waited(d.now - t.dataset.since))
   if (isToggled) reframe()
@@ -104,9 +153,11 @@ function draw() {
 export const drawPanel = draw
 export function showTab(name) { if (name === 'today' && (tab !== 'today' || !report)) ask(); tab = name; isOpen = true; closeCard(); draw() }
 export function hidePanel() { isOpen = false; draw() }
+// Nothing typed, sent or summarized in a demo carries over to the real office
+export function leaveDemo() { sent.clear(); drafts.clear(); report = null; if (tab === 'today') ask() }
 export function takeReport(r) { report = r; draw() }
 export function nextNeed() {
-  showTab('needs'); const rows = $('#items').querySelectorAll('button.item[data-person]'); if (!rows.length) return
+  showTab('needs'); const rows = $('#items').querySelectorAll('.item[data-person]'); if (!rows.length) return
   at = (at + 1) % rows.length; rows[at].focus(); focusOn(rows[at].dataset.person)
 }
 for (const b of $('#tabs').children) b.onclick = () => b.getAttribute('aria-selected') === 'true' ? hidePanel() : showTab(b.dataset.tab)

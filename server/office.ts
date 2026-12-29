@@ -3,11 +3,14 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
-import { blockerOf, cardWarnings, isBuilding, isHeld, needsOf, warningsOf } from './attention.ts'
-import { isSettled, isUnreadable, openPrs, prState } from './github.ts'
-import { openedBy, tallies } from './scan.ts'
+import { hasAskedCheck } from './answer.ts'
+import { blockerOf, isHeld, needsOf, warningsOf } from './attention.ts'
+import { isSettled, isUnreadable, prState } from './github.ts'
+import { filesOf, proofOf } from './proof.ts'
+import { isAwaiting, openedBy, tallies } from './scan.ts'
 import { isShownName, isStandingTeam, nicknameOf } from './settings.ts'
 import { writeSummary } from './summary.ts'
+import { newVersion } from './update.ts'
 import { follow } from './transcript.ts'
 import { base, mask } from './text.ts'
 
@@ -88,6 +91,15 @@ const person = (t, extra) => ({
   startedAt: t.born, updatedAt: t.mtime, t, ...extra,
 })
 
+// A lead with nothing running and nothing to show goes home, like anybody else
+function isResting(p, { want, people, flagged, tally, now }) {
+  if (!p.lead || p.session === want || p.status !== 'idle' || p.t.current()) return false
+  // Until its log is read, whether its last check failed is not known
+  // A failed check, like a production write, is a warning and so is flagged
+  if (!tally?.isRead || isAwaiting(tally, p.startedAt) || p.blocker || flagged.has(p.id)) return false
+  return now - p.t.mtime > STAYS_AFTER_DONE && !people.some(m => !m.lead && m.session === p.session && /^(working|thinking|waiting)$/.test(m.status))
+}
+
 function leadOf(s, file, number) {
   const t = follow(file, false), now = t.current()
   const status = now?.asks || /wait|input|permission/i.test(s.status || '') ? 'waiting'
@@ -100,8 +112,8 @@ function leadOf(s, file, number) {
 
 function teamOf(s, file, isWaiting) {
   const dir = path.join(file.slice(0, -6), 'subagents'), here = []
-  let left = 0, metas = []
-  try { metas = fs.readdirSync(dir, { recursive: true }).filter(f => f.endsWith('.meta.json')) } catch { return { here, left } }
+  let metas = []
+  try { metas = fs.readdirSync(dir, { recursive: true }).filter(f => f.endsWith('.meta.json')) } catch { return { here } }
   const crew = metas.map(f => {
     const full = path.join(dir, f), jsonl = full.replace(/\.meta\.json$/, '.jsonl')
     try { return { jsonl, meta: readJson(full), stat: fs.statSync(jsonl) } } catch { return null }
@@ -114,9 +126,11 @@ function teamOf(s, file, isWaiting) {
   // A standing job is held by whoever is on it now, or else by the last one who was
   for (const c of crew) if (isStandingMember(s.sessionId, c.meta)) { const job = jobOf(typeOf(c.meta)); desks.set(job, [...(desks.get(job) || []), c]) }
   for (const [job, all] of desks) {
-    const busy = all.filter(c => !isOver(c)), holders = busy.length ? busy : all.slice(-1); left += all.length - holders.length; hired.set(job, holders.length)
+    const busy = all.filter(c => !isOver(c)), holders = busy.length ? busy : all.slice(-1); hired.set(job, holders.length)
     holders.forEach(({ jsonl, meta, stat }, i) => {
       const t = follow(jsonl, true), doing = t.current(), isResting = isOver({ meta, stat, jsonl })
+      // A teammate left idle goes home, and walks back in under the same id when the job has work
+      if (isResting && !doing && now - stat.mtimeMs > STAYS_AFTER_DONE) return
       here.push(person(t, {
         id: `${s.sessionId}:${job}:${i}`, session: s.sessionId, lead: false, name: [modelName(t.model || meta.model, true), job, i > 0 && i + 1].filter(Boolean).join(' '), role: mask(typeOf(meta)),
         task: mask(isResting ? `Last job: ${meta.description || 'none'}` : meta.description || 'No task description'),
@@ -129,9 +143,9 @@ function teamOf(s, file, isWaiting) {
     hired.set(job, nth)
     const quiet = Date.now() - stat.mtimeMs
     const isFromEarlierRun = stat.mtimeMs < s.startedAt
-    if (isFromEarlierRun || (meta.finished && quiet > STAYS_AFTER_DONE)) { left++; return }
+    if (isFromEarlierRun || (meta.finished && quiet > STAYS_AFTER_DONE)) return
     const t = follow(jsonl, true), now = t.current()
-    if (!meta.finished && isQuietTooLong(quiet, !!now)) { left++; return }
+    if (!meta.finished && isQuietTooLong(quiet, !!now)) return
     here.push(person(t, {
       id: base(jsonl).slice(0, -6), session: s.sessionId, lead: false,
       name: [modelName(t.model || meta.model, true), job, nth > 1 && nth].filter(Boolean).join(' '),
@@ -139,7 +153,7 @@ function teamOf(s, file, isWaiting) {
       status: meta.finished ? 'done' : now?.asks ? 'waiting' : now ? 'working' : 'thinking',
     }))
   })
-  return { here, left }
+  return { here }
 }
 
 // Paseo keeps one record per agent; the newest one that resumed a session speaks for it
@@ -154,7 +168,7 @@ function paseoRecords() {
       if (!f.endsWith('.json')) continue
       try {
         const r = readJson(path.join(root, folder, f)), id = r.persistence?.sessionId
-        if (id && !(bySession.get(id)?.updatedAt > r.updatedAt)) bySession.set(id, r)
+        if (id && !r.archivedAt && !(bySession.get(id)?.updatedAt > r.updatedAt)) bySession.set(id, r)
       } catch { /* being rewritten */ }
     }
   }
@@ -173,13 +187,18 @@ function pullRequests(sessions) {
 }
 
 const fileOf = p => tallies.get(p.t.file)
+// Every teammate the session has had, at a desk or not
+const teamTallies = file => {
+  const dir = path.join(file.slice(0, -6), 'subagents') + path.sep
+  return [...tallies].filter(([f, t]) => t.isRead && f.startsWith(dir)).map(([, t]) => t)
+}
 
 // The reading, and whether the first pass over the logs or GitHub is still under way
 function readOffice(want) {
   const live = liveSessions(), sessions = live.filter(isShown), now = Date.now()
   const chosen = want === 'all' ? sessions : sessions.filter(s => s.sessionId === want)
-  const records = paseoRecords(), people = [], needs = [], cards = []
-  let left = 0, isScanning = false
+  const records = paseoRecords(), people = [], needs = []
+  let isScanning = false
   for (const s of chosen) {
     try {
       const file = sessionFile(s.sessionId)
@@ -192,15 +211,19 @@ function readOffice(want) {
         const tally = fileOf(p)
         p.agentId = record?.id || ''
         p.blocker = blockerOf(p, room, asked, now)
-        if (tally?.isRead) { p.tokens = { ...tally.tokens }; p.busyMs = tally.busy }
+        if (tally?.isRead) {
+          p.tokens = { ...tally.tokens }; p.busyMs = tally.busy
+          Object.assign(p, filesOf(tally, s.cwd))
+          p.proof = proofOf(tally, p.lead ? teamTallies(file) : [])
+          p.context = tally.context.used || tally.context.compactions ? { ...tally.context } : null
+        }
+        p.canAskCheck = p.lead && !!record && s.status === 'idle' && /^(stale|none|failed|unknown)$/.test(p.proof?.state || '') && !hasAskedCheck(p)
       }
       const cost = record?.sessionMetrics?.find(m => m.label === 'Cost')?.value
       if (cost) mine[0].cost = String(cost)
-      // Which PRs are this session's own is only known once its files have been read
-      const builders = mine.filter(isBuilding), state = openedBy(s.sessionId, file)
-      isScanning ||= !state.isRead
-      if (builders.length && state.isRead && s.cwd) cards.push(...cardWarnings(builders, openPrs(s.cwd), state.urls, now))
-      people.push(...mine); needs.push(...asked.map(n => ({ ...n, isOther: false }))); left += team.left
+      // Its files are read in the background, for the pull requests it opened
+      isScanning ||= !openedBy(s.sessionId, file).isRead
+      people.push(...mine); needs.push(...asked.map(n => ({ ...n, isOther: false })))
     } catch { /* one unreadable session must not empty the office */ }
   }
   // Every other live chat can still be waiting on the person: its lead only, from the tail of its log
@@ -208,19 +231,30 @@ function readOffice(want) {
     if (chosen.includes(s)) continue
     try {
       const file = sessionFile(s.sessionId)
-      if (file) needs.push(...needsOf({ session: s, record: records.get(s.sessionId), name: nick(s.name), people: [leadOf(s, file, '')] }).map(n => ({ ...n, isOther: !isShown(s) })))
+      if (file) needs.push(...needsOf({ session: s, record: records.get(s.sessionId), name: nick(s.name), people: [leadOf(s, file, '')] }).map(n => ({ ...n, isOther: !isShown(s), ...(!isShown(s) && { answer: 'none' }) })))
     } catch { /* never break the office */ }
   }
   const { prs, isReading, isUnread } = pullRequests(chosen)
-  const warnings = [...warningsOf(people, fileOf, now), ...cards]
+  const warnings = warningsOf(people, fileOf, now)
+  const flagged = new Set([...needs, ...warnings].flatMap(x => x.people || x.person))
+  const gone = new Set(people.filter(p => isResting(p, { want, people, flagged, tally: fileOf(p), now })))
+  const home = [...gone].map(p => ({ id: p.id, name: p.name, task: p.task, agentId: p.agentId, at: p.t.mtime, last: p.lastAction?.text || '' }))
   const state = {
-    now, selected: want, left, prs,
-    needs: needs.sort((a, b) => !!a.isOther - !!b.isOther || a.at - b.at), warnings: warnings.sort((a, b) => b.at - a.at),
-    people: people.map(({ t, ...p }) => p),
+    now, selected: want, left: home.length, home,
+    // Alive but left out by the "show" setting, which must not read as ended
+    isHidden: want === 'all' ? !sessions.length && live.length > 0 : !chosen.length && live.some(s => s.sessionId === want), prs, update: newVersion(),
+    // A chat stuck on a question comes before a reply, longest stuck first; the newest reply first
+    needs: needs.sort((a, b) => !!a.isOther - !!b.isOther || (a.kind === 'reply') - (b.kind === 'reply') || (a.kind === 'reply' ? b.at - a.at : a.at - b.at)), warnings: warnings.sort((a, b) => b.at - a.at),
+    // Somebody waiting on the person is shown as that and nothing else, with the question as the step
+    people: people.filter(p => !gone.has(p)).map(({ t, ...p }) => {
+      const need = p.blocker?.kind === 'you' && needs.find(n => n.person === p.id)
+      return need ? { ...p, status: 'waiting', now: p.now || { kind: 'ask', text: need.text, at: need.at } } : p
+    }),
     sessions: sessions.map(s => ({ id: s.sessionId, name: nick(s.name), project: s.cwd ? base(s.cwd) : '', status: s.status })),
   }
-  return { state, isReading: isScanning || isReading, isUnread }
+  return { state, isScanning, isReading: isScanning || isReading, isUnread }
 }
+export const officeReading = readOffice
 
 export const officeState = want => readOffice(want).state
 

@@ -3,7 +3,7 @@ import { HtmlFrame, type HtmlFrameHandle } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { View } from "react-native";
-import { officeRpc, summaryRpc } from "../shared/office";
+import { answerRpc, askCheckRpc, officeRpc, summaryRpc } from "../shared/office";
 import { page } from "./page";
 
 export function OfficePanel({ params, theme, navigation }: PluginAgentPanelProps) {
@@ -12,9 +12,13 @@ export function OfficePanel({ params, theme, navigation }: PluginAgentPanelProps
   const [isReady, setIsReady] = useState(false);
   const readOffice = useRpc(officeRpc);
   const readSummary = useRpc(summaryRpc);
+  const sendAnswer = useRpc(answerRpc);
+  const sendAskCheck = useRpc(askCheckRpc);
+  // What is on its way, so one click is never sent twice
+  const sending = useRef(new Set<string>());
   const { data, error } = useQuery({
     queryKey: ["office", params.agentId, session],
-    queryFn: () => readOffice({ agentId: params.agentId, session }),
+    queryFn: () => readOffice({ agentId: params.agentId, session, isPanel: true }),
     refetchInterval: 1000,
     retry: false,
   });
@@ -27,7 +31,7 @@ export function OfficePanel({ params, theme, navigation }: PluginAgentPanelProps
 
   // The page is sandboxed and only asks; everything it asks for is checked here
   const openChat = (agentId: string) => {
-    const isListed = !!agentId && !!data && [...data.people, ...data.needs].some((p) => p.agentId === agentId);
+    const isListed = !!agentId && !!data && [...data.people, ...data.needs, ...data.home].some((p) => p.agentId === agentId);
     if (isListed) navigation?.openAgent({ agentId });
   };
   const openPr = (url: string) => {
@@ -39,6 +43,34 @@ export function OfficePanel({ params, theme, navigation }: PluginAgentPanelProps
       ({ text }) => frame.current?.postMessage({ report: { text } }),
       (failure: Error) => frame.current?.postMessage({ report: { error: failure.message } }),
     );
+  };
+
+  const reply = (key: string, status: string) => frame.current?.postMessage({ answered: { key, status } });
+  const deliver = (key: string, call: () => Promise<{ status: string }>) => {
+    if (sending.current.has(key)) return;
+    sending.current.add(key);
+    call()
+      .then(({ status }) => reply(key, status), () => reply(key, "failed"))
+      .finally(() => sending.current.delete(key));
+  };
+  // Only a question in the latest reading, and only in the way that reading allows
+  const answer = ({ id, option, text }: { id?: unknown; option?: unknown; text?: unknown }) => {
+    if (typeof id !== "string") return;
+    const key = `need:${id}`;
+    const need = data?.needs.find((n) => n.id === id);
+    if (!need) return reply(key, data ? "gone" : "failed");
+    if (need.answer === "options" && typeof option === "number" && Number.isInteger(option) && option >= 0 && option < need.options.length)
+      return deliver(key, () => sendAnswer({ needId: id, option }));
+    if (need.answer === "text" && typeof text === "string" && text.trim() && text.length <= 2000)
+      return deliver(key, () => sendAnswer({ needId: id, text }));
+    reply(key, "refused");
+  };
+  const askCheck = (person: string) => {
+    const key = `check:${person}`;
+    const found = data?.people.find((p) => p.id === person);
+    if (!found) return reply(key, data ? "gone" : "failed");
+    if (!found.canAskCheck) return reply(key, found.status === "idle" ? "refused" : "busy");
+    deliver(key, () => sendAskCheck({ person }));
   };
 
   return (
@@ -55,6 +87,8 @@ export function OfficePanel({ params, theme, navigation }: PluginAgentPanelProps
           if ("open" in message && typeof message.open === "string") openChat(message.open);
           if ("url" in message && typeof message.url === "string") openPr(message.url);
           if ("summary" in message) sendSummary();
+          if ("answer" in message && typeof message.answer === "object" && message.answer !== null) answer(message.answer);
+          if ("askCheck" in message && typeof message.askCheck === "string") askCheck(message.askCheck);
         }}
       />
     </View>

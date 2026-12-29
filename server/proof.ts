@@ -1,0 +1,181 @@
+// @ts-nocheck
+// What a transcript shows about the work: the files it changed, and whether a check ran after the last edit.
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { EXTENSION, SOURCE, checkOf, hasFailure, ranNothing, readWrites } from './describe.ts'
+import { settings } from './settings.ts'
+import { mask, resultText } from './text.ts'
+
+const FILES_SHOWN = 30
+const CHECKS_KEPT = 200
+// An agent's own state and scratch files are not the project's
+const PRIVATE = /\/(\.git|\.omc)\/|\/claude-\d+\/|\/\.claude\/(projects|jobs)\//
+const DOCS = /\.(md|mdx|markdown|txt|rst|adoc)$|(^|\/)(LICENSE|CHANGELOG|NOTICE|README)$/i
+const BUILD_TEXT = /(^|\/)(CMakeLists|(requirements|constraints)[\w.-]*)\.txt$|(^|\/)requirements\/[^/]+\.txt$/i
+const TEMPORARY = /^(\/private)?\/(tmp|var\/folders|dev)(\/|$)|\$\{?\w*(TMP|TEMP|SCRATCH)/i
+const SCRATCH = /^(\/private)?\/(tmp|var\/folders)(\/|$)/
+const isDoc = file => DOCS.test(file) && !BUILD_TEXT.test(file)
+
+const roots = new Map()
+// The repository a folder belongs to, or nothing
+function findRoot(dir) {
+  if (!roots.has(dir)) roots.set(dir, fs.existsSync(path.join(dir, '.git')) ? dir : path.dirname(dir) === dir ? '' : findRoot(path.dirname(dir)))
+  return roots.get(dir)
+}
+// A check speaks for an edit made in the same repository, or under the folder it ran in
+function isCovering(folder, edit) {
+  if (folder === undefined) return true
+  if (!folder) return false
+  return edit.root ? findRoot(folder) === edit.root : edit.file.startsWith(folder + path.sep)
+}
+
+export function takeEdit(tally, file, at, via) {
+  if (typeof file !== 'string' || !file || PRIVATE.test(file)) return
+  // Re-adding keeps the map in order of the last change
+  tally.files.delete(file)
+  tally.files.set(file, { at, via })
+  if (!isDoc(file)) tally.edit = { at, file, root: findRoot(path.dirname(file)) }
+}
+const expandHome = file => file.replace(/^~(?=\/|$)/, os.homedir())
+// Remembers a write nothing names for sure, so an older answer is not shown as still true
+function markUnseen(tally, file, at, isAny = false) {
+  const root = isAny ? '' : findRoot(path.dirname(file))
+  tally.blind.set(isAny ? '*' : root || file, { at, file, root, isAny })
+}
+function takeWrite(tally, { folder, file }, cwd, at) {
+  if (TEMPORARY.test(file) || PRIVATE.test(file)) return
+  const from = folder === null ? cwd : folder && path.resolve(cwd || '/', expandHome(folder))
+  const isSpelled = file && !file.includes('$')
+  if (!from && !(isSpelled && path.isAbsolute(expandHome(file)))) return markUnseen(tally, '', at, true)
+  // A trailing separator stands for some file in that folder
+  const to = isSpelled ? path.resolve(from || '/', expandHome(file)) : from + path.sep
+  if (!TEMPORARY.test(to) && !PRIVATE.test(to) && !isDoc(to)) markUnseen(tally, isSpelled ? to : path.join(to, '*'), at)
+}
+
+// Whether the command names this file, or rewrites code it does not name in the folder that holds it
+function isOwnWrite(script, file) {
+  return !!script?.targets.some(({ folder, file: spelled }) => {
+    const from = folder === null ? script.cwd : folder && path.resolve(script.cwd || '/', expandHome(folder)), to = expandHome(spelled)
+    if (to.includes('$') || (!from && !path.isAbsolute(to))) return false
+    const target = path.resolve(from || '/', to.replace(/\.\.\.$/, '')), glob = target.search(/[*?{[]/)
+    if (file === target) return true
+    const within = glob >= 0 ? path.dirname(target.slice(0, glob) + '_') : !to || to.endsWith('...') || to.endsWith('/') ? target : ''
+    return !!within && SOURCE.test(file) && file.startsWith(within + path.sep)
+  })
+}
+
+// A shell result lists what changed while it ran; "shared" says others were at work too, so it is nobody's
+export function takeShellEdits(tally, block, outcome, at) {
+  const id = block.tool_use_id, script = tally.scripts.get(id), diff = outcome?.bashEditDiff
+  tally.scripts.delete(id)
+  // A call that was refused never ran, so it wrote nothing
+  if (block.is_error && !outcome?.interrupted && !/^Exit code \d/.test(resultText(block.content))) return
+  const files = Array.isArray(diff?.files) ? diff.files.map(f => f?.filePath).filter(f => typeof f === 'string') : []
+  // Strictly later than the script's own check, even when both rows share a millisecond
+  const ended = Math.max(at, (script?.startedAt ?? 0) + 1)
+  // A script that edits and then checks has checked its own edit, unless it could write again afterwards
+  const from = script?.canWriteAfter ? ended : tally.checking.get(id)?.startedAt ?? at
+  const own = diff?.shared ? [] : files.filter(f => isOwnWrite(script, f))
+  own.forEach(f => takeEdit(tally, f, from, 'shell'))
+  for (const f of files) if (!own.includes(f) && !PRIVATE.test(f) && !isDoc(f) && !TEMPORARY.test(f)) markUnseen(tally, f, from)
+  if (!diff?.shared && files.length) return
+  for (const write of script?.writes || []) takeWrite(tally, write, script.cwd, write.isAfter || !script.hasCheck ? ended : script.startedAt)
+}
+
+export function startScript(tally, id, command, at, cwd) {
+  if (!id || typeof command !== 'string') return
+  const extra = settings().checks, wrote = readWrites(command, extra), check = checkOf(command, extra)
+  tally.scripts.set(id, { ...wrote, targets: readWrites(command, extra, EXTENSION).writes, startedAt: at, cwd })
+  if (!check) return
+  const { folder, ...kept } = check, to = folder && expandHome(folder)
+  // Rows without a folder of their own leave it unknown, which covers everything
+  tally.checking.set(id, { ...kept, startedAt: at, folder: folder === null ? cwd : to && path.resolve(cwd || '/', to) })
+}
+
+// The latest answer per folder and command; an unreadable one is remembered apart, so it is not mistaken for no check at all
+function record(tally, check, result, at) {
+  const { command, id, startedAt, folder } = check, key = `${folder}\n${id}`
+  // A folder the script does not spell out could be any repository
+  const map = result && folder !== '' ? tally.checks : tally.unsure
+  map.delete(key)
+  map.set(key, map === tally.checks ? { command, id, startedAt, folder, at, result } : { startedAt, folder, id })
+  if (map.size > CHECKS_KEPT) map.delete(map.keys().next().value)
+}
+// A result the log does not show for sure is left out, so it can never read as passed
+function judge(check, isError, output, outcome) {
+  if (outcome?.interrupted || (isError && !/^Exit code \d/.test(output))) return undefined
+  // A visible exit status of zero is the answer, whatever words the output holds
+  if (!isError && check.isPassShown) return ranNothing(output) ? null : 'passed'
+  if (hasFailure(output) || (isError && check.isFailShown)) return check.isTried ? null : 'failed'
+  return null
+}
+// Takes a tool result, or the text of a background task's notification
+export function settle(tally, block, at, outcome) {
+  if (typeof block === 'string') {
+    const id = /<tool-use-id>([\w-]+)<\/tool-use-id>/.exec(block)?.[1], check = tally.checking.get(id)
+    if (!check) return
+    const status = /<status>(\w+)<\/status>/.exec(block)?.[1]
+    record(tally, check, status === 'completed' && check.isPassShown ? 'passed' : status === 'failed' && check.isFailShown ? 'failed' : null, at)
+    tally.checking.delete(id)
+    return
+  }
+  const id = block.tool_use_id, check = tally.checking.get(id)
+  // Sent to the background: the answer comes later
+  if (!check || outcome?.backgroundTaskId) return
+  // A call that was refused or stopped checked nothing, not even unreadably
+  const result = judge(check, block.is_error, resultText(block.content), outcome)
+  if (result !== undefined) record(tally, check, result, at)
+  tally.checking.delete(id)
+}
+
+// Scratch copies are not work to show, unless the chat itself runs in that folder
+function isScratch(file, folder) {
+  if (!SCRATCH.test(file) && !file.startsWith(os.tmpdir() + path.sep)) return false
+  return !(folder && !/^(\/private)?\/(tmp|var\/folders)\/?$/.test(folder) && file.startsWith(folder + path.sep))
+}
+// A path inside its repository, led by the repository's name when it is not the chat's own
+function showPath(file, folder) {
+  const root = findRoot(path.dirname(file))
+  if (root) return path.join(root === (findRoot(folder) || folder) ? '' : path.basename(root), path.relative(root, file))
+  if (folder && file.startsWith(folder + path.sep)) return path.relative(folder, file)
+  return file.startsWith(os.homedir() + path.sep) ? '~' + file.slice(os.homedir().length) : file
+}
+export function filesOf(tally, folder = '') {
+  const newest = [...tally.files].reverse().filter(([file]) => !isScratch(file, folder))
+  return {
+    fileCount: newest.length,
+    files: newest.slice(0, FILES_SHOWN).map(([file, { at, via }]) => ({ path: mask(showPath(file, folder)), at, via })),
+  }
+}
+
+// The newest answer of each command in each folder
+function listLatest(checks) {
+  const latest = new Map()
+  for (const c of checks.sort((a, b) => a.startedAt - b.startedAt)) latest.set(`${c.folder}\n${c.id}`, c)
+  return [...latest.values()].reverse()
+}
+function hasUnseenWrite(tally, check) {
+  return [...tally.blind.values()].some(b => b.at > check.startedAt && (b.isAny || isCovering(check.folder, b) || (!b.root && check.folder?.startsWith(path.dirname(b.file) + path.sep))))
+}
+
+// "team" holds the session's teammates: a check of theirs that passed after the edit proves it too
+export function proofOf(tally, team = []) {
+  const { edit } = tally
+  if (!edit) return null
+  const covering = map => [...map.values()].filter(c => isCovering(c.folder, edit))
+  const all = listLatest([...covering(tally.checks), ...team.flatMap(t => covering(t.checks).filter(c => c.result === 'passed'))])
+  const unsure = [...tally.unsure.values()].filter(c => c.startedAt >= edit.at && (c.folder === '' || isCovering(c.folder, edit)))
+  const isRunAgain = c => unsure.some(u => u.id === c.id && u.folder === c.folder && u.startedAt > c.startedAt)
+  const since = all.filter(c => c.startedAt >= edit.at), failures = since.filter(c => c.result === 'failed')
+  // One check that failed is not undone by another, or a narrower one, that passed
+  const failed = failures.find(c => !isRunAgain(c))
+  // Something checked since the edit but its end cannot be read: say nothing rather than guess
+  const unknown = { state: 'unknown', command: '', checkedAt: 0, editedAt: edit.at }
+  if (!failed && (failures.length || (!since.length && unsure.length))) return unknown
+  const check = failed || since[0] || all[0]
+  if (!check) return { state: 'none', command: '', checkedAt: 0, editedAt: edit.at }
+  const state = check.startedAt < edit.at ? 'stale' : check.result
+  if (state !== 'stale' && hasUnseenWrite(tally, since[0])) return unknown
+  return { state, command: check.command, checkedAt: check.at, editedAt: edit.at }
+}

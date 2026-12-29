@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>Agent Office</title>
+<html lang="en"><head><meta charset="utf-8"><title>AI Office</title>
 <style>
 :root{--ink:#1f2d2c;--muted:#5a6967;--card:#fffdf8;--line:#e8dfcc;--accent:#23423f}
 *{box-sizing:border-box}[hidden]{display:none!important}
@@ -48,33 +48,46 @@ button.item{cursor:pointer}button.item:hover{background:#f7f0e0}button.item:focu
 .meta em,.meta mark{font-style:normal;font-weight:700;border-radius:99px;padding:0 7px;color:#fff}
 .meta .ask{background:#b3341f}.meta .warn{background:#8f5b00}.meta mark{background:#f2b632;color:var(--ink)}
 .what,.ctx{display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden}.what{-webkit-line-clamp:3;font-weight:600;margin-top:4px}.ctx{-webkit-line-clamp:2;color:var(--muted);font-size:12px;margin-top:2px}
-.opts{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}.opts span{border:1px solid var(--line);border-radius:7px;padding:1px 7px;font-size:11.5px}
+.item.full .what,.item.full .ctx{display:block;-webkit-line-clamp:none}.opts small{display:block;font-weight:400;text-align:left}.opts button:has(small){border-radius:10px;text-align:left}.opts{display:flex;flex-wrap:wrap;gap:6px;margin-top:7px}.opts button,.reply button,.check{border:1px solid #2c5f9e;border-radius:99px;background:#fff;color:#2c5f9e;padding:3px 12px;cursor:pointer;font-weight:700;font-size:12px}
+.opts button:hover:enabled,.reply button:hover:enabled,.check:hover:enabled{background:#2c5f9e;color:#fff}.opts button:disabled,.reply button:disabled,.check:disabled{border-color:var(--line);color:var(--muted);cursor:default}
+.reply{display:flex;gap:6px;margin:7px 0 0}.reply input{flex:1;min-width:0;border:1px solid #cfc6b0;border-radius:99px;padding:4px 12px;background:#fff;font:inherit;font-size:12.5px;color:var(--ink)}.reply input:disabled{opacity:.6}
+.choices,.state{display:block;margin-top:5px;font-size:12px;color:var(--muted)}.state{font-weight:700;color:var(--ink)}button.go{border:0;background:none;padding:0;cursor:pointer}
+[data-state=passed]{--p:#187a48}[data-state=failed]{--p:#b3341f}[data-state=stale]{--p:#8f5b00}[data-state=none],[data-state=unknown]{--p:#64716f}
+.proof{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;color:var(--p,var(--ink));font-weight:600}.top .proof{margin-top:8px}.check{margin-left:auto}
+.context{color:var(--muted);font-size:12px}.tag[data-blocker=check] small{color:#b3341f}.tag[data-status=waiting][data-blocker=check] small{color:#fff}
+.files{padding:8px 16px;border-bottom:1px solid var(--line)}.files h3{margin:0 0 3px;font-size:12px}.files ul{list-style:none;margin:0;padding:0}.files li{display:flex;gap:8px;justify-content:space-between;font-size:12px;padding:1px 0;overflow-wrap:anywhere}.files small{color:var(--muted);white-space:nowrap}.files summary{cursor:pointer;color:#2c5f9e;font-weight:700;font-size:12px;margin-top:3px}
+#update p{display:flex;align-items:center;flex-wrap:wrap;gap:4px 10px;margin:8px 0 0;font-size:12px;color:var(--muted)}#update p[hidden]{display:none}#update button{border:0;background:none;padding:0;color:#2c5f9e;cursor:pointer;font-weight:700;font-size:12px}#update code{background:#ece5d6;color:var(--ink);border-radius:6px;padding:2px 7px;font-size:11.5px;user-select:all}
+#demo{display:flex;align-items:center;gap:7px;margin:8px 0 0;font-size:12px;color:var(--muted)}#demo b{background:#f2b632;color:var(--ink);border-radius:99px;padding:1px 9px}#demo button{margin-left:auto;border:0;border-radius:99px;padding:4px 11px;background:#ece5d6;color:var(--ink);cursor:pointer;font-weight:600;font-size:12px}
 .go{display:block;margin-top:5px;font-size:12px;font-weight:700;color:#2c5f9e}
 .group{display:flex;align-items:center;gap:6px;width:100%;border:0;border-bottom:1px solid var(--line);background:#f4ecdb;padding:7px 14px;cursor:pointer;font-weight:700;font-size:12px;color:var(--muted)}.group span{border-radius:99px;background:#fffdf8;padding:0 7px;font-size:11px}.group:after{content:'▸';margin-left:auto}.group[aria-expanded=true]:after{content:'▾'}.group:focus-visible{outline-offset:-3px}
 .item.other{padding:8px 14px}.other .what{-webkit-line-clamp:2;font-weight:500}.meta .quiet{background:#e8dfcc;color:var(--ink)}
 .empty{margin:0;padding:20px 14px;text-align:center;color:var(--muted)}
 .bar{display:flex;gap:6px;padding:10px 14px 0}.act{border:0;background:#ece5d6;border-radius:99px;padding:5px 13px;cursor:pointer;font-weight:600;font-size:12px}.empty+.act{display:block;margin:0 auto 14px}
 #items pre{margin:0;padding:10px 14px 14px;font:inherit;white-space:pre-wrap;overflow-wrap:anywhere}
-#list button small{display:block}
+#list button small{display:block;color:var(--p);font-weight:600}
 #list button{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);background:none;padding:10px 14px;cursor:pointer;overflow-wrap:anywhere}
-#list button:last-child{border:0!important}#list button:hover{background:#f7f0e0}#list b{font-size:14px;margin-right:6px}#list em{font-style:normal;color:var(--s);font-weight:600}#list span{color:var(--muted);display:block}
-#card{width:min(440px,calc(100% - 24px));display:flex;flex-direction:column;overflow:hidden}
+#list button:last-child{border:0!important}#list button:hover:enabled{background:#f7f0e0}#list button:disabled{cursor:default;color:inherit}[data-state=chat]{--p:#2c5f9e}#list b{font-size:14px;margin-right:6px}#list em{font-style:normal;color:var(--s);font-weight:600}#list span{color:var(--muted);display:block}
+#card{width:min(440px,calc(100% - 24px));display:block;overflow:auto}
+.top .line{position:sticky;top:0;z-index:1;background:var(--card);margin:-14px -16px 0;padding:14px 16px 4px}
 .top{padding:14px 16px 12px;border-bottom:1px solid var(--line)}
 .top h2{margin:0;font-size:19px;line-height:1.2}.top .line{display:flex;align-items:center;gap:10px}.close{margin-left:auto}.chat~.close{margin-left:0}.chat{margin-left:auto;border:0;border-radius:99px;padding:5px 13px;background:var(--accent);color:#fff;font-weight:600;font-size:12px;cursor:pointer}.top .blocked{margin-top:6px;color:#b3341f;font-weight:600}
 #screen{display:block;width:100%;height:auto;border-radius:8px;margin:10px 0 4px;border:3px solid #171c1f;box-sizing:border-box}
 #card em{font-style:normal;display:inline-flex;gap:5px;align-items:center;color:var(--s);font-weight:600;font-size:12px}
 .top p{margin:3px 0 0;overflow-wrap:anywhere}.role,.facts{color:var(--muted);font-size:12px}.top .task{font-weight:600;margin-top:8px}
 .top .doing{margin-top:8px;padding:8px 10px;border-radius:9px;background:#f4ecdb;color:var(--s);font-weight:600}
-#card ol{list-style:none;margin:0;padding:4px 16px 12px;overflow:auto;min-height:0}
-#card li{display:flex;gap:9px;padding:7px 0;border-bottom:1px solid #f1e9d8;align-items:baseline}
-#card li:before{content:"";width:8px;height:8px;border-radius:3px;background:var(--k);flex:none}
-#card li span{flex:1;min-width:0;overflow-wrap:anywhere}#card li small{color:var(--muted);white-space:nowrap}#card li.failed small{color:#b3341f;font-weight:600}
-#card li[data-kind=say]{color:var(--muted)}#card li[data-kind=say]:before{background:none}
+#card ol{list-style:none;margin:0;padding:4px 16px 12px}
+#card ol li{display:flex;gap:9px;padding:7px 0;border-bottom:1px solid #f1e9d8;align-items:baseline}
+#card ol li:before{content:"";width:8px;height:8px;border-radius:3px;background:var(--k);flex:none}
+#card ol li span{flex:1;min-width:0;overflow-wrap:anywhere}#card ol li small{color:var(--muted);white-space:nowrap}#card ol li.failed small{color:#b3341f;font-weight:600}
+#card ol li[data-kind=say]{color:var(--muted)}#card ol li[data-kind=say]:before{background:none}
 #bottom{position:fixed;left:12px;right:12px;bottom:12px;display:flex;gap:12px;align-items:end;justify-content:end;pointer-events:none;z-index:1}
 #hint{padding:6px 13px;border-radius:9px;background:var(--accent);color:#fff6e4;font-size:12px}
 .carded #hint{display:none}
 @keyframes pulse{to{opacity:.25}}@keyframes slide{from{opacity:0;transform:translateY(10px)}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important}}
+/* Each line of somebody's words reads in its own direction */
+.what,.ctx,.choices,.top .task,.top .doing,#list div,#list span,.tag b,.tag small,#card h2,#card ol li span,#items pre{unicode-bidi:plaintext}
+.tag b,#card h2{overflow-wrap:anywhere}#card h2{min-width:0}#counts{overflow-wrap:anywhere}#hint:empty{display:none}
 /* Panels */
 .panel{background:#fffdf8f2;border:1px solid #ffffffb3;box-shadow:0 10px 30px #14222240,0 1px 3px #14222226;backdrop-filter:blur(10px)}
 #head{padding:13px 15px;border-radius:16px}#pick{font-size:15.5px;letter-spacing:-.01em}
@@ -86,16 +99,18 @@ button.item{cursor:pointer}button.item:hover{background:#f7f0e0}button.item:focu
 @media(max-width:640px){.tag{max-width:150px}#side,#card{left:12px;width:auto;top:auto;bottom:12px;max-height:46%}#tabs button{padding:5px 6px}#bottom{display:none}#head{right:12px;width:auto;padding:9px 12px}#chips{margin-top:4px}.chip[data-status=idle],.chip[data-status=done]{display:none}.row{margin-top:6px}}
 </style></head><body>
 <canvas id="view" aria-label="3D office. The Team tab has the same information as text."></canvas>
-<div id="tags"></div>
-<section class="panel" id="head"><h1 id="title">Agent Office</h1>
+<section class="panel" id="head"><h1 id="title">AI Office</h1>
 <select id="pick" aria-label="Which session to watch"><option>Opening the office…</option></select>
 <div id="chips"><span class="chip" data-status="working" hidden></span><span class="chip" data-status="thinking" hidden></span><span class="chip" data-status="waiting" hidden></span><span class="chip" data-status="idle" hidden></span><span class="chip" data-status="done" hidden></span></div>
 <p id="counts" role="status"></p>
+<p id="demo" hidden><b>Demo</b><span role="status"></span><button>Exit demo</button></p>
+<div id="update" hidden><p><span role="status"></span><button class="how" aria-expanded="false">How to update</button><button class="later">Not now</button></p><p class="cmd" hidden><code>paseo plugin update ai-office || paseo plugin update agent-office</code><button class="take">Copy</button></p></div>
 <div class="row"><button id="fit">Whole office</button><span id="score"></span></div></section>
 <aside class="panel" id="side" aria-label="What needs you">
 <nav id="tabs" role="tablist"><button role="tab" data-tab="needs">Needs you<span hidden></span></button><button role="tab" data-tab="prs">PRs<span hidden></span></button><button role="tab" data-tab="warnings">Warnings<span hidden></span></button><button role="tab" data-tab="today">Today</button><button role="tab" data-tab="team">Team</button></nav>
 <div id="body" role="tabpanel"><div id="items"></div><div id="list" hidden></div></div></aside>
-<aside class="panel" id="card" aria-label="Agent details" hidden><div class="top"><div class="line"><h2></h2><em></em><button class="chat" hidden>Open chat</button><button class="close">Close</button></div><p class="role"></p><p class="task"></p><canvas id="screen" width="640" height="384" aria-hidden="true"></canvas><p class="doing"></p><p class="blocked" hidden></p><p class="facts"></p></div><ol tabindex="0"></ol></aside>
+<aside class="panel" id="card" aria-label="Agent details" hidden><div class="top"><div class="line"><h2></h2><em></em><button class="chat" hidden>Open chat</button><button class="close">Close</button></div><p class="role"></p><p class="task"></p><canvas id="screen" width="640" height="384" aria-hidden="true"></canvas><p class="doing"></p><p class="blocked" hidden></p><p class="proof" hidden><span></span><button class="check" hidden></button></p><p class="context" hidden></p><p class="facts"></p></div><section class="files" hidden></section><ol></ol></aside>
+<div id="tags" hidden></div>
 <div id="bottom"><div id="hint"></div></div>
 <script>addEventListener('error',e=>{document.querySelector('#counts').textContent='The 3D view could not start: '+e.message})</script>
 <script>/*GAME*/</script>

@@ -4,11 +4,13 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { spawn, execFileSync } from 'node:child_process'
+import { createServer } from 'node:http'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
+import { office, showcase } from '../game/demo.mjs'
 
 const here = fileURLToPath(new URL('..', import.meta.url))
-const [mode = 'perf', root = here, out = path.join(os.tmpdir(), 'agent-office-bench')] = process.argv.slice(2)
+const [mode = 'perf', root = here, out = path.join(os.tmpdir(), 'ai-office-bench')] = process.argv.slice(2)
 const BROWSERS = ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium', '/usr/bin/chromium-browser', '/snap/bin/chromium']
 const CHROME = process.env.CHROME || BROWSERS.find(f => fs.existsSync(f))
 if (!CHROME) throw new Error('Chrome was not found: set CHROME to its path')
@@ -33,7 +35,10 @@ const harness = `(() => {
   window.__step = (frames, ms = 1000 / 30) => { for (let i = 0; i < frames; i++) { clock += ms; const q = queue; queue = []; for (const f of q) f(clock) } }
 })()`
 const html = fs.readFileSync(path.join(root, 'office.html'), 'utf8').replace('<script>/*GAME*/', () => `<script>${harness}</script><script>/*GAME*/`).replace('/*GAME*/', () => game.replace(/<\/script/gi, '<\\/script'))
-const file = path.join(out, 'bench.html'); fs.writeFileSync(file, html)
+fs.writeFileSync(path.join(out, 'bench.html'), html)
+// Sandboxed the way the panel's frame is, which blocks forms and storage
+const server = createServer((request, response) => response.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': 'sandbox allow-scripts' }).end(html))
+await new Promise(r => server.listen(0, '127.0.0.1', r))
 
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'ao-chrome-'))
 const chrome = spawn(CHROME, ['--headless=new', ...process.platform === 'darwin' ? ['--use-angle=metal'] : [], '--enable-gpu', '--hide-scrollbars', '--window-size=1400,900', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', 'about:blank'], { stdio: 'ignore' })
@@ -48,36 +53,8 @@ ws.onmessage = e => { const m = JSON.parse(e.data); if (m.id) { waiting.get(m.id
 const send = (method, params = {}) => new Promise((ok, no) => { waiting.set(++id, m => m.error ? no(new Error(method + ': ' + m.error.message)) : ok(m.result)); ws.send(JSON.stringify({ id, method, params })) })
 const run = async expression => (await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })).result.value
 
-// A made-up office with every status and screen kind
-const kinds = ['code', 'terminal', 'read', 'web', 'team', 'prod', 'staging']
-const lorem = 'Keep the old value when a user saves the form again, or take the new one?'
-const office = (count, isEmpty) => {
-  const at = Date.parse('2026-01-15T12:00:00Z')
-  const people = Array.from({ length: count }, (_, i) => {
-    const status = ['working', 'working', 'thinking', 'waiting', 'idle', 'idle', 'done', 'idle', 'idle', 'working', 'idle', 'idle'][i % 12]
-    const act = { id: 'a' + i, kind: kinds[i % 7], text: 'Editing file_' + i + '.js', at, state: status === 'working' ? 'running' : 'ok', peek: { title: 'file_' + i + '.js', lines: ['+const value = read(input, 42) // note', '-let old = null', ' return value'], out: ['ok  package 0.3s', 'PASS all tests'] } }
-    return { id: 'p' + i, lead: i === 0, name: 'Worker ' + i, role: 'executor', task: 'A task for worker ' + i, status, now: status === 'working' || status === 'waiting' ? act : null, lastAction: act, log: [{ ...act, peek: undefined }], model: 'claude-sonnet-5-6', tools: 12 + i, startedAt: at }
-  })
-  const now = at + 14 * 60000, pr = (number, state, checks, review, turn, next) => ({ number, title: 'fix: keep the office tidy, part ' + (number - 101), url: 'https://github.com/demo/demo/pull/' + number, state, checks, review, turn, next, updatedAt: at })
-  const prs = isEmpty ? [] : [pr(101, 'open', 'pass', 'approved', 'reviewer', 'Ready to merge: ask reviewer'), pr(102, 'draft', 'running', 'waiting', 'you', 'Mark it ready'), pr(103, 'open', 'fail', 'waiting', 'agent', 'Fix the failing checks'),
-    pr(104, 'open', 'running', 'waiting', 'ci', 'Checks running'), pr(105, 'open', 'pass', 'changes', 'agent', 'Address requested changes'), pr(106, 'merged', 'pass', 'approved', 'nobody'), pr(107, 'closed', 'none', 'waiting', 'nobody')]
-  const need = (i, kind, text, context, options = []) => ({ id: 'n' + i, person: 'p' + i, agentId: i === 3 ? '' : 'agent-' + i, who: 'Worker ' + i, session: 'Demo session', kind, text, context, options, at: at + i * 60000 })
-  const needs = isEmpty || count < 8 ? [] : [need(3, 'question', lorem, 'The old value is what users see today.', ['Keep old', 'Take new']), need(4, 'plan', 'Plan ready: load the cart in one query', '3 files, no schema change'),
-    need(5, 'permission', 'Run: npm test -- --coverage', 'Bash'), need(7, 'reply', 'Should I open the pull request as a draft?', 'The tests pass and the branch is pushed.')]
-  if (count >= 8) for (const [i, hours] of [4, 9, 30, 52, 270].entries()) needs.push({ id: 'o' + i, person: 'other' + i, agentId: i === 1 ? 'agent-other' : '', who: 'Lead · Opus 5.5', session: ['Docs cleanup', 'Untitled session', 'Billing page', 'Mobile app', 'Release checklist'][i], kind: i % 2 ? 'question' : 'reply', text: lorem, context: '', options: [], at: now - hours * 3600000, isOther: true })
-  const warn = (i, kind, text, who, url) => ({ id: 'w' + i, kind, text, people: who, url, at: at + i * 60000 })
-  const warnings = isEmpty || count < 8 ? [] : [warn(1, 'prod-write', 'Looks like a write on PROD', ['p5']), warn(2, 'same-file', 'Both wrote src/cart/total.js', ['p1', 'p2']), warn(3, 'pr-exists', 'Task 42 already has an open pull request', ['p2'], 'https://github.com/demo/demo/pull/101'),
-    warn(4, 'stuck', 'No output for 12 minutes', ['p9']), warn(5, 'failing', '4 failures in a row: npm run build', ['p1'])]
-  if (!isEmpty) for (const [i, p] of people.entries()) {
-    Object.assign(p, { agentId: i === 3 ? '' : 'agent-' + i, tokens: { input: 1200, cached: 840000, output: 31000 }, cost: p.lead ? '$4.18' : undefined, busyMs: 500000 })
-    if (needs.some(n => n.person === p.id)) p.blocker = { kind: 'you', text: 'Waiting for your answer', since: at }
-    else if (i === 0) p.blocker = { kind: 'agent', text: 'Waiting for Worker 1 and Worker 2', since: at, on: ['p1', 'p2'] }
-    else if (i === 9) p.blocker = { kind: 'stuck', text: 'This step has run for 12 minutes', since: now - 12 * 60000 }
-  }
-  return { now, selected: 'all', left: 0, prs, needs, warnings, canOpen: true, sessions: count ? [{ id: 's', name: 'Demo', project: 'demo' }] : [], people }
-}
 const post = data => run(`postMessage(${JSON.stringify(data)}, '*')`), feed = (count, isEmpty) => post(office(count, isEmpty))
-const open = async hash => { await send('Page.navigate', { url: 'file://' + file + '?' + Math.random() + hash }); await sleep(1500) }
+const open = async hash => { await send('Page.navigate', { url: `http://127.0.0.1:${server.address().port}/?${Math.random()}${hash}` }); await sleep(1500) }
 
 await send('Runtime.enable'); await send('Page.enable'); await send('Performance.enable')
 await send('Emulation.setDeviceMetricsOverride', { width: 1400, height: 900, deviceScaleFactor: 2, mobile: false })
@@ -104,6 +81,44 @@ if (mode === 'smoke') {
   await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'a' }); await run('__step(20)'); await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'a' }); await run('__step(20)')
   check('WASD moves you', before !== await you())
   for (const [count, label] of [[24, 'the office grows'], [3, 'people go home'], [0, 'the office empties'], [12, 'people come back']]) { await feed(count); await run('__step(900)'); check(`${label}: ${count} name tags`, await run(`document.querySelectorAll('button.tag').length`) === count) }
+  // Idle people are taken off the reading for a while and come back with the same id
+  const away = (...ids) => { const data = office(12); data.people = data.people.filter(p => !ids.includes(p.id)); data.left = ids.length; return post(data) }
+  const at = i => run(`[...document.querySelectorAll('button.tag')].find(t => t.firstChild.textContent === 'Worker ${i}')?.style.transform || ''`), tags = () => run(`document.querySelectorAll('button.tag').length`)
+  await run(`document.querySelector('#list [data-id=p4]').click(); __step(60)`); const seat = await at(4)
+  await away('p4'); await run('__step(15)'); const walking = await at(4)
+  check('someone leaving stays in sight and walks', !!walking && walking !== seat)
+  check('their open card closes', await run(`document.querySelector('#card').hidden`))
+  await feed(12); await run('__step(900)'); check('back while still walking out: one of them, still here', await tags() === 12 && !!await at(4))
+  await away('p4'); await run('__step(900)'); check('and once through the door they are gone', await tags() === 11 && !await at(4))
+  await feed(12); await run('__step(5)'); const arriving = await at(4); await run('__step(900)')
+  check('coming back later they walk in', !!arriving && arriving !== await at(4) && await tags() === 12)
+  const idle = office(12).people.filter(p => p.status === 'idle' || p.status === 'done').map(p => p.id)
+  for (let i = 0; i < 12; i++) { await away(...(i % 2 ? idle : ['p0', 'p1', 'p9', idle[i % idle.length]])); await run(`__step(${7 + i * 13})`); await feed(12); await run(`__step(${5 + i * 7})`) }
+  // The desk is kept while they are away, whoever arrives meanwhile
+  const everyone = office(12); for (const p of everyone.people) Object.assign(p, { status: 'working', blocker: null }); everyone.needs = []
+  const without = (...ids) => ({ ...everyone, people: everyone.people.filter(p => !ids.includes(p.id)), home: ids.map(id => ({ id, name: id, task: '', agentId: '', at: everyone.now, last: '' })) })
+  await post(everyone); await run('__step(1500)'); const mine = await at(2)
+  // p3 is gone for good, so a newcomer has one free desk, and must not be given the kept one
+  const stranger = { ...everyone.people[1], id: 'new', name: 'Worker new' }, both = without('p2'); both.people = both.people.filter(p => p.id !== 'p3')
+  await post(both); await run('__step(900)'); await post({ ...both, people: [...both.people, stranger] }); await run('__step(900)')
+  await post({ ...everyone, people: [...everyone.people.filter(p => p.id !== 'p3'), stranger] }); await run('__step(1500)')
+  // Name tags move up to clear each other, so a desk is told by the column and roughly the row
+  const [x, y] = mine.match(/[\d.]+/g).map(Number), [nx, ny] = (await at(2)).match(/[\d.]+/g).map(Number)
+  check('back from home to the same desk', Math.abs(nx - x) < 2 && Math.abs(ny - y) < 40)
+  // p3 left for good and comes back to find the desk taken, together with somebody new
+  const spots = () => run(`[...document.querySelectorAll('button.tag:not(.you):not(.nabil)')].map(t => t.style.transform.match(/[\\d.]+/g).map(Number))`)
+  const isApart = all => all.every(([x, y], i) => all.slice(i + 1).every(([u, v]) => Math.abs(x - u) > 2 || Math.abs(y - v) > 40))
+  const rest = everyone.people.filter(p => p.id !== 'p3')
+  await post(everyone); await run('__step(1500)'); await post({ ...everyone, people: rest }); await run('__step(900)')
+  await post({ ...everyone, people: [...rest, stranger] }); await run('__step(900)')
+  await post({ ...everyone, people: [{ ...stranger, id: 'newer', name: 'Worker newer' }, ...rest, stranger, everyone.people[3]] }); await run('__step(1500)')
+  const seats = await spots()
+  check('nobody shares a desk after comings and goings', seats.length === 14 && isApart(seats))
+  await feed(12); await run('__step(900)')
+  const busy = office(12); for (const p of busy.people) Object.assign(p, { status: 'working', blocker: null }); busy.needs = []; await post(busy); await run('__step(1500)')
+  const desks = await run(`[...document.querySelectorAll('button.tag:not(.you):not(.nabil)')].map(t => t.style.transform)`)
+  check('after much coming and going everyone has their own desk', desks.length === 12 && new Set(desks).size === 12)
+  await feed(12); await run('__step(900)')
   const hide = hidden => run(`Object.defineProperty(document, 'hidden', { configurable: true, get: () => ${hidden} }); document.dispatchEvent(new Event('visibilitychange'))`)
   await hide(true); await run('__n.draws = 0; __step(30)'); check('nothing is drawn while hidden', await run('__n.draws') === 0)
   await hide(false); await run('__step(30)'); check('drawing resumes when shown', await run('__n.draws') > 0)
@@ -120,8 +135,8 @@ if (mode === 'smoke') {
   const sent = async () => { await sleep(100); return run(`__sent.splice(0).join(' ')`) }
   const click = sel => run(`document.querySelector(${JSON.stringify(sel)}).click(); __step(10)`)
   check('Needs you is the first tab', await on() === 'needs')
-  await click('#items button.item:nth-child(2)'); check('a need asks to open its chat', (await sent()) === '{"open":"agent-4"}')
-  await click('#items button.item:nth-child(1)'); check('a need with no chat shows the desk instead', (await sent()) === '' && !(await run(`document.querySelector('#card').hidden`)) && await run(`document.querySelector('#card .chat').hidden`))
+  await click('#items .item:nth-child(2)'); check('a need asks to open its chat', (await sent()) === '{"open":"agent-4"}')
+  await click('#items .item:nth-child(1) .go'); check('a need with no chat shows the desk instead', (await sent()) === '' && !(await run(`document.querySelector('#card').hidden`)) && await run(`document.querySelector('#card .chat').hidden`))
   await press('Escape'); check('Esc closes the card first', await run(`document.querySelector('#card').hidden`) && await on() === 'needs')
   await press('Escape'); check('Esc then closes the panel', await on() === 'closed')
   await press('p'); check('P opens pull requests', await on() === 'prs')
@@ -147,26 +162,131 @@ if (mode === 'smoke') {
   check('more than three other chats start collapsed', await others() === 0 && await run(`document.querySelector('.group span').textContent`) === '5')
   check('the main count is the watched teams only', await run(`document.querySelector('#tabs [data-tab=needs] span').textContent`) === '4')
   await click('.group'); await sent()
-  check('other chats open, with a button only where a chat exists', await others() === 5 && await run(`document.querySelectorAll('#items button.item.other').length`) === 1)
+  check('other chats open, with a button only where a chat exists', await others() === 5 && await run(`document.querySelectorAll('#items button.item.other, #items .item.other .go').length`) === 1)
   await click('#items .item.other'); check('a row with no chat does nothing', (await sent()) === '' && await run(`document.querySelector('#card').hidden`))
-  await click('#items button.item.other'); check('a row with a chat opens it', (await sent()) === '{"open":"agent-other"}')
+  await click('#items .item.other .go'); check('a row with a chat opens it', (await sent()) === '{"open":"agent-other"}')
   const extra = office(12); extra.needs.push({ ...extra.needs.at(-1), id: 'o9' }); await post(extra); let came = false
   for (let i = 0; i < 30 && !came; i++) { await run('__step(10, 100)'); came = await run(`!document.querySelector('.tag.nabil small').hidden`) }
   check('a new question from another chat does not bring Nabil', !came)
+  // Answering from the panel
+  const openTab = async name => { if (await on() !== name) await click(`#tabs [data-tab=${name}]`) }
+  const fresh = () => post(office(12)), text = sel => run(`document.querySelector(${JSON.stringify(sel)})?.textContent || ''`), isOn = sel => run(`!!document.querySelector(${JSON.stringify(sel)}) && !document.querySelector(${JSON.stringify(sel)}).disabled`)
+  const answered = async (key, status) => { await post({ answered: { key, status } }); await run('__step(3)') }
+  const type = async chars => { for (const ch of chars) { await send('Input.dispatchKeyEvent', { type: 'keyDown', key: ch, text: ch }); await send('Input.dispatchKeyEvent', { type: 'keyUp', key: ch }) } await run('__step(3)') }
+  await fresh(); await run('__step(10)'); await openTab('needs'); await sent()
+  const option = '[data-id=n3] .opts button:nth-child(2)'
+  await click(option); await run(`document.querySelector(${JSON.stringify(option)})?.click()`)
+  check('an option is sent once', (await sent()) === '{"answer":{"id":"n3","option":1}}' && !(await isOn(option)) && await text('[data-id=n3] .state') === 'Sending…')
+  for (const [status, words] of [['sent', 'Sent'], ['gone', 'Already answered'], ['refused', 'Open the chat to answer']]) { await answered('need:n3', status); check(`the row says ${words}`, await text('[data-id=n3] .state') === words && !(await isOn(option))) }
+  await answered('need:n3', 'failed'); check('a failed send can be tried again', await isOn(option))
+  const box = '[data-id=n7] input', you = () => run(`document.querySelector('.tag.you').style.transform`)
+  await run(`document.querySelector('${box}').focus()`); const stood = await you(); await type('ntpwasd'); await run('__step(30)')
+  check('typing in the reply box does not move or switch tabs', await on() === 'needs' && await you() === stood && await run(`document.querySelector('${box}').value`) === 'ntpwasd' && await run(`document.activeElement.tagName`) === 'INPUT')
+  const moved = office(12); moved.needs[1].text = 'Plan ready: a new one'; await post(moved); await run('__step(5)')
+  check('a new reading keeps the words and the cursor', await run(`document.activeElement.value`) === 'ntpwasd' && await run(`document.activeElement.selectionStart`) === 7)
+  await press('Escape'); check('Escape leaves the box and keeps the panel', await run(`document.activeElement.tagName !== 'INPUT'`) && await on() === 'needs')
+  await sent(); await click('[data-id=n7] .reply button'); await run(`document.querySelector('[data-id=n7] .reply button').click()`)
+  check('a reply is sent once', (await sent()) === '{"answer":{"id":"n7","text":"ntpwasd"}}' && !(await isOn(box)))
+  await answered('need:n7', 'busy'); check('a busy agent says so and can be asked again', await isOn(box) && await text('[data-id=n7] .state') === 'It is working. Try again when it stops')
+  await sent()
+  const enter = (extra = {}) => run(`document.querySelector('${box}').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, ...${JSON.stringify(extra)} }))`)
+  await enter({ isComposing: true }); await enter({ repeat: true }); check('Enter while composing or held sends nothing', (await sent()) === '')
+  await run(`document.querySelector('${box}').focus()`); await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', windowsVirtualKeyCode: 13, text: '\r' }); await run('__step(3)')
+  check('Enter sends the reply', (await sent()) === '{"answer":{"id":"n7","text":"ntpwasd"}}')
+  await fresh(); await run('__step(10)')
+  check('an answerable row shows everything in full', await run(`getComputedStyle(document.querySelector('[data-id=n3] .what')).webkitLineClamp === 'none' && getComputedStyle(document.querySelector('[data-id=n3] .ctx')).webkitLineClamp === 'none' && document.querySelector('[data-id=n3] .opts small').textContent === 'Users see no change'`))
+  check('choices that cannot be picked are only words', await run(`!document.querySelector('[data-id=n4] .opts') && !document.querySelector('[data-id=n4] input')`))
+  if (!await run(`!!document.querySelector('[data-id=o0]')`)) await click('.group')
+  check('only real buttons look like buttons', await run(`document.querySelector('[data-id=o0] .choices').textContent === 'Choices: Yes · No' && !document.querySelector('[data-id=o0] button') && !!document.querySelector('[data-id=o1] input')`))
+  // Proof, files and chat size
+  await fresh(); await run('__step(10)'); await openTab('team')
+  const inList = id => text(`#list [data-id=${id}] small`)
+  check('the team list says what the log shows', await inList('p0') === 'Checked 3m ago' && await inList('p1') === 'Edited since the last check' && await inList('p2') === 'No check seen' && await inList('p4') === 'Check failed' && await run(`document.querySelector('#list [data-id=p3] small').hidden`))
+  const sign = i => run(`(() => { const t = [...document.querySelectorAll('button.tag')].find(t => t.firstChild.textContent === 'Worker ${i}'); return t.children[1].hidden ? '' : t.children[1].textContent })()`)
+  const failing = office(12); Object.assign(failing.people[9], { blocker: null, proof: { state: 'failed', command: 'npm test', checkedAt: 1, editedAt: 1 } }); await post(failing); await run('__step(5)')
+  check('a failed check signs only somebody who stopped', await sign(6) === 'Check failed' && await sign(9) === '' && await sign(1) === '')
+  await click('#list [data-id=p0]'); check('the card lists the files and folds the rest', await text('#card .files h3') === '24 files changed' && await run(`document.querySelectorAll('#card .files > ul li').length === 5 && !document.querySelector('#card details').open && document.querySelectorAll('#card details li').length === 15`) && await text('#card details summary') === '19 more')
+  await run(`document.querySelector('#card details').open = true`); await post(office(12)); await run('__step(5)'); check('the folded files stay open', await run(`document.querySelector('#card details').open`))
+  check('the card shows proof and chat size', await text('#card .proof span') === 'Checked 3m ago' && await run(`document.querySelector('#card .check').hidden && document.querySelector('#card .context').textContent === '310k tokens in this chat'`))
+  await click('#card .close'); await click('#list [data-id=p1]'); await sent()
+  check('compaction is counted', await text('#card .context') === '310k tokens in this chat, compacted once')
+  await click('#card .check'); await run(`document.querySelector('#card .check').click()`); check('a check is asked for once', (await sent()) === '{"askCheck":"p1"}' && !(await isOn('#card .check')))
+  await answered('check:p1', 'refused'); check('a refused ask says so', await text('#card .check') === 'Open the chat to ask')
+  const later = office(12); later.people[1].proof.editedAt += 1000; await post(later); await run('__step(5)'); check('a later edit can be asked about again', await isOn('#card .check'))
+  await click('#card .close')
+  // One person with two needs is one person waiting, and an unknown proof is a quiet line with a way to ask
+  const unsure = office(12), twice = unsure.needs[0]
+  unsure.needs.push({ ...twice, id: twice.id + ':again' }); Object.assign(unsure.people[9], { blocker: null, canAskCheck: true, proof: { state: 'unknown', command: '', checkedAt: 0, editedAt: 1 } })
+  await post(unsure); await run('__step(5)'); await openTab('team')
+  check('somebody with two needs is counted once', await text('#chips [data-status=waiting]') === `${new Set(unsure.needs.filter(n => !n.isOther).map(n => n.person)).size} need you`)
+  await click('#list [data-id=p9]'); check('an unknown check says so, can be asked about and signs nobody', await text('#card .proof span') === "Can't tell if this was checked" && await isOn('#card .check') && await sign(9) === '')
+  await click('#card .close')
+  // A chat the settings leave out is alive, and the panel says so
+  await post({ ...office(12), selected: 'kept-out', isHidden: true, people: [], needs: [], warnings: [] }); await run('__step(600)'); await openTab('needs')
+  check('a hidden chat is not called ended', await text('#items .empty') === 'This chat is hidden by your `show` setting. Choose Everyone at the top left for the other chats.' && await run(`document.querySelector('#title').textContent === 'Hidden by your show setting' && document.querySelector('#pick').value === 'kept-out'`))
+  await post({ ...office(12), selected: 'gone-now', people: [], needs: [], warnings: [] }); await run('__step(600)')
+  check('an ended session stays picked in the picker', await run(`document.querySelector('#pick').selectedOptions[0]?.textContent`) === 'Ended session')
+  await fresh(); await run('__step(10)')
+  // Tags stay out of the Tab key's way, and the card takes the focus and gives it back
+  check('the controls come before the name tags', await run(`!!(document.querySelector('#side').compareDocumentPosition(document.querySelector('#tags')) & Node.DOCUMENT_POSITION_FOLLOWING)`))
+  await openTab('team'); await run(`document.querySelector('#list [data-id=p0]').focus(); document.activeElement.click(); __step(5)`)
+  const inCard = await run(`document.activeElement === document.querySelector('#card .close')`); await press('Escape')
+  check('the card takes the focus and gives it back', inCard && await run(`document.activeElement.dataset.id`) === 'p0')
+  const bare = { id: 'bare', name: 'Lead · Fable 5', task: 'Old work', agentId: '', at: office(12).now - 600000, last: 'Ran the tests' }
+  await post({ ...office(12), left: 1, home: [bare] }); await run('__step(5)')
+  check('a home row with no chat is not a button to press', await run(`document.querySelector('#list [data-id=bare]').disabled && !document.querySelector('#list [data-id=bare]').textContent.includes('Open chat')`))
+  // On a small window the tags stay out from under the header
+  const size = (width, height) => send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
+  await size(700, 450); await fresh(); await run('dispatchEvent(new Event("resize")); document.querySelector("#fit").click(); __step(300)')
+  const under = await run(`(() => { const h = document.querySelector('#head').getBoundingClientRect(); return [...document.querySelectorAll('button.tag')].filter(t => { const r = t.getBoundingClientRect(); return t.style.visibility !== 'hidden' && r.left < h.right - 1 && r.top < h.bottom - 1 }).length })()`)
+  check(`no name tag is under the header on a small window (${under})`, under === 0)
+  await size(1400, 900); await run('dispatchEvent(new Event("resize")); document.querySelector("#fit").click(); __step(300)')
+  await fresh(); await run('__step(10)'); await openTab('team')
+  // A lead who went home has no desk, and is still listed with the chat
+  const wentHome = { id: 'gone', name: 'Lead · Opus 5.6', task: 'Old work', agentId: 'agent-gone', at: office(12).now - 600000, last: 'Ran the tests' }
+  await post({ ...office(12), left: 1, home: [wentHome] }); await run('__step(10)'); await openTab('team'); await sent()
+  check('somebody who went home stays in the team list', (await text('#list [data-id=gone]')).includes('Went home · 10m 0s ago') && (await text('#list [data-id=gone]')).includes('Open chat'))
+  await click('#list [data-id=gone]'); check('and their chat can be opened', (await sent()) === '{"open":"agent-gone"}')
+  await post({ ...office(12), people: [], needs: [], warnings: [], left: 1, home: [wentHome] }); await run('__step(600)'); await openTab('needs')
+  check('everyone gone home is neither an ended session nor a new user', await text('#items .empty') === 'Nothing needs you' && await run(`![...document.querySelectorAll('#items button')].some(b => b.textContent === 'See a demo')`))
+  await fresh(); await run('__step(600)')
+  // The demo, offered only to somebody with no sessions
+  await post(office(12, true)); await run('__step(10)'); await openTab('needs')
+  check('no demo button while sessions exist', await run(`![...document.querySelectorAll('#items button')].some(b => b.textContent === 'See a demo')`))
+  await post(office(0)); await run('__step(10)'); await click('#items .act'); await sent()
+  check('the demo fills the office and says it is one', await run(`!document.querySelector('#demo').hidden && document.querySelectorAll('button.tag').length === 12 && document.querySelectorAll('#items .item[data-person]').length === 4`))
+  await click('#items .item:nth-child(2)'); await click('#items .item .opts button'); await openTab('prs'); await click('#items button.item'); await openTab('today')
+  check('nothing is sent from the demo', (await sent()) === '' && (await text('#demo span')) === 'Nothing is sent in a demo' && (await text('#items pre')).startsWith('Merged today'))
+  await openTab('today'); await run(`document.querySelector('#demo button').click()`); await run('__step(10)')
+  check('leaving the demo asks for the real day', (await sent()).includes('"summary":true') && await run(`document.querySelectorAll('button.tag:not(.nabil):not(.you)').length === 0`))
+  await post(office(0)); await run('__step(10)'); await openTab('needs'); await click('#items .act'); await sent()
+  await post(office(0)); await run('__step(5)'); check('an empty reading leaves the demo on', await run(`!document.querySelector('#demo').hidden`))
+  await click('#demo button'); await openTab('today'); check('the demo summary does not stay behind', !(await run(`document.querySelector('#items').textContent`)).includes('Merged today')); await openTab('needs'); await sent()
+  await run(`document.querySelector('#items .act').click(); __step(10)`)
+  await click('#demo button'); check('Exit demo brings the empty office back', await run(`document.querySelector('#demo').hidden`)); await run('__step(600)'); check('and the made-up people leave', await run(`document.querySelectorAll('button.tag').length`) === 0)
+  await openTab('needs'); await click('#items .act'); await post(office(12)); await run('__step(600)')
+  check('a real session ends the demo', await run(`document.querySelector('#demo').hidden && [...document.querySelectorAll('button.tag')].some(t => t.firstChild.textContent === 'Worker 4')`))
+  // A newer version is mentioned without getting in the way of the needs
+  const newer = latest => ({ ...office(12), update: latest && { current: '0.2.0', latest } }), shown = () => run(`!document.querySelector('#update').hidden`)
+  await post(newer(null)); await run('__step(5)'); check('no version line while up to date', !(await shown()))
+  await post(newer('0.3.0')); await openTab('needs'); check('a newer version is mentioned', await shown() && await text('#update span') === 'Version 0.3.0 is out' && await run(`document.querySelector('#update .cmd').hidden`))
+  await click('#update .how'); check('how to update unfolds the command', await run(`!document.querySelector('#update .cmd').hidden`) && await text('#update code') === 'paseo plugin update ai-office || paseo plugin update agent-office')
+  await click('#update .take'); await sleep(200); check('the command can be copied', ['Copied', 'Press ⌘C'].includes(await text('#update .take')))
+  const clear = () => run(`(() => { const a = document.querySelector('#head').getBoundingClientRect(), b = document.querySelector('#side').getBoundingClientRect(); return (a.right <= b.left || a.bottom <= b.top) && b.height > 150 })()`)
+  for (const [width, height] of [[1400, 900], [400, 800]]) { await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: false }); await run('__step(5)'); check(`the version line leaves the needs alone at ${width}px`, await clear() && await run(`document.querySelectorAll('#items .item[data-person]').length === 4`)) }
+  await send('Emulation.setDeviceMetricsOverride', { width: 1400, height: 900, deviceScaleFactor: 2, mobile: false })
+  await click('#update .later'); await post(newer('0.3.0')); await run('__step(5)'); check('Not now hides it for that version', !(await shown()))
+  await post(newer('0.4.0')); await run('__step(5)'); check('a still newer version is mentioned again', await shown() && await run(`document.querySelector('#update .cmd').hidden`))
   await post(office(0)); await run('__step(10)')
   check('a new user is told what to do', await run(`document.querySelector('#items .empty').textContent.startsWith('No Claude Code sessions yet')`))
-  const many = office(12); for (let i = 0; i < 130; i++) many.prs.push({ ...many.prs[5], number: 200 + i }); await post(many); await run('__step(10)'); await click('#tabs [data-tab=prs]')
+  const many = office(12); for (let i = 0; i < 130; i++) many.prs.push({ ...many.prs[5], number: 200 + i }); await post(many); await run('__step(10)'); await openTab('prs')
   check('a long history of pull requests is cut short', await run(`document.querySelectorAll('#items .item').length`) === 15 && await run(`document.querySelector('#items .empty').textContent`) === '122 older not shown')
   // An older server sends none of the new fields
   const old = office(12); delete old.needs; delete old.warnings; delete old.canOpen; for (const p of old.prs) { delete p.next; delete p.turn; delete p.updatedAt }
-  await post(old); await run('__step(10)'); await click('#tabs [data-tab=prs]'); check('old data still draws', await run(`document.querySelectorAll('#items .item').length`) === 7)
+  await post(old); await run('__step(10)'); await openTab('prs'); check('old data still draws', await run(`document.querySelectorAll('#items .item').length`) === 7)
 } else if (mode === 'readme') {
   // The picture for the README, from made-up data only
-  const team = [['Lead · Opus', 'Add the checkout page'], ['Sonnet Builder', 'Build the cart API'], ['Sonnet Designer', 'Draw the empty states'], ['Opus Architect', 'Review the data model'], ['Sonnet Tester', 'Write the checkout tests'], ['Sonnet Security', 'Check the login flow'], ['Haiku Writer', 'Update the docs'], ['Sonnet Verifier', 'Run the release checks']]
-  const demo = office(12); demo.sessions = [{ id: 's', name: 'Demo shop', project: 'shop' }]; demo.warnings = demo.warnings.slice(1, 3)
-  demo.people.forEach((p, i) => { p.name = team[i % team.length][0] + (i < team.length ? '' : ' 2'); p.task = team[i % team.length][1] })
-  for (const n of demo.needs) if (!n.isOther) { n.who = demo.people.find(p => p.id === n.person).name; n.session = 'Demo shop' }
-  for (const p of demo.prs) p.title = ['Add the checkout page', 'Cart totals', 'Fix the login redirect', 'Faster search', 'New empty states', 'Update the docs', 'Old experiment'][p.number - 101]
+  const demo = showcase()
   await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false })
   await open('#virtual'); await run('__step(2)'); await post(demo); await run('__step(900)'); await sleep(400)
   const file = path.join(here, 'docs/office.png'); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64'))
@@ -187,9 +307,23 @@ if (mode === 'smoke') {
   await run(`document.querySelector('.group').click(); document.querySelector('#body').scrollTop = 9999; __step(5)`); await shot('tab-needs-others')
   await run(`document.querySelector('#list [data-id=p9]').click(); __step(120)`); await shot('card-stuck')
   await run(`document.querySelector('#card .close').click(); __step(90)`)
+  const openNeeds = () => run(`const t = document.querySelector('#tabs [data-tab=needs]'); if (t.getAttribute('aria-selected') !== 'true') t.click(); __step(30)`)
+  // What a card says about checks and files, answers on their way, and the demo
+  const click = sel => run(`document.querySelector(${JSON.stringify(sel)}).click(); __step(30)`)
+  await click('#list [data-id=p1]'); await run('__step(90)'); await shot('card-proof')
+  await click('#card .check'); await post({ answered: { key: 'check:p1', status: 'sent' } }); await run('document.querySelector("#card details").open = true; document.querySelector("#card").scrollTop = 9999; __step(10)'); await shot('card-files')
+  await click('#card .close'); await openNeeds(); await click('.group')
+  await click('[data-id=n3] .opts button'); await post({ answered: { key: 'need:n3', status: 'gone' } }); await run('__step(5)'); await shot('answered')
+  await post({ ...office(12), update: { current: '0.2.0', latest: '0.3.0' } }); await click('#update .how'); await run('__step(10)'); await shot('update')
+  await open('#virtual'); await run('__step(2)'); await feed(0); await run('__step(120)'); await shot('empty-new')
+  await click('#items .act'); await run('__step(900)'); await click('#fit'); await run('__step(90)'); await shot('demo')
   const size = (width, height) => send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: false })
   await size(400, 800); await open('#virtual'); await run('__step(2)'); await feed(12); await run('__step(300)'); await shot('narrow'); for (const name of tabs.slice(0, 4)) await tab(name, '-narrow')
   await run(`document.querySelector('#list [data-id=p0]').click(); __step(90)`); await shot('card-narrow')
+  await run(`document.querySelector('#card').scrollTop = 420; __step(5)`); await shot('card-narrow-scrolled')
+  await click('#card .close'); await openNeeds(); await shot('needs-narrow-answers')
+  await post({ ...office(12), update: { current: '0.2.0', latest: '0.3.0' } }); await click('#update .how'); await run('__step(10)'); await shot('update-narrow')
+  await open('#virtual'); await run('__step(2)'); await feed(0); await run('__step(120)'); await click('#items .act'); await run('__step(300)'); await shot('demo-narrow')
   await size(1400, 900); await open('#virtual'); await run('__step(2)'); await feed(12, true); await run('__step(600)'); await shot('empty')
   await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
   await open('#virtual'); await run('__step(2)'); await feed(12); await run('__step(300)'); await shot('reduced-motion')
