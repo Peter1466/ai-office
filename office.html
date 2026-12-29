@@ -33,6 +33,7 @@ button,select{font:inherit;color:inherit}
 .row button,.close{border:0;background:#efe7d6;border-radius:8px;padding:4px 11px;cursor:pointer;font-weight:600;font-size:12px}
 .row button:hover,.close:hover{background:#e3d7be}.row button[aria-expanded=true]{background:var(--accent);color:#fff}
 #score{margin-left:auto;font-weight:700;font-size:12px}
+.row .alerts{display:inline-flex;align-items:center;gap:6px}.alerts:after{content:"";width:22px;height:12px;border-radius:99px;background:radial-gradient(circle at 6px 6px,#fff 4px,#8d9896 4.5px)}.alerts[aria-checked=true]:after{background:radial-gradient(circle at 16px 6px,#fff 4px,#187a48 4.5px)}.row .alerts:disabled{opacity:.55;cursor:default}#why{margin:5px 0 0;color:var(--muted);font-size:12px}#why:empty{display:none}
 #side,#card{right:12px;top:12px;width:360px;max-height:calc(100% - 64px);overflow:hidden;display:flex;flex-direction:column}
 .carded #side{display:none}
 #tabs{display:flex;justify-content:space-between;gap:2px;padding:6px}
@@ -112,7 +113,7 @@ button.item{cursor:pointer}button.item:hover{background:#f7f0e0}button.item:focu
 <p id="counts" role="status"></p>
 <p id="demo" hidden><b>Demo</b><span role="status"></span><button>Exit demo</button></p>
 <div id="update" hidden><p><span role="status"></span><button class="how" aria-expanded="false">How to update</button><button class="later">Not now</button></p><p class="cmd" hidden><code>paseo plugin update ai-office || paseo plugin update agent-office</code><button class="take">Copy</button></p></div>
-<div class="row"><button id="fit">Whole office</button><span id="score"></span></div></section>
+<div class="row"><button id="fit">Whole office</button><button id="alerts" class="alerts" role="switch" aria-checked="false" aria-describedby="why" hidden>Alerts</button><span id="score"></span></div><p id="why" role="status"></p></section>
 <aside class="panel" id="side" aria-label="What needs you">
 <nav id="tabs" role="tablist"><button role="tab" data-tab="needs">Needs you<span hidden></span></button><button role="tab" data-tab="prs">PRs<span hidden></span></button><button role="tab" data-tab="warnings">Warnings<span hidden></span></button><button role="tab" data-tab="today">Today</button><button role="tab" data-tab="team">Team</button></nav>
 <div id="body" role="tabpanel"><div id="items"></div><div id="list" hidden></div></div></aside>

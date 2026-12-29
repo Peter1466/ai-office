@@ -29,6 +29,8 @@ export function sendOnce(key, message, stamp = 0) {
   if (isTaken(statusOf(key, stamp))) return false
   sent.set(key, { status: office.isDemo ? 'demo' : 'sending', stamp }); send(message); return true
 }
+// What a button that asks an agent's chat for something says
+export const sayAsk = (status, label) => status === 'gone' ? 'No longer there' : status === 'refused' ? 'Open the chat to ask' : SAID[status] || label
 // Being busy passes, so its note does not stay
 const BUSY_SHOWN = 8000
 export function settle(key, status) {
@@ -44,7 +46,7 @@ export const placeLine = place => [place?.app, place?.folder].filter(Boolean).jo
 export const isShellBusy = p => !!p.isShellRunning && p.status === 'idle'
 export const labelOf = p => p.isUnreadable ? 'Log not readable' : isShellBusy(p) ? 'Command still running' : LABEL[p.status]
 // Named only when it is not Claude, which is what the office is assumed to hold
-export const toolName = x => x.tool === 'codex' ? 'Codex' : ''
+export const toolName = x => x.tool === 'codex' ? 'Codex' : x.tool === 'other' ? x.provider || 'Other agent' : ''
 export const UNREADABLE = "This Codex version writes a log the office can't read yet"
 // A guess from the log, so it is said as one and never counted as needing you
 export const maybeLine = p => `May be waiting for your OK. ${canChat(p.agentId) ? 'Open its chat to check' : 'Check its terminal'}.`

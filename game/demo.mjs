@@ -32,7 +32,7 @@ export const office = (count, isEmpty, at = Date.parse('2026-01-15T12:00:00Z')) 
     p.fileCount = i % 5 === 4 ? 0 : i ? 3 : 24
     p.files = Array.from({ length: Math.min(p.fileCount, 20) }, (_, k) => ({ path: `/demo/shop/src/cart/${['total', 'items', 'tax', 'coupon', 'order'][k % 5]}${k > 4 ? k : ''}.js`, at: now - k * 60000, via: k % 4 === 2 ? 'shell' : 'edit' }))
   }
-  return { now, selected: 'all', left: 0, home: [], prs, needs, warnings, canOpen: true, sessions: count ? [{ id: 's', name: 'Demo', project: 'demo' }] : [], people }
+  return { now, selected: 'all', left: 0, alerts: { isOn: false, canChange: true }, home: [], prs, needs, warnings, canOpen: true, sessions: count ? [{ id: 's', name: 'Demo', project: 'demo' }] : [], people }
 }
 // The same office with names a visitor can read
 export function showcase(at) {
@@ -40,10 +40,12 @@ export function showcase(at) {
   const demo = office(12, false, at); demo.sessions = [{ id: 's', name: 'Demo shop', project: 'shop' }]; demo.warnings = demo.warnings.slice(1, 3)
   demo.people.forEach((p, i) => { p.name = team[i % team.length][0] + (i < team.length ? '' : ' 2'); p.task = team[i % team.length][1] })
   // Two of them are Codex, which wears its own hoodie and reports no cost
-  for (const [i, name] of [[5, 'GPT-6 Security'], [9, 'GPT-6 Builder']]) Object.assign(demo.people[i], { tool: 'codex', name, model: 'gpt-6-astra', cost: undefined, canAskCheck: false })
+  for (const [i, name] of [[6, 'GPT-6 Writer'], [9, 'GPT-6 Builder']]) Object.assign(demo.people[i], { tool: 'codex', name, model: 'gpt-6-astra', cost: undefined, canAskCheck: false })
+  // One is known only through Paseo, which gives no log, files, checks or tokens
+  Object.assign(demo.people[5], { tool: 'other', provider: 'OpenCode', name: 'OpenCode Security', model: '', tools: 0, log: [], now: null, lastAction: null, tokens: undefined, cost: undefined, busyMs: undefined, proof: null, canAskCheck: false, context: null, files: [], fileCount: 0 })
   // A second session, so the picture shows who leads whom
   Object.assign(demo.people[8], { lead: true, task: 'Payments page' }); demo.people[0].task = 'Demo shop checkout'
-  for (const n of demo.needs) if (!n.isOther) { n.who = demo.people.find(p => p.id === n.person).name; n.session = 'Demo shop'; n.tool = demo.people.find(p => p.id === n.person).tool }
+  for (const n of demo.needs) if (!n.isOther) { n.who = demo.people.find(p => p.id === n.person).name; n.session = 'Demo shop'; Object.assign(n, { tool: demo.people.find(p => p.id === n.person).tool, provider: demo.people.find(p => p.id === n.person).provider }) }
   // One of each thing the panel can show about a question, a chat and a pull request
   const others = demo.needs.filter(n => n.isOther)
   Object.assign(demo.needs.find(n => n.kind === 'reply' && !n.isOther), { text: 'Want me to open the pull request as a draft?', isOffer: true, canDismiss: true })
@@ -61,6 +63,7 @@ export function showcase(at) {
   demo.people[2].proof = { state: 'unknown', command: '', checkedAt: 0, editedAt: demo.now }
   for (const p of demo.prs) if (p.state === 'open' || p.state === 'draft') Object.assign(p, { additions: 24 * (p.number - 100), deletions: 4 * (p.number - 100), changedFiles: p.number - 99 })
   for (const [i, other] of [[0, 103], [2, 101]]) demo.prs[i].sameFiles = [{ number: other, files: ['src/cart/total.js', 'src/cart/coupon.js'], total: 2 }]
+  Object.assign(demo.prs[2], { fix: 'checks', fixPerson: 'p1' })
   // Whoever has a question waits for the answer rather than going off to play
   for (const p of demo.people) if (demo.needs.some(n => n.person === p.id)) p.status = 'waiting'
   for (const p of demo.prs) p.title = ['Add the checkout page', 'Cart totals', 'Fix the login redirect', 'Faster search', 'New empty states', 'Update the docs', 'Old experiment'][p.number - 101]

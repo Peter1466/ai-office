@@ -60,8 +60,8 @@ export function readPr(url, v) {
     blockers: reviews.filter(r => r.state === 'CHANGES_REQUESTED' && !requested.includes(r.name)),
     isUnanswered: !!pushed && commented.some(r => Date.parse(r.submittedAt) > pushed),
   })
-  // paths stay on the server, to say which other pull requests change the same files
-  const size = { additions: v.additions, deletions: v.deletions, changedFiles: v.changedFiles, paths: (v.files || []).map(f => f.path) }
+  // paths, head, isConflicting and isMergeUnknown stay on the server
+  const size = { head: v.headRefOid, isConflicting: v.mergeable === 'CONFLICTING', isMergeUnknown: v.mergeable === 'UNKNOWN', additions: v.additions, deletions: v.deletions, changedFiles: v.changedFiles, paths: (v.files || []).map(f => f.path) }
   return { ...pr, ...step, ...size, updatedAt: Date.parse(v.updatedAt) || undefined, endedAt: Date.parse(v.mergedAt || v.closedAt) || undefined }
 }
 
@@ -71,7 +71,7 @@ function gh(args, cwd, done, bins = GH) {
     try { done(error ? null : JSON.parse(out)) } catch { done(null) }
   })
 }
-const FIELDS = 'number,title,state,isDraft,reviewDecision,statusCheckRollup,reviewRequests,latestReviews,author,updatedAt,mergedAt,closedAt,mergeable,commits,additions,deletions,changedFiles,files'
+const FIELDS = 'number,title,state,isDraft,reviewDecision,statusCheckRollup,reviewRequests,latestReviews,author,updatedAt,mergedAt,closedAt,mergeable,commits,additions,deletions,changedFiles,files,headRefOid'
 const DAY = 24 * 3600_000
 // A panel asks every second and the button every ten, so this long without the panel means it is closed
 const PANEL_GONE = 15_000
@@ -84,6 +84,10 @@ export function refreshAfter(pr, isSeen) {
   return isSeen ? 60_000 : 300_000
 }
 const isUnmerged = pr => pr.state === 'open' || pr.state === 'draft'
+// What the chat that opened it can be asked to fix, the same order as the next step
+export const fixOf = pr => !isUnmerged(pr) ? null : pr.checks === 'fail' ? 'checks' : pr.isConflicting ? 'conflicts' : null
+// GitHub is still working out whether it conflicts, so this reading cannot say a conflict is gone
+export const isMergeUnsettled = pr => !!pr?.isMergeUnknown && isUnmerged(pr) && pr.checks !== 'fail'
 const repoOf = pr => pr.url.split('/pull/')[0]
 // The other open pull requests of one repository that change a file this one changes
 export function sameFilesOf(pr, all) {
@@ -98,14 +102,23 @@ export function sameFilesOf(pr, all) {
 export const isSettled = url => !!views.get(url)?.pr || !!views.get(url)?.isSettled
 // gh failed or is missing and nothing was ever read, which is not the same as there being nothing
 export const isUnreadable = url => !!views.get(url)?.isFailed
+function viewPr(url, done) {
+  try { gh(['pr', 'view', url, '--json', FIELDS], undefined, v => { try { done(v && readPr(url, v)) } catch { done(null) } }) } catch { done(null) }
+}
+// A known conflict stands until GitHub says otherwise
+function keepPr(view, pr) {
+  if (isMergeUnsettled(pr) && view.pr?.isConflicting) return
+  if (pr && JSON.stringify(pr) !== JSON.stringify(view.pr)) { view.pr = pr; save() }
+}
+// Asks GitHub now about one already listed, for a click; nothing when it could not be read
+export const rereadPr = url => new Promise(resolve => viewPr(url, pr => { keepPr(views.get(url), pr); resolve(pr) }))
 // Answers from the last reading, and asks GitHub again in the background when that is old; a failure keeps what was known
 export function prState(url) {
   if (!views.has(url)) views.set(url, { pr: null, askedAt: 0, isBusy: false })
   const view = views.get(url)
   if (!view.isBusy && asking < GH_AT_ONCE && Date.now() - view.askedAt > refreshAfter(view.pr, isWatched())) {
     view.isBusy = true; view.askedAt = Date.now(); asking++
-    const settle = pr => { view.isBusy = false; view.isSettled = true; view.isFailed = !pr && !view.pr; asking--; if (pr && JSON.stringify(pr) !== JSON.stringify(view.pr)) { view.pr = pr; save() } }
-    try { gh(['pr', 'view', url, '--json', FIELDS], undefined, v => { try { settle(v && readPr(url, v)) } catch { settle(null) } }) } catch { settle(null) }
+    viewPr(url, pr => { view.isBusy = false; view.isSettled = true; view.isFailed = !pr && !view.pr; asking--; keepPr(view, pr) })
   }
   return withMerger(view.pr)
 }

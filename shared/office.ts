@@ -15,9 +15,12 @@ const blocker = z.object({ kind: z.enum(["you", "agent", "stuck"]), text: z.stri
 // Where a chat outside Paseo runs; app is empty when it can't be told
 const place = z.object({ app: z.string(), folder: z.string() });
 
+// "other" is any agent known only through Paseo; provider is its label, such as "OpenCode"
+const tool = z.enum(["claude", "codex", "other"]).default("claude");
+
 // Something only you can answer; agentId is the Paseo chat to open, empty when the session has none
 const need = z.object({
-  tool: z.enum(["claude", "codex"]).default("claude"),
+  tool, provider: z.string().default(""),
   id: z.string(), person: z.string(), agentId: z.string(), who: z.string(), session: z.string(),
   kind: z.enum(["question", "plan", "permission", "reply", "background"]),
   text: z.string(), context: z.string(), options: z.array(z.string()), at: z.number(),
@@ -57,16 +60,20 @@ export const officeRpc = defineRpc({
       review: z.enum(["approved", "changes", "waiting"]),
       // The one next step, and whose move it is
       next: z.string().optional(), turn: z.enum(["you", "agent", "reviewer", "ci", "nobody"]).optional(),
+      // What its author's chat can be asked to fix, and which person that is; null shows no button
+      fix: z.enum(["checks", "conflicts"]).nullable().default(null), fixPerson: z.string().default(""),
       reviewers: z.array(z.string()).optional(), updatedAt: z.number().optional(),
       additions: z.number().optional(), deletions: z.number().optional(), changedFiles: z.number().optional(),
       // Other open pull requests of the same repository that change the same files; at most 3 names each
       sameFiles: z.array(z.object({ number: z.number(), files: z.array(z.string()), total: z.number() })).default([]),
     })),
     isHidden: z.boolean().default(false),
+    // Alerts outside the office; canChange is false when the settings file cannot be written safely
+    alerts: z.object({ isOn: z.boolean(), canChange: z.boolean() }).default({ isOn: false, canChange: false }),
     sessions: z.array(z.object({ id: z.string(), name: z.string(), project: z.string() })),
     people: z.array(z.object({
       id: z.string(), lead: z.boolean(), name: z.string(), role: z.string(), task: z.string(),
-      tool: z.enum(["claude", "codex"]).default("claude"),
+      tool, provider: z.string().default(""),
       // Whose team, so a teammate keeps their place while the lead is away
       session: z.string().default(""),
       status: z.enum(["working", "thinking", "waiting", "idle", "done"]),
@@ -111,4 +118,24 @@ export const dismissRpc = defineRpc({
   name: "office.dismiss",
   input: z.object({ needId: z.string() }),
   output: z.object({ status: z.enum(["sent", "gone", "refused", "failed"]) }),
+});
+
+// How many things wait on you, for the sidebar and the pill; never asks GitHub
+export const countRpc = defineRpc({
+  name: "office.count",
+  input: z.object({}),
+  output: z.object({ needs: z.number() }),
+});
+
+// Asks the chat that opened a pull request to fix it, on the user's click; the words are fixed on the server
+export const askFixRpc = defineRpc({
+  name: "office.ask_fix",
+  input: z.object({ url: z.string().max(300) }),
+  output: z.object({ status: z.enum(["sent", "gone", "refused", "busy", "failed", "unsure"]) }),
+});
+
+export const setAlertsRpc = defineRpc({
+  name: "office.set_alerts",
+  input: z.object({ isOn: z.boolean() }),
+  output: z.object({ status: z.enum(["sent", "refused", "failed"]), isOn: z.boolean() }),
 });

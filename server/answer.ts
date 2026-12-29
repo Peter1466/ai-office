@@ -1,10 +1,13 @@
 // @ts-nocheck
 // The only things the panel may send to an agent, each on a click and each checked again against Paseo first.
+import { fixOf, isMergeUnsettled, rereadPr } from './github.ts'
 import { loadKept, saveKept } from './keep.ts'
 import { jobNeedsOf, officeState } from './office.ts'
 import { clip, mask, plainWords } from './text.ts'
 
 const RUN_CHECKS = "Run this project's checks on the final version and show the output. Don't change anything else."
+const FIXES = { checks: 'Find out why the checks of this pull request fail, and fix that', conflicts: 'Resolve the merge conflicts of this pull request' }
+const PR_LINK = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)$/
 // Waits for a running turn to end, so nothing is ever interrupted
 const QUEUED = { activeTurnBehavior: 'queue' }
 // What was sent is remembered this long, far beyond the life of any question or edit
@@ -27,6 +30,12 @@ export const isDismissed = need => dismissed.has(need.id)
 
 const editKey = p => `${p.id}:${p.proof?.editedAt}`
 export const hasAskedCheck = p => asked.has(editKey(p))
+const fixKey = (pr, fix) => `fix:${pr.url}:${pr.head}:${fix}`
+export const hasAskedFix = (pr, fix) => asked.has(fixKey(pr, fix))
+function rememberAsked(key) {
+  pruneOld(asked, Date.now()).set(key, Date.now())
+  saveKept('asked', asked)
+}
 
 async function findLiveAgent(paseo, id) {
   const agent = paseo.agents.ref(id)
@@ -92,7 +101,27 @@ export async function askCheck({ person }, paseo) {
     const agent = await findLiveAgent(paseo, p.agentId)
     if (!agent) return 'refused'
     const status = await sendText(agent, RUN_CHECKS)
-    if (isSpent(status)) { pruneOld(asked, Date.now()).set(editKey(p), Date.now()); saveKept('asked', asked) }
+    if (isSpent(status)) rememberAsked(editKey(p))
+    return status
+  })
+}
+
+// Only ids and our own words reach the chat: the link is rebuilt, and nothing GitHub wrote goes along
+export function askFix({ url }, paseo) {
+  return sendOnce(url, 'refused', async () => {
+    const shown = officeState('all').prs.find(pr => pr.url === url), [, owner, repo, number] = PR_LINK.exec(url) || []
+    if (!shown || !number) return 'gone'
+    if (!shown.fix) return 'refused'
+    const fresh = await rereadPr(url)
+    if (!fresh || (shown.fix === 'conflicts' && isMergeUnsettled(fresh))) return 'failed'
+    if (fixOf(fresh) !== shown.fix) return 'gone'
+    if (hasAskedFix(fresh, shown.fix)) return 'refused'
+    // Read as its own session, where a lead who went home is still found
+    const p = officeState(shown.fixPerson).people.find(x => x.id === shown.fixPerson)
+    const agent = p && await findLiveAgent(paseo, p.agentId)
+    if (!agent) return 'refused'
+    const status = await sendText(agent, `${FIXES[shown.fix]}: https://github.com/${owner}/${repo}/pull/${number}\nDon't change anything else.`)
+    if (isSpent(status)) rememberAsked(fixKey(fresh, shown.fix))
     return status
   })
 }

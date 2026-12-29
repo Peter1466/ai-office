@@ -81,6 +81,63 @@ const post = data => delivered(`postMessage(${JSON.stringify(data)}, '*')`), fee
 const visit = async url => { const load = new Promise(ok => loaded = ok); await send('Page.navigate', { url }); await load }
 const open = hash => visit(`http://127.0.0.1:${server.address().port}/?${Math.random()}${hash}`)
 
+// The listing draws the icon, so it has to ship with the plugin
+function checkIcon(check) {
+  const read = name => fs.existsSync(path.join(root, name)) ? fs.readFileSync(path.join(root, name)) : Buffer.alloc(0)
+  const { icon = '' } = JSON.parse(read('paseo-plugin.json')), png = icon ? read(icon) : Buffer.alloc(0)
+  check('the listing has a 256 px icon that ships', png.toString('latin1', 1, 4) === 'PNG' && png.readUInt32BE(16) === 256 && png.readUInt32BE(20) === 256 && JSON.parse(read('package.json')).files.includes(icon))
+}
+
+// The Paseo side runs in Node against stand-ins for the app, so what it registers and sends can be read back
+async function checkClient(check) {
+  const stubs = {
+    react: 'export const useState = v => [typeof v === "function" ? v() : v, () => {}], useRef = v => ({ current: v }), useEffect = () => {}',
+    'react/jsx-runtime': 'export const jsx = (type, props) => ({ type, props }), jsxs = jsx, Fragment = "Fragment"',
+    'react-native': 'export const View = "View", Text = "Text", Platform = { OS: "ios" }',
+    '@tanstack/react-query': 'export const useQuery = options => globalThis.__app.query(options)',
+    '@getpaseo/plugin/client': 'export const useRpc = contract => async input => globalThis.__app.call(contract.name, input), openExternalUrl = async () => {}',
+    '@getpaseo/plugin/client/ui': 'export const ComposerPill = "ComposerPill", HtmlFrame = "HtmlFrame", SidebarRow = "SidebarRow"',
+  }
+  const standIn = { name: 'app', setup: b => { b.onResolve({ filter: /^(react|react\/jsx-runtime|react-native|@tanstack\/react-query|@getpaseo\/plugin\/client(\/ui)?)$/ }, a => ({ path: a.path, namespace: 'app' })); b.onLoad({ filter: /.*/, namespace: 'app' }, a => ({ contents: stubs[a.path] })) } }
+  const file = path.join(out, 'client.mjs')
+  await build({ entryPoints: [path.join(root, 'index.client.tsx')], bundle: true, format: 'esm', platform: 'node', jsx: 'automatic', outfile: file, plugins: [standIn], nodePaths: [path.join(here, 'node_modules')] })
+  const contribute = (await import(file + '?' + Date.now())).default
+  const calls = [], queries = [], app = globalThis.__app = { reading: { needs: 3 }, call: (name, input) => (calls.push([name, input]), { status: 'sent' }), query: options => (queries.push(options), { data: app.reading }) }
+  const register = names => { const seen = {}; contribute(Object.fromEntries(names.map(n => [n, item => { seen[n] = item }]))); return seen }
+  const every = ['addAgentPanel', 'addComposerPillItem', 'addScreen', 'addSidebarHeaderItem', 'addCommandCenterItem'], full = register(every)
+  check('a screen, a sidebar row and a command are added', every.every(n => full[n]) && full.addCommandCenterItem.context === 'global' && full.addCommandCenterItem.title === 'Open AI Office')
+  const bare = register(every.slice(0, 2))
+  check('an app without them keeps the panel and the pill', !!bare.addAgentPanel && !!bare.addComposerPillItem)
+  let opened; full.addCommandCenterItem?.onSelect({ openScreen: to => { opened = to.screenId } })
+  check('the command opens the screen', !!opened && opened === full.addScreen?.id)
+  const props = { theme: { colors: {} }, host: { id: 'h' }, layout: {}, currentScreen: null, openScreen: () => {}, agentId: 'agent-1', workspaceId: 'w', params: { agentId: 'agent-1' } }
+  const render = item => { let node = { type: item?.Component, props }; while (typeof node.type === 'function') node = node.type(node.props); return node.props || {} }
+  queries.length = 0
+  const row = render(full.addSidebarHeaderItem), pill = render(full.addComposerPillItem)
+  check('the sidebar row and the pill say how many need you', row.trailing?.props.children === 3 && pill.label === 'Office · 3 need you')
+  check('and share one query, every 10 s', queries.length === 2 && queries.every(q => q.refetchInterval === 10000 && String(q.queryKey) === String(queries[0].queryKey)))
+  app.reading = { needs: 0 }; check('nothing trails the row at zero', !!full.addSidebarHeaderItem && !render(full.addSidebarHeaderItem).trailing)
+  await queries[0]?.queryFn(); check('the count is all they ask for', JSON.stringify(calls.splice(0)) === '[["office.count",{}]]')
+  app.reading = office(12); const reads = async item => { queries.length = 0; render(item); await queries[0]?.queryFn(); return calls.splice(0)[0]?.[1].agentId }
+  check('the screen reads for everyone and the panel for its chat', await reads(full.addScreen) === '' && await reads(full.addAgentPanel) === 'agent-1')
+  // The page only asks; these are the checks the panel makes before anything is sent
+  const url = 'https://github.com/demo/demo/pull/103', reading = office(12); Object.assign(reading.prs[2], { fix: 'checks' }); app.reading = reading
+  const posted = [], find = node => node?.type === 'HtmlFrame' ? node.props : node?.props && find(node.props.children)
+  let node = { type: full.addAgentPanel.Component, props }; while (typeof node.type === 'function') node = node.type(node.props)
+  const frame = find(node); frame.props = null; if (frame.ref) frame.ref.current = { postMessage: m => posted.push(m) }
+  const ask = async message => { posted.length = 0; calls.length = 0; frame.onMessage(message); await new Promise(r => setImmediate(r)); return JSON.stringify([calls, posted.map(m => m.answered)]) }
+  const answer = (key, status) => ({ key, status })
+  check('a listed pull request that needs a fix is asked about', await ask({ askFix: url }) === JSON.stringify([[['office.ask_fix', { url }]], [answer('fix:' + url, 'sent')]]))
+  const stray = 'https://github.com/demo/demo/pull/999', quiet = reading.prs[0].url
+  check('one that is not listed is not', await ask({ askFix: stray }) === JSON.stringify([[], [answer('fix:' + stray, 'gone')]]))
+  check('nor one with nothing to fix', await ask({ askFix: quiet }) === JSON.stringify([[], [answer('fix:' + quiet, 'refused')]]))
+  check('the alerts switch is passed on', await ask({ alerts: true }) === JSON.stringify([[['office.set_alerts', { isOn: true }]], [answer('alerts', 'sent')]]))
+  reading.alerts = { isOn: false, canChange: false }; node = { type: full.addAgentPanel.Component, props }; while (typeof node.type === 'function') node = node.type(node.props)
+  const locked = find(node); if (locked.ref) locked.ref.current = frame.ref.current
+  posted.length = 0; calls.length = 0; locked.onMessage({ alerts: true })
+  check('but not when the settings cannot be written', calls.length === 0 && posted[0]?.answered.status === 'refused')
+}
+
 await send('Runtime.enable'); await send('Page.enable'); await send('Performance.enable')
 await send('Emulation.setDeviceMetricsOverride', { width: 1400, height: 900, deviceScaleFactor: 2, mobile: false })
 
@@ -211,6 +268,7 @@ if (mode === 'smoke') {
   await open('#virtual'); await run('__step(2)'); await feed(12); await run('__n.draws = 0; __step(90)'); check('reduced motion draws, but seldom', await run('__n.draws') > 0)
 } else if (mode === 'panel') {
   const check = (label, ok) => { console.log((ok ? 'ok    ' : 'FAIL  ') + label); if (!ok) errors.push(label) }
+  checkIcon(check); await checkClient(check)
   const press = async key => { await send('Input.dispatchKeyEvent', { type: 'keyDown', key }); await run('__step(3)'); await send('Input.dispatchKeyEvent', { type: 'keyUp', key }) }
   const on = () => run(`document.querySelector('#tabs [aria-selected=true]')?.dataset.tab || 'closed'`)
   await open('#virtual'); await run('__step(2)')
@@ -255,6 +313,7 @@ if (mode === 'smoke') {
   check('a new question from another chat does not bring Nabil', !came)
   // Answering from the panel
   const openTab = async name => { if (await on() !== name) await click(`#tabs [data-tab=${name}]`) }
+  const tapOn = sel => run(`document.querySelector(${JSON.stringify(sel)}).dispatchEvent(new MouseEvent('click', { detail: 1, bubbles: true })); __step(1)`)
   const fresh = () => post(office(12)), text = sel => run(`document.querySelector(${JSON.stringify(sel)})?.textContent || ''`), isOn = sel => run(`!!document.querySelector(${JSON.stringify(sel)}) && !document.querySelector(${JSON.stringify(sel)}).disabled`)
   const answered = async (key, status) => { await post({ answered: { key, status } }); await run('__step(3)') }
   const type = async chars => { for (const ch of chars) { await send('Input.dispatchKeyEvent', { type: 'keyDown', key: ch, text: ch }); await send('Input.dispatchKeyEvent', { type: 'keyUp', key: ch }) } await run('__step(3)') }
@@ -395,18 +454,17 @@ if (mode === 'smoke') {
   const groups = () => run(`[...document.querySelectorAll('#items .group')].map(g => g.textContent + ':' + g.getAttribute('aria-expanded')).join()`)
   check(`old questions are folded away and not counted (${await groups()})`, await groups() === 'Other chats4:false,Older1:false' && await run(`!document.querySelector('[data-id=o4]')`) && await text('#tabs [data-tab=needs] span') === '4')
   check('a chat with no tab to open says where it runs', await text('[data-id=n3] .where') === 'GoLand · shop' && await run(`!document.querySelector('[data-id=n4] .where')`))
-  const tap = sel => run(`document.querySelector(${JSON.stringify(sel)}).dispatchEvent(new MouseEvent('click', { detail: 1, bubbles: true })); __step(1)`)
   await run('__step(30)'); await run(`[...document.querySelectorAll('#items .group')].forEach(g => g.click()); __step(1)`)
   check('a background job says so and how to reach it', await text('[data-id=o0] .ask, [data-id=o0] .quiet') === 'Background agent' && await text('[data-id=o0] .ctx') === 'claude attach 7f3a' && await text('[data-id=o0] .where') === 'docs-site')
-  await tap('[data-id=o0] .drop'); check('a click just after the rows moved is ignored', (await sent()) === '')
-  await run('__step(30)'); await tap('[data-id=o0] .drop'); await run(`document.querySelector('[data-id=o0] .drop').click()`)
+  await tapOn('[data-id=o0] .drop'); check('a click just after the rows moved is ignored', (await sent()) === '')
+  await run('__step(30)'); await tapOn('[data-id=o0] .drop'); await run(`document.querySelector('[data-id=o0] .drop').click()`)
   check('Dismiss asks once', (await sent()) === '{"dismiss":"o0"}' && !(await isOn('[data-id=o0] .drop')) && await text('[data-id=o0] .state') === 'Sending…')
   for (const [status, words] of [['sent', 'Dismissed'], ['gone', 'Already gone'], ['refused', 'This one cannot be dismissed']]) { await answered('dismiss:o0', status); check(`a dismissed row says ${words}`, await text('[data-id=o0] .state') === words && !(await isOn('[data-id=o0] .drop'))) }
   await answered('dismiss:o0', 'failed'); check('a failed dismiss can be tried again', await isOn('[data-id=o0] .drop'))
   // A question answered elsewhere pulls the next one under the pointer
   await run('__step(30)'); const gone = asked(); gone.needs.shift(); await post(gone); await run('__step(1)'); await sent()
-  await tap('[data-id=n4] ~ [data-id=n7] .reply button'); await tap('[data-id=n7] .drop'); check('no answer or dismiss lands on rows that just moved', (await sent()) === '')
-  await run('__step(30)'); await tap('[data-id=n7] .drop'); check('and they work once the rows rest', (await sent()) === '{"dismiss":"n7"}')
+  await tapOn('[data-id=n4] ~ [data-id=n7] .reply button'); await tapOn('[data-id=n7] .drop'); check('no answer or dismiss lands on rows that just moved', (await sent()) === '')
+  await run('__step(30)'); await tapOn('[data-id=n7] .drop'); check('and they work once the rows rest', (await sent()) === '{"dismiss":"n7"}')
   // A background command keeps somebody at their desk
   await post(asked()); await run('__step(600)'); await openTab('team')
   const idle = asked().people.filter(p => p.status === 'idle').length - 1
@@ -452,9 +510,69 @@ if (mode === 'smoke') {
   await click('#list [data-id=p1]'); check('the Codex card names it and does not offer to ask for a check', (await text('#card .role')).startsWith('Codex · executor') && await run(`document.querySelector('#card .check').hidden`))
   await click('#card .close'); await click('#list [data-id=p0]'); check('and a Claude card says nothing about tools', !(await text('#card .role')).includes('Codex'))
   await click('#card .close')
+  // Asking an agent to fix its pull request
+  const fixable = (patch = {}) => { const d = office(12); Object.assign(d.prs[2], { fix: 'checks', fixPerson: 'p1', ...patch }); Object.assign(d.prs[4], { fix: 'conflicts', fixPerson: 'p1' }); return d }
+  const fix = n => `[data-id="https://github.com/demo/demo/pull/${n}"] .check`, pull = 'https://github.com/demo/demo/pull/103'
+  await post(fixable()); await run('__step(10)'); await openTab('prs'); await sent()
+  check('a pull request offers to have its checks or its conflicts fixed', await text(fix(103)) === 'Ask to fix the checks' && await text(fix(105)) === 'Ask to fix the conflicts' && await run(`document.querySelectorAll('#items .check').length`) === 2)
+  await click(`[data-id="${pull}"] .go`); check('and can still be opened', (await sent()) === `{"url":"${pull}"}`)
+  await run('__step(30)'); await click(fix(103)); await run(`document.querySelector('${fix(103)}')?.click()`)
+  check('a fix is asked for once', (await sent()) === `{"askFix":"${pull}"}` && !(await isOn(fix(103))) && await text(fix(103)) === 'Sending…')
+  for (const [status, words] of [['sent', 'Sent'], ['gone', 'No longer there'], ['refused', 'Open the chat to ask']]) { await answered('fix:' + pull, status); check(`the fix button says ${words}`, await text(fix(103)) === words && !(await isOn(fix(103)))) }
+  await answered('fix:' + pull, 'failed'); check('a failed ask can be tried again', await isOn(fix(103)) && await text(fix(103)) === 'Could not send. Try again')
+  await answered('fix:' + pull, 'sent'); await post(fixable({ updatedAt: 1 })); await run('__step(10)'); check('and so can a changed pull request', await isOn(fix(103)))
+  // Once asked, the reading offers no fix, and the row keeps what the button said
+  await post(fixable({ updatedAt: 2 })); await run('__step(10)'); await run('__step(30)'); await click(fix(103)); await sent()
+  await post(fixable({ updatedAt: 2, fix: null })); await run('__step(10)')
+  check('a sent fix stays on its row when the reading offers none', await text(fix(103)) === 'Sending…' && !(await isOn(fix(103))))
+  await answered('fix:' + pull, 'unsure'); check('and so does the doubt about it', await text(fix(103)) === 'It may have arrived. Open the chat' && !(await isOn(fix(103))))
+  await post(fixable({ updatedAt: 2, fix: 'conflicts' })); await run('__step(10)'); check('a new reason can be asked about', await isOn(fix(103)) && await text(fix(103)) === 'Ask to fix the conflicts')
+  await post(fixable({ updatedAt: 3, fix: null })); await run('__step(10)'); check('a later change clears the words', await run(`!document.querySelector('${fix(103)}')`))
+  // The rows above it go, so it lands where another one was
+  const moved2 = fixable({ updatedAt: 1 }); moved2.prs.splice(0, 2); await run('__step(30)'); await post(moved2); await run('__step(1)'); await sent()
+  await tapOn(fix(103)); check('a fix click just after the rows moved is ignored', (await sent()) === '')
+  await run('__step(30)'); await tapOn(fix(103)); check('and lands once they rest', (await sent()) === `{"askFix":"${pull}"}`)
+  // Alerts outside the office
+  const alerts = (isOn, canChange = true) => ({ ...office(12), alerts: { isOn, canChange } })
+  const isChecked = () => run(`document.querySelector('#alerts').getAttribute('aria-checked')`)
+  await post(alerts(false)); await run('__step(10)'); await sent()
+  check('the alerts switch is off and labelled', await isChecked() === 'false' && await text('#alerts') === 'Alerts' && await run(`document.querySelector('#alerts').getAttribute('role') === 'switch' && !document.querySelector('#why').textContent`))
+  await run(`document.querySelector('#alerts').focus()`); const space = async () => { await send('Input.dispatchKeyEvent', { type: 'keyDown', key: ' ', code: 'Space', windowsVirtualKeyCode: 32, text: ' ' }); await send('Input.dispatchKeyEvent', { type: 'keyUp', key: ' ', code: 'Space', windowsVirtualKeyCode: 32 }); await run('__step(3)') }
+  await space(); await space()
+  check('the keyboard turns it on, once, and keeps the focus', (await sent()) === '{"alerts":true}' && await run(`document.activeElement.id`) === 'alerts')
+  await answered('alerts', 'sent'); await post(alerts(true)); await run('__step(5)')
+  check('it shows what the reading says', await isChecked() === 'true')
+  await sent(); await click('#alerts'); check('and can be turned off again', (await sent()) === '{"alerts":false}')
+  await answered('alerts', 'failed'); check('a failed change says so', await text('#why') === 'Could not send. Try again')
+  await sent(); await click('#alerts'); check('and can be tried again', (await sent()) === '{"alerts":false}')
+  await answered('alerts', 'refused'); check('a refused change says so', await text('#why') === 'Could not change the settings file')
+  await sent(); await click('#alerts'); check('and it can be asked again too', (await sent()) === '{"alerts":false}')
+  await post(alerts(false, false)); await run('__step(5)'); await click('#alerts')
+  check('it is off limits with a reason when the settings cannot be written', (await sent()) === '' && !(await isOn('#alerts')) && (await text('#why')).startsWith("Alerts can't be changed"))
+  // An agent known only through Paseo is named by its provider, with nothing made up about it
+  const other = () => {
+    const d = office(12), who = { tool: 'other', provider: 'OpenCode' }
+    Object.assign(d.people[5], who, { model: '', tools: 0, log: [], now: null, lastAction: null, tokens: undefined, cost: undefined, busyMs: undefined, proof: null, context: null, files: [], fileCount: 0, canAskCheck: false })
+    Object.assign(d.needs.find(n => n.id === 'n5'), who)
+    return d
+  }
+  await post(other()); await run('__step(900)'); await openTab('needs')
+  check('a need from another agent names its provider', (await run(`[...document.querySelectorAll('[data-id=n5] .meta em')].map(e => e.textContent).join()`)) === 'Permission,OpenCode')
+  await openTab('team'); check('and so does the team list', (await text('#list [data-id=p5]')).includes('OpenCode · executor · '))
+  await click('#list [data-id=p5]')
+  check('its card names it and leaves out what Paseo does not give', (await text('#card .role')) === 'OpenCode · executor' && !/actions|tokens|\b0\b/.test(await text('#card .facts')) && await run(`['.files', '.context', '.proof'].every(s => document.querySelector('#card ' + s).hidden)`))
+  const stopped = other()
+  Object.assign(stopped.people[5], { status: 'idle', blocker: null, lastAction: { kind: 'error', text: 'Stopped with an error', at: stopped.now } })
+  await post(stopped); await run('__step(5)'); check('one that stopped with an error says so, not that it is ready', await text('#card .doing') === 'Stopped with an error')
+  await click('#card .close'); await click('#list [data-id=p0]'); check('a Claude card still counts its actions', (await text('#card .facts')).includes('12 actions'))
+  await click('#card .close')
   // An older server sends none of the new fields
-  const old = office(12); delete old.needs; delete old.warnings; delete old.canOpen; for (const p of old.prs) { delete p.next; delete p.turn; delete p.updatedAt }
-  await post(old); await run('__step(10)'); await openTab('prs'); check('old data still draws', await run(`document.querySelectorAll('#items .item').length`) === 7)
+  const old = office(12); delete old.needs; delete old.alerts; delete old.warnings; delete old.canOpen; for (const p of old.prs) { delete p.next; delete p.turn; delete p.updatedAt }
+  await post(old); await run('__step(10)'); await openTab('prs'); check('old data still draws', await run(`document.querySelectorAll('#items .item').length`) === 7 && await run(`document.querySelector('#alerts').hidden`))
+  await send('Page.navigate', { url: 'file://' + await hooked() }); await sleep(1500); await run('__step(2)'); await post(other()); await run('__step(30)')
+  const worn = id => run(`(() => { const all = new Set(); __office.workers.get('${id}').body.g.traverse(o => { const c = o.geometry?.attributes.color; if (!c) return; for (let i = 0; i < c.count; i++) all.add('#' + [c.getX(i), c.getY(i), c.getZ(i)].map(v => Math.round(255 * (v <= .0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - .055)).toString(16).padStart(2, '0')).join('')) }); return [...all].join() })()`)
+  const grey = await worn('p5'), clay = await worn('p0')
+  check('another agent wears plain grey-blue, with no sparkle', grey.includes('#7e93aa') && !grey.includes('#d97757') && !grey.includes('#fbf0dc') && await run(`!__office.workers.get('p5').body.spark`) && clay.includes('#d97757'))
 } else if (mode === 'readme') {
   // The pictures for the README and Paseo's plugin list, from made-up data only
   await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false })

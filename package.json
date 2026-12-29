@@ -1,10 +1,11 @@
 {
   "name": "ai-office",
   "private": true,
-  "version": "0.4.0",
+  "version": "0.5.0",
   "files": [
     "paseo-plugin.json",
     "OVERVIEW.md",
+    "icon.png",
     "docs/office.png",
     "docs/needs-you.png",
     "docs/card.png",

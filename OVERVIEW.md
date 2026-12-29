@@ -4,7 +4,7 @@ Each session is a team lead at a desk, and its subagents are teammates. You see 
 
 ## How it works
 
-Open it with the Office button above the message box, which also counts what needs you. The panel lists questions, plans, permission requests and replies that are waiting for you, then pull requests, warnings, the day so far and the team. Click a person to see their recent actions and the files they changed. Anyone with nothing to do for 3 minutes goes home until they are needed. With no sessions yet, See a demo fills the office with made-up people.
+Open it with the Office button above the message box, or full screen from the AI Office row in the sidebar; both count what needs you. The panel lists questions, plans, permission requests and replies that are waiting for you, then pull requests, warnings, the day so far and the team. Click a person to see their recent actions and the files they changed. Anyone with nothing to do for 3 minutes goes home until they are needed. Other agents that Paseo runs, such as OpenCode or Copilot, get a desk too. With no sessions yet, See a demo fills the office with made-up people.
 
 The office reads the Claude Code session files in `~/.claude`, the Codex ones in `~/.codex` and the chat records in `~/.paseo` on the computer that runs Paseo.
 
@@ -28,6 +28,8 @@ Settings are optional and live in `~/.config/agent-office/settings.json`. You ca
 - See Claude Code background agents that are blocked on you, and chats that wait for a command still running.
 - See whether tests or a build ran after an agent's last edit, and ask an idle Claude agent to check. When the office can't tell, it says so.
 - See the next step for each pull request your agents opened, its size, and which others change the same files.
+- Ask the idle Claude chat that opened a pull request to fix its failing checks or merge conflicts.
+- Turn notifications on or off with the Alerts switch.
 - Get warned when two agents change the same file, a step hangs, an agent stops with a failed check, or a command looks like a write on a production database.
 - Copy a summary of the day.
 
@@ -43,7 +45,7 @@ Settings are optional and live in `~/.config/agent-office/settings.json`. You ca
 ## Data access
 
 - It installs no Claude Code hooks and never edits your Claude or Codex settings.
-- It does not edit your Claude Code, Codex or Paseo files, and never opens a login file. It sends something to a chat only when you click an answer, send a reply or ask it to check, and then that agent's provider receives it. With `workflow` on, the provider also receives the workflow text.
+- It does not edit your Claude Code, Codex or Paseo files, and never opens a login file. It sends something to a chat only when you click an answer, send a reply or ask it to check or fix, and then that agent's provider receives it. With `workflow` on, the provider also receives the workflow text.
 - What the panel shows, including text from your chats, is sent to the Paseo app you view it in.
 - It keeps small files of its own in `~/.cache/agent-office`: what it has read from session logs, such as changed file paths, check commands and pull request links, titles and changed file paths, what it already asked or notified you about, and what you dismissed.
 - It runs `ps` and `lsof`, read only, to find which app a chat outside Paseo runs in and which Codex chats are open.

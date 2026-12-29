@@ -1,7 +1,7 @@
 // The text around the 3D view: name tags, the side card, the team list and the header.
 import * as THREE from 'three'
 import { fit, screenHeight } from './screen.js'
-import { $, set, office, workers, LABEL, ago, canChat, openChat, watched, send, sendOnce, statusOf, isTaken, SAID, placeLine, isShellBusy, labelOf, toolName, UNREADABLE, maybeLine } from './state.js'
+import { $, set, office, workers, LABEL, ago, canChat, openChat, watched, send, sendOnce, sent, SAID, statusOf, isTaken, sayAsk, placeLine, isShellBusy, labelOf, toolName, UNREADABLE, maybeLine } from './state.js'
 import { camera, renderer, frameAll, focusOn } from './view.js'
 
 // The side card gets its own drawing at the sharpness of the display, not a stretched copy of the small one
@@ -24,7 +24,8 @@ function says(p) {
   if (p.status === 'working') return p.now?.text || 'Working'
   if (p.status === 'waiting') return p.now?.text || 'Waiting for your answer'
   if (p.status === 'thinking') return p.lastAction ? 'Just did: ' + p.lastAction.text : 'Reading the brief'
-  return p.status === 'done' ? 'Report handed in' : 'Ready for the next task'
+  if (p.status === 'done') return 'Report handed in'
+  return p.lastAction?.kind === 'error' ? p.lastAction.text : 'Ready for the next task'
 }
 const JOBS = { 'qa-tester': 'QA', 'Team lead': 'lead' }
 const jobOf = role => JOBS[role] || role.replace(/^.*:/, '').replace(/-/g, ' ')
@@ -65,8 +66,8 @@ function drawFiles(p) {
 function drawProof(p, data) {
   const line = $('#card .proof'), text = proofLine(p, data.now), ask = $('#card .check'), key = 'check:' + p.id, stamp = p.proof?.editedAt || 0, status = statusOf(key, stamp)
   line.hidden = !text && !p.canAskCheck; line.dataset.state = p.proof?.state || ''; set(line.children[0], text); line.children[0].title = p.proof?.command || ''
-  ask.hidden = p.tool === 'codex' || (!p.canAskCheck && !status); ask.disabled = isTaken(status)
-  set(ask, status === 'gone' ? 'No longer there' : status === 'refused' ? 'Open the chat to ask' : SAID[status] || 'Ask it to check')
+  ask.hidden = !!toolName(p) || (!p.canAskCheck && !status); ask.disabled = isTaken(status)
+  set(ask, sayAsk(status, 'Ask it to check'))
   ask.onclick = () => { if (sendOnce(key, { askCheck: p.id }, stamp)) detail() }
 }
 // Written once for each reading, not on every frame
@@ -84,6 +85,21 @@ function signFor(p, d) {
 }
 const count = n => n < 1000 ? String(n) : n < 1e6 ? Math.round(n / 1000) + 'k' : (n / 1e6).toFixed(1) + 'M'
 const spent = p => p.cost || p.tokens && `${count(p.tokens.input + p.tokens.cached)} tokens in, ${count(p.tokens.output)} out`
+// Why the last click did not change the switch
+const ALERTS_SAID = { refused: 'Could not change the settings file', failed: SAID.failed, demo: SAID.demo }
+export function drawAlerts() {
+  const alerts = office.data.alerts, box = $('#alerts'); box.hidden = !alerts
+  if (!alerts) return set($('#why'), '')
+  // A click is spent once the reading shows another state
+  if (sent.has('alerts') && sent.get('alerts').stamp !== alerts.isOn) sent.delete('alerts')
+  box.setAttribute('aria-checked', alerts.isOn); box.disabled = !alerts.canChange
+  set($('#why'), alerts.canChange ? ALERTS_SAID[statusOf('alerts', alerts.isOn)] || '' : "Alerts can't be changed: check the settings file")
+}
+// Not disabled while on its way, so the keyboard focus stays on it
+$('#alerts').onclick = () => {
+  const { isOn } = office.data.alerts; if (statusOf('alerts', isOn) === 'refused') sent.delete('alerts')
+  if (sendOnce('alerts', { alerts: !isOn }, isOn)) drawAlerts()
+}
 // Returns what the wall board shows above the pull requests
 export function writeHeader(d) {
   const n = s => s === 'waiting' && d.needs ? new Set(watched(d.needs).map(x => x.person)).size : d.people.filter(p => p.status === s && !isShellBusy(p) && !p.isUnreadable).length
@@ -97,7 +113,7 @@ export function writeHeader(d) {
   const key = JSON.stringify(opts)
   if (pick.dataset.key !== key) { pick.dataset.key = key; pick.replaceChildren(...opts.map(([v, t]) => new Option(t, v))) }
   if (document.activeElement !== pick) pick.value = d.selected
-  drawTeam(d)
+  drawTeam(d); drawAlerts()
   return { title, counts }
 }
 // Whoever needs you, then whoever is busy, then whoever is on a break
@@ -184,7 +200,7 @@ export function closeCard() {
 export function detail() {
   const data = office.data, p = data.people.find(p => p.id === office.openId); if (!p) return closeCard()
   $('#card').dataset.status = p.status; set($('#card h2'), p.name); set($('#card em'), labelOf(p)); set($('#card .role'), [toolName(p), p.role, p.model.replace(/^claude-/, ''), placeLine(p.place)].filter(Boolean).join(' · ')); set($('#card .task'), p.task)
-  set($('#card .doing'), says(p)); set($('#card .facts'), [spent(p), p.busyMs && `${ago(p.busyMs)} working`, `${p.tools} actions`, `here for ${ago(data.now - p.startedAt)}`, p.now && `this step ${ago(data.now - p.now.at)}`].filter(Boolean).join(' · '))
+  set($('#card .doing'), says(p)); set($('#card .facts'), [spent(p), p.busyMs && `${ago(p.busyMs)} working`, p.tool !== 'other' && `${p.tools} actions`, `here for ${ago(data.now - p.startedAt)}`, p.now && `this step ${ago(data.now - p.now.at)}`].filter(Boolean).join(' · '))
   const blocked = $('#card .blocked'); blocked.hidden = !p.blocker; if (p.blocker) set(blocked, /\d/.test(p.blocker.text) ? p.blocker.text : `${p.blocker.text} · ${since(data.now - p.blocker.since)}`)
   $('#card .chat').hidden = !canChat(p.agentId); $('#card .chat').onclick = () => openChat(p.agentId)
   drawProof(p, data); drawFiles(p)
