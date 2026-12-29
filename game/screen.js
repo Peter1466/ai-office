@@ -1,4 +1,5 @@
 // What is on a worker's screens, drawn from the real command, edit, file or search.
+import { UNREADABLE } from './state.js'
 const MONO = '"SF Mono",Menlo,Consolas,monospace', SANS = '"Avenir Next",system-ui,sans-serif'
 const KEYWORD = /\b(func|return|if|else|for|range|const|let|var|type|struct|import|from|export|function|class|new|def|select|where|and|or|nil|null|true|false|err|error|package|async|await|case|switch|SELECT|FROM|WHERE|ORDER BY|LIMIT|UPDATE|INSERT|SET)\b/
 const TOKENS = /(\/\/.*|"[^"]*"?|'[^']*'?|`[^`]*`?|\b\d+\b|\b[A-Za-z_]\w*\b(?=\()|\b[A-Za-z_]+\b|\s+|.)/g
@@ -22,7 +23,7 @@ function code(c, text, x, y, w) {
 
 // How tall the card's copy needs to be for what is on it
 export function screenHeight(p) {
-  if (p.status === 'idle' || p.status === 'done') return 230
+  if (p.status === 'idle' || p.status === 'done' || p.isUnreadable) return 230
   const act = p.now || p.lastAction, lines = act?.peek?.lines?.length || 0, out = act?.peek?.out?.length || 0
   const rows = p.status === 'waiting' ? 0 : act?.kind === 'code' ? Math.min(lines, 9) : act?.kind === 'terminal' || act?.peek?.isShell ? Math.min(9, Math.min(lines, out ? 3 : 6) + out) : 0
   return rows ? Math.max(210, Math.min(384, 110 + rows * 29)) : 384
@@ -33,12 +34,16 @@ export function paintScreen(scr, p, t, isStill) {
   const fill = (col, x, y, a, b, r = 0) => { c.fillStyle = col; if (r) { c.beginPath(); c.roundRect(x, y, a, b, r); c.fill() } else c.fillRect(x, y, a, b) }
   const text = (str, x, y, col, font, max = w - x - 16) => { c.font = font; c.fillStyle = col; c.fillText(fit(c, str, max), x, y) }
   // The still screens change once a minute at most, so they are not drawn or sent to the graphics card again until then
-  const still = s === 'waiting' ? s + (act?.text || '') : s === 'idle' || s === 'done' ? s + !!p.isShellRunning + Math.floor(Date.now() / 60000) : null
+  const isAway = s === 'idle' || s === 'done' || !!p.isUnreadable
+  const still = p.isUnreadable ? 'unread' + s : s === 'waiting' ? s + (act?.text || '') : s === 'idle' || s === 'done' ? s + !!p.isShellRunning + Math.floor(Date.now() / 60000) : null
   if (still && scr.key === still) return
   scr.key = still
   c.textAlign = 'left'; c.textBaseline = 'middle'
-  if (s === 'idle' || s === 'done') {
+  if (isAway) {
     const f = c.createLinearGradient(0, 0, w, h); f.addColorStop(0, '#16323b'); f.addColorStop(1, '#274f57'); c.fillStyle = f; c.fillRect(0, 0, w, h); c.textAlign = 'center'
+    if (p.isUnreadable) {
+      c.font = `600 34px ${SANS}`; wrap(c, UNREADABLE, w - 80, 4).forEach((l, i, all) => text(l, w / 2, h / 2 + (i - (all.length - 1) / 2) * 46, '#f2f7f5', `600 34px ${SANS}`, w - 40)); scr.t.needsUpdate = true; return
+    }
     text(s === 'done' ? '✓' : new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false }), w / 2, h / 2 - 22, s === 'done' ? '#7be39b' : '#f2f7f5', `700 96px ${SANS}`, w)
     text(p.isShellRunning ? 'Background command still running' : s === 'done' ? 'Report handed in' : 'Ready for the next task', w / 2, h / 2 + 64, '#b9d2d2', `500 28px ${SANS}`, w - 40); scr.t.needsUpdate = true; return
   }

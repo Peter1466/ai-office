@@ -54,8 +54,8 @@ button.item{cursor:pointer}button.item:hover{background:#f7f0e0}button.item:focu
 .choices,.state{display:block;margin-top:5px;font-size:12px;color:var(--muted)}.state{font-weight:700;color:var(--ink)}button.go{border:0;background:none;padding:0;cursor:pointer}
 /* Dismiss, where a chat runs, and what a pull request touches */
 .actions{display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px;margin-top:5px}.actions:empty{display:none}.actions .go,.actions .state{margin:0}.drop{border:0;background:none;padding:0;cursor:pointer;font-weight:700;font-size:12px;color:var(--muted)}.drop:hover:enabled{text-decoration:underline}.drop:disabled{cursor:default;opacity:.6}.actions .drop{margin-left:auto}
-.where,.size,.same{display:block;margin-top:2px;font-size:12px;color:var(--muted)}.same{color:#8f5b00;font-weight:600}.meta .quiet{flex:none}
-.tag[data-blocker=shell] small{color:#187a48}
+.where,.size,.same,.hint{display:block;margin-top:2px;font-size:12px;color:var(--muted)}.hint{color:var(--ink);font-weight:700}.same{color:#8f5b00;font-weight:600}.meta .quiet{flex:none}
+.tag[data-blocker=shell] small{color:#187a48}.tag[data-blocker=maybe] small{color:#8f5b00}.tag[data-blocker=unread] small{color:#64716f}
 [data-state=passed]{--p:#187a48}[data-state=failed]{--p:#b3341f}[data-state=stale]{--p:#8f5b00}[data-state=none],[data-state=unknown]{--p:#64716f}
 .proof{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;color:var(--p,var(--ink));font-weight:600}.top .proof{margin-top:8px}.check{margin-left:auto}
 .context{color:var(--muted);font-size:12px}.tag[data-blocker=check] small{color:#b3341f}.tag[data-status=waiting][data-blocker=check] small{color:#fff}

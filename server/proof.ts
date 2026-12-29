@@ -1,9 +1,8 @@
 // @ts-nocheck
 // What a transcript shows about the work: the files it changed, and whether a check ran after the last edit.
 import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import { EXTENSION, SOURCE, checkOf, hasFailure, ranNothing, readWrites } from './describe.ts'
+import { HOME, TEMP, basename, dirname, isAbsolute, join, relative, resolve, tidy } from './paths.ts'
 import { settings } from './settings.ts'
 import { mask, resultText } from './text.ts'
 
@@ -15,53 +14,55 @@ const DOCS = /\.(md|mdx|markdown|txt|rst|adoc)$|(^|\/)(LICENSE|CHANGELOG|NOTICE|
 const BUILD_TEXT = /(^|\/)(CMakeLists|(requirements|constraints)[\w.-]*)\.txt$|(^|\/)requirements\/[^/]+\.txt$/i
 const TEMPORARY = /^(\/private)?\/(tmp|var\/folders|dev)(\/|$)|\$\{?\w*(TMP|TEMP|SCRATCH)/i
 const SCRATCH = /^(\/private)?\/(tmp|var\/folders)(\/|$)/
+const isTemporary = file => TEMPORARY.test(file) || file.startsWith(TEMP + '/')
 const isDoc = file => DOCS.test(file) && !BUILD_TEXT.test(file)
 
 const roots = new Map()
 // The repository a folder belongs to, or nothing
 function findRoot(dir) {
-  if (!roots.has(dir)) roots.set(dir, fs.existsSync(path.join(dir, '.git')) ? dir : path.dirname(dir) === dir ? '' : findRoot(path.dirname(dir)))
+  if (!roots.has(dir)) roots.set(dir, fs.existsSync(join(dir, '.git')) ? dir : dirname(dir) === dir || dirname(dir) === '.' ? '' : findRoot(dirname(dir)))
   return roots.get(dir)
 }
 // A check speaks for an edit made in the same repository, or under the folder it ran in
 function isCovering(folder, edit) {
   if (folder === undefined) return true
   if (!folder) return false
-  return edit.root ? findRoot(folder) === edit.root : edit.file.startsWith(folder + path.sep)
+  return edit.root ? findRoot(folder) === edit.root : edit.file.startsWith(folder + '/')
 }
 
-export function takeEdit(tally, file, at, via) {
+export function takeEdit(tally, edited, at, via) {
+  const file = tidy(edited)
   if (typeof file !== 'string' || !file || PRIVATE.test(file)) return
   // Re-adding keeps the map in order of the last change
   tally.files.delete(file)
   tally.files.set(file, { at, via })
-  if (!isDoc(file)) tally.edit = { at, file, root: findRoot(path.dirname(file)) }
+  if (!isDoc(file)) tally.edit = { at, file, root: findRoot(dirname(file)) }
 }
-const expandHome = file => file.replace(/^~(?=\/|$)/, os.homedir())
+const expandHome = file => tidy(file).replace(/^~(?=\/|$)/, HOME)
 // Remembers a write nothing names for sure, so an older answer is not shown as still true
 function markUnseen(tally, file, at, isAny = false) {
-  const root = isAny ? '' : findRoot(path.dirname(file))
+  const root = isAny ? '' : findRoot(dirname(file))
   tally.blind.set(isAny ? '*' : root || file, { at, file, root, isAny })
 }
 function takeWrite(tally, { folder, file }, cwd, at) {
   if (TEMPORARY.test(file) || PRIVATE.test(file)) return
-  const from = folder === null ? cwd : folder && path.resolve(cwd || '/', expandHome(folder))
+  const from = folder === null ? cwd : folder && resolve(cwd || '/', expandHome(folder))
   const isSpelled = file && !file.includes('$')
-  if (!from && !(isSpelled && path.isAbsolute(expandHome(file)))) return markUnseen(tally, '', at, true)
+  if (!from && !(isSpelled && isAbsolute(expandHome(file)))) return markUnseen(tally, '', at, true)
   // A trailing separator stands for some file in that folder
-  const to = isSpelled ? path.resolve(from || '/', expandHome(file)) : from + path.sep
-  if (!TEMPORARY.test(to) && !PRIVATE.test(to) && !isDoc(to)) markUnseen(tally, isSpelled ? to : path.join(to, '*'), at)
+  const to = isSpelled ? resolve(from || '/', expandHome(file)) : from + '/'
+  if (!isTemporary(to) && !PRIVATE.test(to) && !isDoc(to)) markUnseen(tally, isSpelled ? to : join(to, '*'), at)
 }
 
 // Whether the command names this file, or rewrites code it does not name in the folder that holds it
 function isOwnWrite(script, file) {
   return !!script?.targets.some(({ folder, file: spelled }) => {
-    const from = folder === null ? script.cwd : folder && path.resolve(script.cwd || '/', expandHome(folder)), to = expandHome(spelled)
-    if (to.includes('$') || (!from && !path.isAbsolute(to))) return false
-    const target = path.resolve(from || '/', to.replace(/\.\.\.$/, '')), glob = target.search(/[*?{[]/)
+    const from = folder === null ? script.cwd : folder && resolve(script.cwd || '/', expandHome(folder)), to = expandHome(spelled)
+    if (to.includes('$') || (!from && !isAbsolute(to))) return false
+    const target = resolve(from || '/', to.replace(/\.\.\.$/, '')), glob = target.search(/[*?{[]/)
     if (file === target) return true
-    const within = glob >= 0 ? path.dirname(target.slice(0, glob) + '_') : !to || to.endsWith('...') || to.endsWith('/') ? target : ''
-    return !!within && SOURCE.test(file) && file.startsWith(within + path.sep)
+    const within = glob >= 0 ? dirname(target.slice(0, glob) + '_') : !to || to.endsWith('...') || to.endsWith('/') ? target : ''
+    return !!within && SOURCE.test(file) && file.startsWith(within + '/')
   })
 }
 
@@ -71,26 +72,27 @@ export function takeShellEdits(tally, block, outcome, at) {
   tally.scripts.delete(id)
   // A call that was refused never ran, so it wrote nothing
   if (block.is_error && !outcome?.interrupted && !/^Exit code \d/.test(resultText(block.content))) return
-  const files = Array.isArray(diff?.files) ? diff.files.map(f => f?.filePath).filter(f => typeof f === 'string') : []
+  const files = Array.isArray(diff?.files) ? diff.files.map(f => f?.filePath).filter(f => typeof f === 'string').map(tidy) : []
   // Strictly later than the script's own check, even when both rows share a millisecond
   const ended = Math.max(at, (script?.startedAt ?? 0) + 1)
   // A script that edits and then checks has checked its own edit, unless it could write again afterwards
   const from = script?.canWriteAfter ? ended : tally.checking.get(id)?.startedAt ?? at
   const own = diff?.shared ? [] : files.filter(f => isOwnWrite(script, f))
   own.forEach(f => takeEdit(tally, f, from, 'shell'))
-  for (const f of files) if (!own.includes(f) && !PRIVATE.test(f) && !isDoc(f) && !TEMPORARY.test(f)) markUnseen(tally, f, from)
+  for (const f of files) if (!own.includes(f) && !PRIVATE.test(f) && !isDoc(f) && !isTemporary(f)) markUnseen(tally, f, from)
   if (!diff?.shared && files.length) return
   for (const write of script?.writes || []) takeWrite(tally, write, script.cwd, write.isAfter || !script.hasCheck ? ended : script.startedAt)
 }
 
-export function startScript(tally, id, command, at, cwd) {
+export function startScript(tally, id, command, at, folderOfRow) {
   if (!id || typeof command !== 'string') return
+  const cwd = tidy(folderOfRow)
   const extra = settings().checks, wrote = readWrites(command, extra), check = checkOf(command, extra)
   tally.scripts.set(id, { ...wrote, targets: readWrites(command, extra, EXTENSION).writes, startedAt: at, cwd })
   if (!check) return
   const { folder, ...kept } = check, to = folder && expandHome(folder)
   // Rows without a folder of their own leave it unknown, which covers everything
-  tally.checking.set(id, { ...kept, startedAt: at, folder: folder === null ? cwd : to && path.resolve(cwd || '/', to) })
+  tally.checking.set(id, { ...kept, startedAt: at, folder: folder === null ? cwd : to && resolve(cwd || '/', to) })
 }
 
 // The latest answer per folder and command; an unreadable one is remembered apart, so it is not mistaken for no check at all
@@ -131,17 +133,18 @@ export function settle(tally, block, at, outcome) {
 
 // Scratch copies are not work to show, unless the chat itself runs in that folder
 function isScratch(file, folder) {
-  if (!SCRATCH.test(file) && !file.startsWith(os.tmpdir() + path.sep)) return false
-  return !(folder && !/^(\/private)?\/(tmp|var\/folders)\/?$/.test(folder) && file.startsWith(folder + path.sep))
+  if (!SCRATCH.test(file) && !file.startsWith(TEMP + '/')) return false
+  return !(folder && !/^(\/private)?\/(tmp|var\/folders)\/?$/.test(folder) && file.startsWith(folder + '/'))
 }
 // A path inside its repository, led by the repository's name when it is not the chat's own
 function showPath(file, folder) {
-  const root = findRoot(path.dirname(file))
-  if (root) return path.join(root === (findRoot(folder) || folder) ? '' : path.basename(root), path.relative(root, file))
-  if (folder && file.startsWith(folder + path.sep)) return path.relative(folder, file)
-  return file.startsWith(os.homedir() + path.sep) ? '~' + file.slice(os.homedir().length) : file
+  const root = findRoot(dirname(file))
+  if (root) return join(root === (findRoot(folder) || folder) ? '' : basename(root), relative(root, file))
+  if (folder && file.startsWith(folder + '/')) return relative(folder, file)
+  return file.startsWith(HOME + '/') ? '~' + file.slice(HOME.length) : file
 }
-export function filesOf(tally, folder = '') {
+export function filesOf(tally, cwd = '') {
+  const folder = tidy(cwd)
   const newest = [...tally.files].reverse().filter(([file]) => !isScratch(file, folder))
   return {
     fileCount: newest.length,
@@ -156,7 +159,7 @@ function listLatest(checks) {
   return [...latest.values()].reverse()
 }
 function hasUnseenWrite(tally, check) {
-  return [...tally.blind.values()].some(b => b.at > check.startedAt && (b.isAny || isCovering(check.folder, b) || (!b.root && check.folder?.startsWith(path.dirname(b.file) + path.sep))))
+  return [...tally.blind.values()].some(b => b.at > check.startedAt && (b.isAny || isCovering(check.folder, b) || (!b.root && check.folder?.startsWith(dirname(b.file) + '/'))))
 }
 
 // "team" holds the session's teammates: a check of theirs that passed after the edit proves it too

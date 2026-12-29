@@ -1,7 +1,7 @@
 // The text around the 3D view: name tags, the side card, the team list and the header.
 import * as THREE from 'three'
 import { fit, screenHeight } from './screen.js'
-import { $, set, office, workers, LABEL, ago, canChat, openChat, watched, send, sendOnce, statusOf, isTaken, SAID, placeLine, isShellBusy, labelOf } from './state.js'
+import { $, set, office, workers, LABEL, ago, canChat, openChat, watched, send, sendOnce, statusOf, isTaken, SAID, placeLine, isShellBusy, labelOf, toolName, UNREADABLE, maybeLine } from './state.js'
 import { camera, renderer, frameAll, focusOn } from './view.js'
 
 // The side card gets its own drawing at the sharpness of the display, not a stretched copy of the small one
@@ -18,6 +18,8 @@ const isProdWrite = p => p.now?.kind === 'prod' && p.now.isWrite
 const SHELL = 'Background command still running'
 function says(p) {
   if (isProdWrite(p)) return '⚠ Looks like a write on PROD'
+  if (p.isUnreadable) return UNREADABLE
+  if (p.isMaybeWaiting && p.status !== 'waiting') return maybeLine(p)
   if (isShellBusy(p)) return SHELL
   if (p.status === 'working') return p.now?.text || 'Working'
   if (p.status === 'waiting') return p.now?.text || 'Waiting for your answer'
@@ -63,14 +65,17 @@ function drawFiles(p) {
 function drawProof(p, data) {
   const line = $('#card .proof'), text = proofLine(p, data.now), ask = $('#card .check'), key = 'check:' + p.id, stamp = p.proof?.editedAt || 0, status = statusOf(key, stamp)
   line.hidden = !text && !p.canAskCheck; line.dataset.state = p.proof?.state || ''; set(line.children[0], text); line.children[0].title = p.proof?.command || ''
-  ask.hidden = !p.canAskCheck && !status; ask.disabled = isTaken(status)
+  ask.hidden = p.tool === 'codex' || (!p.canAskCheck && !status); ask.disabled = isTaken(status)
   set(ask, status === 'gone' ? 'No longer there' : status === 'refused' ? 'Open the chat to ask' : SAID[status] || 'Ask it to check')
   ask.onclick = () => { if (sendOnce(key, { askCheck: p.id }, stamp)) detail() }
 }
 // Written once for each reading, not on every frame
-export function postSign(w, p, d) { const sign = w.tag.children[1], text = signFor(p, d); w.tag.dataset.blocker = p.blocker?.kind || (!text ? '' : isShellBusy(p) ? 'shell' : 'check'); sign.hidden = !text; set(sign, text) }
+export function postSign(w, p, d) { const sign = w.tag.children[1], text = signFor(p, d); w.tag.dataset.blocker = p.isUnreadable ? 'unread' : isMaybe(p) ? 'maybe' : p.blocker?.kind || (!text ? '' : isShellBusy(p) ? 'shell' : 'check'); sign.hidden = !text; set(sign, text) }
+const isMaybe = p => !!p.isMaybeWaiting && p.blocker?.kind !== 'you'
 // The few words over somebody who is not moving
 function signFor(p, d) {
+  if (p.isUnreadable) return 'Log not readable'
+  if (isMaybe(p)) return 'May be waiting'
   const b = p.blocker; if (!b) return isShellBusy(p) ? SHELL : hasStoppedOnFailure(p) ? 'Check failed' : ''
   if (b.kind === 'you') return 'Needs you'
   if (b.kind === 'stuck') return 'Stuck ' + since(d.now - b.since)
@@ -81,7 +86,7 @@ const count = n => n < 1000 ? String(n) : n < 1e6 ? Math.round(n / 1000) + 'k' :
 const spent = p => p.cost || p.tokens && `${count(p.tokens.input + p.tokens.cached)} tokens in, ${count(p.tokens.output)} out`
 // Returns what the wall board shows above the pull requests
 export function writeHeader(d) {
-  const n = s => s === 'waiting' && d.needs ? new Set(watched(d.needs).map(x => x.person)).size : d.people.filter(p => p.status === s && !isShellBusy(p)).length
+  const n = s => s === 'waiting' && d.needs ? new Set(watched(d.needs).map(x => x.person)).size : d.people.filter(p => p.status === s && !isShellBusy(p) && !p.isUnreadable).length
   for (const k of ['working', 'thinking', 'waiting', 'idle', 'done']) { const c = $(`#chips [data-status=${k}]`); c.hidden = !n(k); set(c, `${n(k)} ${k === 'waiting' && n(k) > 1 ? 'need you' : LABEL[k].toLowerCase()}`) }
   const shells = d.people.filter(isShellBusy).length, chip = $('#chips [data-status=shell]'); chip.hidden = !shells; set(chip, `${shells} ${shells > 1 ? 'commands' : 'command'} still running`)
   const title = d.selected === 'all' && !d.isHidden ? 'Everyone in the office' : d.sessions.find(s => s.id === d.selected)?.name || (d.isHidden ? 'Hidden by your show setting' : 'This session has ended')
@@ -108,7 +113,7 @@ function drawTeam(d) {
   for (const p of d.people) {
     const li = rowOf(p.id); li.onclick = () => show(p.id)
     const team = p.session || ''; if (!teams.has(team)) teams.set(team, []); teams.get(team).push([p, li])
-    li.disabled = false; li.dataset.status = p.status; set(li.children[0], p.name); set(li.children[1], `${p.role} · ${labelOf(p)}`); set(li.children[2], p.task); set(li.children[3], says(p))
+    li.disabled = false; li.dataset.status = p.status; set(li.children[0], p.name); set(li.children[1], [toolName(p), p.role, labelOf(p)].filter(Boolean).join(' · ')); set(li.children[2], p.task); set(li.children[3], says(p))
     const proof = li.children[4]; proof.dataset.state = p.proof?.state || ''; set(proof, proofLine(p, d.now)); proof.hidden = !p.proof || p.proof.state === 'unknown'
   }
   for (const h of d.home || []) {
@@ -178,7 +183,7 @@ export function closeCard() {
 }
 export function detail() {
   const data = office.data, p = data.people.find(p => p.id === office.openId); if (!p) return closeCard()
-  $('#card').dataset.status = p.status; set($('#card h2'), p.name); set($('#card em'), labelOf(p)); set($('#card .role'), [p.role, p.model.replace(/^claude-/, ''), placeLine(p.place)].filter(Boolean).join(' · ')); set($('#card .task'), p.task)
+  $('#card').dataset.status = p.status; set($('#card h2'), p.name); set($('#card em'), labelOf(p)); set($('#card .role'), [toolName(p), p.role, p.model.replace(/^claude-/, ''), placeLine(p.place)].filter(Boolean).join(' · ')); set($('#card .task'), p.task)
   set($('#card .doing'), says(p)); set($('#card .facts'), [spent(p), p.busyMs && `${ago(p.busyMs)} working`, `${p.tools} actions`, `here for ${ago(data.now - p.startedAt)}`, p.now && `this step ${ago(data.now - p.now.at)}`].filter(Boolean).join(' · '))
   const blocked = $('#card .blocked'); blocked.hidden = !p.blocker; if (p.blocker) set(blocked, /\d/.test(p.blocker.text) ? p.blocker.text : `${p.blocker.text} · ${since(data.now - p.blocker.since)}`)
   $('#card .chat').hidden = !canChat(p.agentId); $('#card .chat').onclick = () => openChat(p.agentId)
