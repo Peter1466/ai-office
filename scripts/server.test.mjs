@@ -745,7 +745,7 @@ test('a script that edits and then checks has checked its own edit', async () =>
   assert.equal(await stateOf(EDIT(), [both[0], { ...both[1], timestamp: ago(8) }]), 'passed')
 })
 
-const { answer, askCheck } = await load('answer.ts')
+const { answer, askCheck, dismiss } = await load('answer.ts')
 const { notifyPass, stopNotify, syncNotify } = await load('notify.ts')
 
 const inPaseo = (session, extra = {}) => write(path.join(process.env.PASEO_HOME, 'agents', 'demo', 'agent-' + session.id + '.json'), JSON.stringify({ id: 'agent-' + session.id, updatedAt: ago(1), persistence: { sessionId: session.id }, ...extra }))
@@ -1277,6 +1277,184 @@ test('a lead at home can still be asked for its check from its own chat', async 
   await until(s, r => r.people[0]?.proof)
   assert.equal(inDefaultView(s.id), false)
   assert.equal((await askCheck({ person: s.id }, fakePaseo().paseo)).status, 'sent')
+})
+
+const HOURS = 60
+const needOf = id => officeState('all').needs.find(n => n.person === id)
+const replyAsked = (text, minutes = 39) => makeSession([asked('Start', { ago: minutes + 1 }), said(text, { ago: minutes })])
+
+test('a dismissed reply stays away after a reload, and a newer one shows', async () => {
+  configure(BASE)
+  const s = replyAsked('Should I open the pull request?'), need = needOf(s.id)
+  assert.equal(need.canDismiss, true)
+  assert.equal(dismiss({ needId: need.id }).status, 'sent')
+  assert.equal(needOf(s.id), undefined)
+  assert.equal(officeState('all').people.find(p => p.id === s.id)?.blocker ?? null, null)
+  assert.equal(dismiss({ needId: need.id }).status, 'gone')
+  const later = await import(pathToFileURL(path.join(SERVER, 'answer.ts')).href + '?reload')
+  assert.equal(later.isDismissed(need), true)
+  assert.ok((await restedFor(s, 10)).gone, 'a dismissed reply holds nobody')
+  s.add(asked('Not yet', { ago: 2 }), said('Should I open it now?', { ago: 1 }))
+  assert.equal(needOf(s.id)?.text, 'Should I open it now?')
+})
+
+test('a question, a plan or a permission cannot be dismissed', () => {
+  configure(BASE)
+  const s = questioning(), need = s.need()
+  assert.equal(need.canDismiss, false)
+  assert.equal(dismiss({ needId: need.id }).status, 'refused')
+  assert.ok(s.need())
+})
+
+test('a dismissal is forgotten after 30 days', async () => {
+  const file = path.join(path.dirname(process.env.AGENT_OFFICE_CACHE), 'dismissed.json')
+  write(file, JSON.stringify([['month-old', Date.now() - 31 * 24 * 60 * MINUTE], ['recent', Date.now() - 29 * 24 * 60 * MINUTE]]))
+  const fresh = await import(pathToFileURL(path.join(SERVER, 'answer.ts')).href + '?prune')
+  assert.equal(fresh.isDismissed({ id: 'month-old' }), false)
+  assert.equal(fresh.isDismissed({ id: 'recent' }), true)
+})
+
+test('offers sit below questions and day-old replies below both, raising no sign', async () => {
+  configure(BASE)
+  const old = replyAsked('Should I delete the branch?', 25 * HOURS), offer = replyAsked('Want me to add a test?', 1)
+  const real = replyAsked('Which port should it use?', 30), held = questioning()
+  const ids = [old.id, offer.id, real.id, held.id]
+  const mine = officeState('all').needs.filter(n => ids.includes(n.person))
+  assert.deepEqual(mine.map(n => n.person), [held.id, real.id, offer.id, old.id])
+  assert.deepEqual(mine.map(n => [n.isOffer, n.isOld]), [[false, false], [false, false], [true, false], [false, true]])
+  const person = officeState('all').people.find(p => p.id === old.id)
+  assert.equal(person?.blocker ?? null, null)
+  assert.ok((await restedFor(old, 10)).gone, 'an old reply keeps nobody at a desk')
+  assert.ok((await restedFor(offer, 10)).here, 'an offer still counts')
+})
+
+test('Today lists offers and old replies apart from what waits on you', () => {
+  configure(BASE)
+  const old = replyAsked('Should I drop the cache?', 25 * HOURS), offer = replyAsked('Would you like me to tidy up?', 1), real = replyAsked('Which day should it run?', 1)
+  const { text } = officeSummary(old.id)
+  const part = title => (text.split("\n\n").find(x => x.startsWith(title)) || '')
+  assert.ok(part('Waiting on you').includes('Which day'), text)
+  assert.ok(!part('Waiting on you').includes('drop the cache') && !part('Waiting on you').includes('tidy up'), text)
+  assert.ok(part('Offers').includes('tidy up'), text)
+  assert.ok(part('Older').includes('drop the cache'), text)
+  assert.ok(offer && real)
+})
+
+test('an old reply is not announced', async () => {
+  const sent = [], notifications = { send: async input => (sent.push(input), { status: 'sent' }) }
+  configure({ ...BASE, notify: true })
+  const passes = async () => { for (let i = 0; i < 3; i++) { await sleep(150); await notifyPass(notifications) } }
+  stopNotify()
+  await passes()
+  sent.length = 0
+  const old = replyAsked('Should I rename it?', 25 * HOURS)
+  await passes()
+  assert.equal(sent.length, 0, JSON.stringify(sent))
+  replyAsked('Should I rename that one?', 1)
+  await passes()
+  assert.equal(sent.length, 1)
+  assert.ok(old)
+  stopNotify()
+  configure(BASE)
+})
+
+// The registry row of a chat whose turn is over while a background command runs
+function inShell(s, hours = 0) {
+  const file = path.join(process.env.CLAUDE_CONFIG_DIR, 'sessions', s.id + '.json')
+  write(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), status: 'shell', statusUpdatedAt: Date.now() - hours * 60 * MINUTE }))
+  return s
+}
+
+test('a lead with a background command running stays for a day, then goes home', async () => {
+  configure(BASE)
+  const s = inShell(makeSession([asked('Start'), said('Done.')]))
+  const { here } = await restedFor(s, 10)
+  assert.deepEqual([here?.status, here?.isShellRunning], ['idle', true])
+  assert.equal(officeRpc.output.parse(officeState('all')).people.find(p => p.id === s.id).isShellRunning, true)
+  const long = inShell(makeSession([asked('Start'), ...inBackground('bg-day'), said('Started it.')]), 25)
+  const late = await restedFor(long, 10)
+  assert.ok(late.gone && !late.here)
+  assert.ok(officeState(long.id).people.every(p => !p.isShellRunning))
+})
+
+test('everybody carries the session whose team they are', () => {
+  configure(BASE)
+  const s = makeSession([asked('Start'), said('Done.')], { status: 'busy', team: { mate: { type: 'executor', rows: [called('mm', 'Bash', { command: 'make' })] } } })
+  const team = officeRpc.output.parse(officeState(s.id)).people
+  assert.deepEqual(team.map(p => p.session), [s.id, s.id])
+})
+
+test('pull requests carry their size, and open ones of one repository name the files they share', async () => {
+  const bin = path.join(HOME, 'gh-files'), was = process.env.PATH
+  const answer = (number, files, state = 'OPEN') => JSON.stringify({ number, title: 't' + number, state, additions: 12, deletions: 3, changedFiles: files.length, files: files.map(p => ({ path: p })) })
+  const cases = [['octo/one', 11, ['src/a.go', 'src/b.go', 'src/c.go', 'src/d.go', 'only.go']], ['octo/one', 12, ['src/a.go', 'src/b.go', 'src/c.go', 'src/d.go']], ['octo/one', 13, ['other/a.go']], ['octo/two', 14, ['src/a.go']], ['octo/one', 15, ['src/a.go'], 'MERGED']]
+  const urls = cases.map(([repo, n]) => `https://github.com/${repo}/pull/${n}`)
+  write(path.join(bin, 'gh'), `#!/bin/sh\ncase "$5" in *additions,deletions,changedFiles,files*) ;; *) exit 1;; esac\ncase "$3" in ${cases.map(([, n, files, state]) => `*/${n}) echo '${answer(n, files, state)}';;`).join(' ')} esac\n`)
+  fs.chmodSync(path.join(bin, 'gh'), 0o755)
+  process.env.PATH = `${bin}:${was}`
+  try {
+    const s = makeSession([asked('Start'), ...urls.flatMap((url, i) => [called('pr' + i, 'Bash', { command: 'gh pr create --fill' }), result('pr' + i, url)])])
+    const read = () => officeRpc.output.parse(officeState(s.id)).prs
+    for (let i = 0; i < 300 && read().length < cases.length; i++) await sleep(20)
+    const prs = Object.fromEntries(read().map(pr => [pr.number, pr]))
+    assert.deepEqual([prs[11].additions, prs[11].deletions, prs[11].changedFiles], [12, 3, 5])
+    assert.deepEqual(prs[11].sameFiles, [{ number: 12, files: ['a.go', 'b.go', 'c.go'], total: 4 }])
+    assert.deepEqual(prs[12].sameFiles.map(x => x.number), [11])
+    assert.deepEqual([13, 14, 15].map(n => prs[n].sameFiles), [[], [], []])
+    assert.ok(officeState(s.id).prs.every(pr => !pr.paths))
+  } finally { process.env.PATH = was }
+})
+
+test('a blocked background job shows in other chats, an old one in Older, and a live session is not listed twice', () => {
+  configure(BASE)
+  const jobs = path.join(process.env.CLAUDE_CONFIG_DIR, 'jobs'), live = makeSession([asked('Start')])
+  const job = (id, days, extra = {}) => write(path.join(jobs, id, 'state.json'), JSON.stringify({ state: 'blocked', name: 'Nightly sweep', needs: 'Which key? API_KEY=abcd1234SECRETVALUE', cwd: '/tmp/demo-app', sessionId: 'job-' + id, updatedAt: ago(days * 24 * 60 + 5), ...extra }))
+  try {
+    job('fresh', 0); job('stale', 30); job('done', 0, { state: 'done' }); job('twin', 0, { sessionId: live.id }); job('resumed', 0, { resumeSessionId: live.id })
+    write(path.join(jobs, 'broken', 'state.json'), '{half'); write(path.join(jobs, 'pins.json'), '[]')
+    const found = () => officeRpc.output.parse(officeState('all')).needs.filter(n => n.kind === 'background')
+    const [fresh, stale, ...rest] = found()
+    assert.deepEqual([fresh.person, stale.person, rest.length], ['job:fresh', 'job:stale', 0])
+    assert.deepEqual([fresh.isOther, fresh.agentId, fresh.answer, fresh.context, fresh.canDismiss], [true, '', 'none', 'claude attach fresh', true])
+    assert.deepEqual([fresh.isOld, stale.isOld, fresh.session, fresh.place], [false, true, 'Nightly sweep', { app: '', folder: 'demo-app' }])
+    assert.match(fresh.id, /^job:fresh:\d{4}-/)
+    assert.doesNotMatch(fresh.text, /SECRETVALUE/)
+    assert.equal(dismiss({ needId: stale.id }).status, 'sent')
+    assert.deepEqual(found().map(n => n.person), ['job:fresh'])
+  } finally { fs.rmSync(jobs, { recursive: true, force: true }) }
+})
+
+test('a chat outside Paseo names its app and folder, and only the folder when ps fails', async () => {
+  configure(BASE)
+  const bin = path.join(HOME, 'ps-bin'), was = process.env.PATH, log = path.join(bin, 'calls')
+  const answers = `#!/bin/sh\necho x >> '${log}'\nprintf '%s\\n' '${process.pid} 900 /x/claude.app/Contents/MacOS/claude' '900 901 -zsh' '901 1 /Applications/Demo Editor.app/Contents/Frameworks/Helper.app/Contents/MacOS/helper'\n`
+  const chat = () => makeSession([asked('Start'), said('Done?')], { cwd: '/tmp/demo-shop' })
+  const read = s => officeRpc.output.parse(officeState(s.id))
+  const calls = () => fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n').length - 1 : 0
+  // The first run of a new script can take seconds, so the fake's own log says when it has answered
+  const placed = async (s, expected = 0) => {
+    read(s)
+    for (let i = 0; i < 500 && calls() < expected; i++) await sleep(20)
+    await sleep(100)
+    const r = read(s)
+    return [r.people[0].place, r.needs.find(n => n.person === s.id).place]
+  }
+  const install = script => { write(path.join(bin, 'ps'), script); fs.chmodSync(path.join(bin, 'ps'), 0o755) }
+  process.env.PATH = `${bin}:${was}`
+  try {
+    install(answers)
+    const found = chat(), place = { app: 'Demo Editor', folder: 'demo-shop' }
+    assert.deepEqual(await placed(found, 1), [place, place])
+    await placed(found)
+    await sleep(300)
+    assert.equal(calls(), 1, 'one ps per process')
+    const held = chat()
+    inPaseo(held)
+    assert.deepEqual(await placed(held), [null, null])
+    install(`#!/bin/sh\necho x >> '${log}'\nexit 1\n`)
+    const unknown = { app: '', folder: 'demo-shop' }
+    assert.deepEqual(await placed(chat(), 2), [unknown, unknown])
+  } finally { process.env.PATH = was }
 })
 
 test('a send that may have arrived is not offered again', async () => {

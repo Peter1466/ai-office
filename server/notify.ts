@@ -7,7 +7,7 @@ import { settings } from './settings.ts'
 const EVERY = 30_000
 // Something gone this long is forgotten, and would be news if it came back
 const FORGOTTEN = 60 * 60_000
-const NEEDS = { question: 'has a question', plan: 'is waiting for plan approval', permission: 'needs a permission', reply: 'is waiting for your reply' }
+const NEEDS = { question: 'has a question', plan: 'is waiting for plan approval', permission: 'needs a permission', reply: 'is waiting for your reply', background: 'has a background job waiting for you' }
 const WARNINGS = { stuck: 'An agent has been on one step for a long time', failing: 'An agent stopped with a failed check' }
 let timer = null, isPrimed = false, isBusy = false
 
@@ -25,7 +25,7 @@ export function syncNotify(notifications) {
 }
 
 function listNews({ needs, warnings, people }) {
-  const news = needs.filter(n => !n.agentId).map(n => ({ key: n.id, body: `A Claude chat ${NEEDS[n.kind]}` }))
+  const news = needs.filter(n => !n.agentId && !n.isOld).map(n => ({ key: n.id, body: `A Claude chat ${NEEDS[n.kind]}` }))
   for (const w of warnings) {
     if (!WARNINGS[w.kind]) continue
     const agentId = people.find(p => p.id === w.people[0])?.agentId
