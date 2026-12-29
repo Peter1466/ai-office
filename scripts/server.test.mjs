@@ -1512,6 +1512,7 @@ function makeThread(rows, { pid = process.pid, meta = {}, isLogged = true, name,
   return { id, file, lock, add: (...more) => fs.appendFileSync(file, lines(more)) }
 }
 // Runs with the stand-in lsof, and leaves no Codex chat behind
+const needsCodex = { skip: process.platform === 'win32' && 'Codex chats cannot be told on Windows' }
 async function withCodex(run, { isWithoutLsof } = {}) {
   const bin = path.join(HOME, 'codex-bin'), was = process.env.PATH
   write(path.join(bin, 'holders'), '')
@@ -1532,7 +1533,7 @@ async function untilCodex(check, read = codexRead) {
   return read()
 }
 
-test('an open Codex chat is one a live process holds, with a log, started by a person', () => withCodex(async () => {
+test('an open Codex chat is one a live process holds, with a log, started by a person', needsCodex, () => withCodex(async () => {
   // Without nicknames the chat's own title shows as it is
   configure({ ...BASE, nicknames: {} })
   assert.deepEqual(codexPeople(), [])
@@ -1548,7 +1549,7 @@ test('an open Codex chat is one a live process holds, with a log, started by a p
   assert.deepEqual(codexPeople(), [])
 }))
 
-test('without lsof a Codex chat shows while its log was written lately', () => withCodex(async () => {
+test('without lsof a Codex chat shows while its log was written lately', needsCodex, () => withCodex(async () => {
   configure(BASE)
   const fresh = makeThread(prompted('Start demo')), quiet = makeThread(prompted('Start demo')), old = new Date(Date.now() - 20 * MINUTE)
   fs.utimesSync(quiet.file, old, old)
@@ -1556,7 +1557,7 @@ test('without lsof a Codex chat shows while its log was written lately', () => w
   assert.deepEqual(codexPeople().map(p => p.id), [fresh.id])
 }, { isWithoutLsof: true }))
 
-test('a Codex log shows its steps once each, its files, its check, its tokens and its pull request', () => withCodex(async () => {
+test('a Codex log shows its steps once each, its files, its check, its tokens and its pull request', needsCodex, () => withCodex(async () => {
   configure(BASE)
   const script = (id, minutes) => codexRow('response_item', { type: 'custom_tool_call', name: 'exec', call_id: id, input: 'invented' }, minutes)
   const scripted = (id, minutes) => codexRow('response_item', { type: 'custom_tool_call_output', call_id: id, output: [] }, minutes)
@@ -1591,7 +1592,7 @@ const asking = () => makeThread([...prompted('Start demo'), codexCall('request_u
 const personOf = (r, s) => r.people.find(p => p.id === s.id)
 const needFor = (s, check = () => true) => untilCodex(r => r.needs.some(n => n.person === s.id && check(n))).then(r => r.needs.find(n => n.person === s.id))
 
-test('a Codex team is one room, and a teammate whose turn ended reads as done', () => withCodex(async () => {
+test('a Codex team is one room, and a teammate whose turn ended reads as done', needsCodex, () => withCodex(async () => {
   configure(BASE)
   const lead = makeThread([...prompted('Start demo'), codexCall('spawn_agent', 'sp', { task_name: 'count_tests' }), codexRow('response_item', { type: 'function_call_output', call_id: 'sp', output: '{}' }), codexCall('wait_agent', 'wa', {})])
   const spawn = { source: { subagent: { thread_spawn: { parent_thread_id: lead.id, agent_path: '/root/count_tests', agent_nickname: 'Ada', agent_role: null } } }, thread_source: 'subagent', session_id: lead.id }
@@ -1606,7 +1607,7 @@ test('a Codex team is one room, and a teammate whose turn ended reads as done', 
   assert.equal(team(await untilCodex(r => team(r)[1]?.status === 'done'))[1].status, 'done')
 }))
 
-test('a Codex question shows its options but takes no answer from the panel yet', () => withCodex(async () => {
+test('a Codex question shows its options but takes no answer from the panel yet', needsCodex, () => withCodex(async () => {
   configure(BASE)
   const s = asking()
   inPaseo(s)
@@ -1616,7 +1617,7 @@ test('a Codex question shows its options but takes no answer from the panel yet'
   assert.equal((await untilCodex(r => !r.needs.some(n => n.person === s.id))).needs.filter(n => n.person === s.id).length, 0)
 }))
 
-test('a Codex answer goes by header to the exact call, or not at all', () => withCodex(async () => {
+test('a Codex answer goes by header to the exact call, or not at all', needsCodex, () => withCodex(async () => {
   configure(BASE)
   const { codexAnswers } = await load('attention.ts')
   codexAnswers.isOn = true
@@ -1642,7 +1643,7 @@ test('a Codex answer goes by header to the exact call, or not at all', () => wit
   } finally { codexAnswers.isOn = false }
 }))
 
-test('a Codex call asking to leave the sandbox is only a maybe outside Paseo, and a permission inside it', () => withCodex(async () => {
+test('a Codex call asking to leave the sandbox is only a maybe outside Paseo, and a permission inside it', needsCodex, () => withCodex(async () => {
   configure(BASE)
   const escalated = id => codexRow('response_item', { type: 'custom_tool_call', name: 'exec', call_id: id, input: 'const r = await tools.exec_command({cmd:"npm install left-pad",sandbox_permissions:"require_escalated"});' }, 1)
   const outside = makeThread([...prompted('Start demo'), escalated('g1')]), inside = makeThread([...prompted('Start demo'), escalated('g2')])
@@ -1661,7 +1662,7 @@ test('a Codex call asking to leave the sandbox is only a maybe outside Paseo, an
   assert.equal(person(await untilCodex(r => !person(r, outside).isMaybeWaiting), outside).isMaybeWaiting, false)
 }))
 
-test('a Codex log in a shape not known yet is shown as unreadable, and stays at its desk', () => withCodex(async () => {
+test('a Codex log in a shape not known yet is shown as unreadable, and stays at its desk', needsCodex, () => withCodex(async () => {
   // A chat whose folder is unknown has no name the "show" setting could match
   configure({ ...BASE, show: [] })
   const older = makeThread([event('task_started', {}, 30), event('exec_command_end', { command: ['ls'] }, 30), event('task_complete', {}, 30)])
@@ -1678,7 +1679,7 @@ test('a Codex log in a shape not known yet is shown as unreadable, and stays at 
   assert.ok(state.home.some(h => h.id === good.id) && state.home.some(h => h.id === fresh.id), 'a readable idle chat still goes home')
 }))
 
-test('a long wait on a Codex teammate is not a stuck step', () => withCodex(async () => {
+test('a long wait on a Codex teammate is not a stuck step', needsCodex, () => withCodex(async () => {
   configure(BASE)
   const s = makeThread([...prompted('Start demo'), codexCall('wait_agent', 'wa', {}, 30)])
   const person = r => r.people.find(p => p.id === s.id)
@@ -1686,7 +1687,7 @@ test('a long wait on a Codex teammate is not a stuck step', () => withCodex(asyn
   assert.deepEqual([person(state).now.text, person(state).blocker], ['Waiting for the team', null])
 }))
 
-test('the time a Codex question waits is not counted as work', () => withCodex(async () => {
+test('the time a Codex question waits is not counted as work', needsCodex, () => withCodex(async () => {
   configure(BASE)
   const s = makeThread([...prompted('Start demo'), codexCall('request_user_input', 'call-w', { questions: [codexQuestion] }, 5),
     codexRow('response_item', { type: 'function_call_output', call_id: 'call-w', output: '{}' }, 0), spent(10, 8, 0, 2)])
@@ -1694,7 +1695,7 @@ test('the time a Codex question waits is not counted as work', () => withCodex(a
   assert.ok(person(await untilCodex(r => person(r)?.tokens?.output === 2)).busyMs < MINUTE)
 }))
 
-test('a Codex question outside Paseo is announced as Codex', () => withCodex(async () => {
+test('a Codex question outside Paseo is announced as Codex', needsCodex, () => withCodex(async () => {
   configure({ ...BASE, notify: true })
   const sent = [], notifications = { send: async input => (sent.push(input), { status: 'sent' }) }
   const passes = async () => { for (let i = 0; i < 3; i++) { await sleep(150); await notifyPass(notifications) } }
@@ -1716,7 +1717,7 @@ function fakeDaemon(state) {
   return { agents: { ref: () => ({ get pendingPermissions() { return state.pending }, refresh: async () => { state.asked++; if (state.isDown) throw new Error('down') } }) } }
 }
 
-test('an approval a Codex chat waits on in Paseo comes from the daemon, not from its record', () => withCodex(async () => {
+test('an approval a Codex chat waits on in Paseo comes from the daemon, not from its record', needsCodex, () => withCodex(async () => {
   configure(BASE)
   const { watchPaseo } = await load('approvals.ts')
   const person = (r, s) => r.people.find(p => p.id === s.id), needsFor = (r, s) => r.needs.filter(n => n.person === s.id)
@@ -1758,7 +1759,7 @@ test('an approval a Codex chat waits on in Paseo comes from the daemon, not from
   } finally { watchPaseo(null) }
 }))
 
-test('a Codex chat that does not ask the person is never waiting on them', () => withCodex(async () => {
+test('a Codex chat that does not ask the person is never waiting on them', needsCodex, () => withCodex(async () => {
   configure(BASE)
   const context = extra => codexRow('turn_context', { model: 'gpt-6-astra', ...extra }, 2)
   const auto = makeThread([...prompted('Start demo'), context({ approvals_reviewer: 'auto_review' }), escalatedCall('b1')])
@@ -1768,7 +1769,7 @@ test('a Codex chat that does not ask the person is never waiting on them', () =>
   assert.deepEqual([auto, never, asks].map(s => state.people.find(p => p.id === s.id).isMaybeWaiting), [false, false, true])
 }))
 
-test('a Codex chat is named by Paseo, else by Codex, else by what was first typed', () => withCodex(async () => {
+test('a Codex chat is named by Paseo, else by Codex, else by what was first typed', needsCodex, () => withCodex(async () => {
   configure({ ...BASE, nicknames: {}, show: [] })
   const injected = codexRow('response_item', { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Invented house rules' }] }, 6)
   const typed = text => [injected, ...prompted(text)]
@@ -1786,7 +1787,7 @@ test('a Codex chat is named by Paseo, else by Codex, else by what was first type
   assert.equal(state.people.find(p => p.id === held.id).task, 'Door approval')
 }))
 
-test('a Codex chat that cannot be read is left out, and nothing else is', () => withCodex(async () => {
+test('a Codex chat that cannot be read is left out, and nothing else is', needsCodex, () => withCodex(async () => {
   configure({ ...BASE, show: [] })
   const claude = makeSession([asked('Start'), said('Done.')])
   const odd = makeThread([], { meta: { cwd: 5 } }), good = makeThread(prompted('Start demo')), bad = makeThread(prompted('Start demo'))
@@ -1805,7 +1806,7 @@ test('a Codex chat that cannot be read is left out, and nothing else is', () => 
   } finally { console.warn = warn; fs.chmodSync(bad.file, 0o600) }
 }))
 
-test('a long Codex turn begun before the part read is still busy, with its model', () => withCodex(async () => {
+test('a long Codex turn begun before the part read is still busy, with its model', needsCodex, () => withCodex(async () => {
   configure(BASE)
   const filler = Array.from({ length: 40 }, () => codexRow('response_item', { type: 'reasoning', text: 'x'.repeat(64 * 1024) }, 2))
   const note = ended({ type: 'AgentMessage', content: [{ type: 'Text', text: 'Shall I go on?' }], phase: 'commentary' }, 1)
@@ -1818,7 +1819,7 @@ test('a long Codex turn begun before the part read is still busy, with its model
   assert.deepEqual([b.status, !!b.isUnreadable, b.name.split(' · ')[1]], ['idle', false, 'GPT-6 Astra'])
 }))
 
-test('a turn a Codex chat was killed in is over once it is opened again', () => withCodex(async () => {
+test('a turn a Codex chat was killed in is over once it is opened again', needsCodex, () => withCodex(async () => {
   configure(BASE)
   const s = makeThread([...prompted('Start demo'), escalatedCall('exec-1', 5)], { lockedAt: 1 })
   inPaseo(s)
@@ -1827,7 +1828,7 @@ test('a turn a Codex chat was killed in is over once it is opened again', () => 
   assert.deepEqual([p.status, p.now, codexRead().needs.some(n => n.person === s.id)], ['idle', null, false])
 }))
 
-test('a stopped lsof takes no Codex chat away', () => withCodex(async () => {
+test('a stopped lsof takes no Codex chat away', needsCodex, () => withCodex(async () => {
   configure(BASE)
   const first = makeThread(prompted('Start demo'))
   await untilCodex(r => r.people.some(p => p.id === first.id))
@@ -1840,7 +1841,7 @@ test('a stopped lsof takes no Codex chat away', () => withCodex(async () => {
   assert.ok(codexPeople().some(p => p.id === first.id))
 }))
 
-test('a lock nobody holds does not have the logs listed', () => withCodex(async () => {
+test('a lock nobody holds does not have the logs listed', needsCodex, () => withCodex(async () => {
   configure(BASE)
   makeThread([], { pid: 999999999, isLogged: false })
   const list = fs.readdirSync, now = Date.now
@@ -1853,7 +1854,7 @@ test('a lock nobody holds does not have the logs listed', () => withCodex(async 
   assert.equal(listed, 0)
 }))
 
-test('parallel Codex commands are counted as time once, and a wait for an answer not at all', async () => {
+test('parallel Codex commands are counted as time once, and a wait for an answer not at all', needsCodex, async () => {
   const { newTally, scanFile } = await load('scan.ts')
   assert.ok(newTally)
   const file = path.join(HOME, 'rollout-parallel.jsonl')
@@ -1870,7 +1871,7 @@ test('parallel Codex commands are counted as time once, and a wait for an answer
   assert.ok(answered - asking < MINUTE * 2, String(answered - asking))
 })
 
-test('a patch that mentions leaving the sandbox does not ask to', () => withCodex(async () => {
+test('a patch that mentions leaving the sandbox does not ask to', needsCodex, () => withCodex(async () => {
   configure(BASE)
   const patch = codexRow('response_item', { type: 'custom_tool_call', name: 'apply_patch', call_id: 'a1', input: '+ sandbox_permissions:"require_escalated"' }, 1)
   const script = codexRow('response_item', { type: 'custom_tool_call', name: 'exec', call_id: 'e1', input: 'tools.apply_patch("+ sandbox_permissions:\\"require_escalated\\"");' }, 1)
@@ -1885,6 +1886,27 @@ test('a project folder name is masked like any other text', () => {
   assert.ok(!JSON.stringify(officeState('all')).includes('SECRETVALUE'))
   assert.ok(officeState(s.id).sessions.some(x => x.id === s.id))
 })
+
+test('a Codex chat still shows under a "show" setting that names its folder', needsCodex, () => withCodex(async () => {
+  configure({ ...BASE, show: ['demo-codex'] })
+  const s = makeThread(prompted('Paint the door'))
+  await untilCodex(r => r.sessions.some(x => x.id === s.id))
+  assert.ok(codexRead().sessions.some(x => x.id === s.id))
+}))
+
+test('on Windows, where an open Codex chat cannot be told, none is listed or looked for', needsCodex, () => withCodex(async () => {
+  configure(BASE)
+  const s = makeThread(prompted('Start demo'))
+  await untilCodex(r => r.people.some(p => p.id === s.id))
+  const real = Object.getOwnPropertyDescriptor(process, 'platform'), list = fs.readdirSync
+  let listed = 0
+  fs.readdirSync = (folder, ...rest) => { if (String(folder).startsWith(process.env.CODEX_HOME)) listed++; return list(folder, ...rest) }
+  Object.defineProperty(process, 'platform', { ...real, value: 'win32' })
+  try {
+    assert.deepEqual(codexPeople(), [])
+    assert.equal(listed, 0)
+  } finally { Object.defineProperty(process, 'platform', real); fs.readdirSync = list }
+}))
 
 test('a send that may have arrived is not offered again', async () => {
   configure(BASE)

@@ -144,6 +144,8 @@ function openThreads() {
 }
 
 export function liveSessions() {
+  // Without lsof nothing tells an open chat from a closed one, so Windows lists none
+  if (process.platform === 'win32') return []
   const threads = openThreads()
   return threads.filter(t => t.meta.isOwnThread).map(({ id, pid, file, meta, lockedAt }) => ({
     tool: 'codex', sessionId: id, pid, file, lockedAt, cwd: meta.cwd, startedAt: meta.startedAt, name: titleOf(id) || firstPromptOf(file) || path.basename(meta.cwd || '') || 'Codex chat',

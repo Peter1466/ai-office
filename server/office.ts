@@ -58,7 +58,8 @@ function modelName(id = '', isShort = false) {
   return family && [family[0].toUpperCase() + family.slice(1), !isShort && version].filter(Boolean).join(' ')
 }
 
-const isShown = s => isShownName(s.name)
+// A Codex chat was named after its folder before it had a title, and a "show" setting may still say the folder
+const isShown = s => isShownName(s.name) || (s.tool === 'codex' && !!s.cwd && isShownName(base(s.cwd)))
 const nick = name => { const n = String(name ?? '').trim(); return mask(nicknameOf(n) || n) || 'Untitled session' }
 
 let hasWarnedCodex = false
