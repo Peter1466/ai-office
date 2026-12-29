@@ -1,9 +1,15 @@
 // The one panel: what needs you first, then pull requests, warnings, today and the team.
-import { $, set, office, names, canChat, openChat, openUrl, isGithub, byTurn, TURN, isDone, watched, send, sent, sendOnce, statusOf, isTaken, SAID } from './state.js'
+import { $, set, office, names, canChat, openChat, openUrl, isGithub, byTurn, TURN, isDone, watched, send, sent, sendOnce, statusOf, isTaken, SAID, isSheet, placeLine } from './state.js'
 import { show, closeCard } from './hud.js'
 import { focusOn, reframe } from './view.js'
 
-const ASKS = { question: 'Question', plan: 'Plan to approve', permission: 'Permission', reply: 'Reply' }
+const ASKS = { question: 'Question', plan: 'Plan to approve', permission: 'Permission', reply: 'Reply', background: 'Background agent' }
+// A dismissal reads differently from an answer
+const DISMISSED = { sent: 'Dismissed', gone: 'Already gone', refused: 'This one cannot be dismissed' }
+// A click this soon after the rows moved was aimed at whatever was there before
+const SETTLE = 500
+let movedAt = -Infinity
+const isSettling = e => e.detail > 0 && performance.now() - movedAt < SETTLE
 const WARNS = { 'same-file': 'Same file', 'prod-write': 'Prod write', stuck: 'Stuck', failing: 'Failing' }
 const EMPTY = { needs: 'Nothing needs you', prs: 'No pull requests yet. Those your agents open show up here, read with the GitHub CLI (gh auth login).', warnings: 'No warnings', today: 'Reading the day…' }
 const DEMO_DAY = 'Merged today\n- #106 Update the docs\n\nWaiting on you\n- Keep the old value, or take the new one?\n\nStill running\n- Build the cart API'
@@ -24,11 +30,10 @@ const PAST = 10
 // What to do when there is nobody to show
 const HIDDEN = { all: 'Every chat is hidden by your `show` setting. Change it in the settings file to see them here.', one: 'This chat is hidden by your `show` setting. Choose Everyone at the top left for the other chats.' }
 const emptyOffice = d => d.isHidden ? HIDDEN[d.selected === 'all' ? 'all' : 'one'] : !d.sessions.length ? 'No Claude Code sessions yet. Run claude in any project and your team walks in.' : !d.people.length && !d.home?.length ? 'This session has ended. Pick another one at the top left.' : ''
-const isNarrow = () => innerWidth <= 640
 
 // Words typed but not sent yet, kept while the rows are rebuilt
 const drafts = new Map()
-let tab = 'needs', isOpen = null, isOthersOpen = null, drawn = '', report = null, at = -1, seenAt = 0
+let tab = 'needs', isOpen = null, isOthersOpen = null, isOlderOpen = false, drawn = '', report = null, at = -1, seenAt = 0
 // A sandboxed frame may refuse storage, then the marker lasts as long as the page
 try { seenAt = Number(localStorage.getItem('seenAt')) || 0 } catch { /* no storage */ }
 function markSeen() { if (!office.data || office.isDemo) return; seenAt = office.data.now; try { localStorage.setItem('seenAt', seenAt) } catch { /* no storage */ } }
@@ -51,18 +56,19 @@ const go = text => el('span', 'go', text)
 const press = (cls, text, onClick) => { const b = el('button', cls, text); b.type = 'button'; b.onclick = onClick; return b }
 // The buttons or the reply box for a question the panel may answer
 function controls(n) {
+  if (n.answer === 'none' || !n.answer) return [choices(n)]
   const key = 'need:' + n.id, status = statusOf(key), isDone = isTaken(status), answer = message => { if (sendOnce(key, { answer: { id: n.id, ...message } })) draw() }
   const note = status && el('span', 'state', SAID[status]); if (note) note.setAttribute('role', 'status')
   if (n.answer === 'options') {
     const box = el('span', 'opts'); box.append(...n.options.map((label, i) => {
-      const b = press('', label, () => answer({ option: i })), about = n.descriptions?.[i]; b.disabled = isDone; b.dataset.role = 'option' + i
+      const b = press('', label, e => isSettling(e) || answer({ option: i })), about = n.descriptions?.[i]; b.disabled = isDone; b.dataset.role = 'option' + i
       if (about) b.append(el('small', '', about))
       return b
     }))
     return [box, note]
   }
   // Not a form: the panel's sandbox never submits one
-  const line = el('span', 'reply'), input = el('input'), submit = () => { const text = input.value.trim(); if (text) answer({ text }) }, go = press('', 'Send', submit)
+  const line = el('span', 'reply'), input = el('input'), submit = () => { const text = input.value.trim(); if (text) answer({ text }) }, go = press('', 'Send', e => isSettling(e) || submit())
   input.maxLength = 2000; input.placeholder = 'Reply'; input.setAttribute('aria-label', 'Reply to ' + (n.isOther ? n.session : n.who)); input.value = drafts.get(n.id) || ''; input.dataset.role = 'input'; go.dataset.role = 'send'
   input.disabled = go.disabled = isDone; input.oninput = () => drafts.set(n.id, input.value)
   input.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing && !e.repeat) { e.preventDefault(); submit() } }
@@ -70,39 +76,63 @@ function controls(n) {
 }
 // Choices that cannot be picked here are only words
 const choices = n => n.options.length > 0 && el('span', 'choices', 'Choices: ' + n.options.join(' · '))
+function dismissal(n) {
+  if (!n.canDismiss) return []
+  const key = 'dismiss:' + n.id, status = statusOf(key), b = press('drop', 'Dismiss', e => { if (!isSettling(e) && sendOnce(key, { dismiss: n.id })) draw() })
+  b.disabled = isTaken(status); b.dataset.role = 'dismiss'
+  const note = status && el('span', 'state', DISMISSED[status] || SAID[status]); if (note) note.setAttribute('role', 'status')
+  return [b, note]
+}
+const isPlain = n => (n.answer === 'none' || !n.answer) && !n.canDismiss
 // A row with controls cannot be one big button, so it carries its own link
 function answerRow(n, meta, parts, open, label) {
-  const link = open && press('go', label, open), box = row(null, meta, ...parts, ...controls(n), link)
+  const link = open && press('go', label, open), actions = el('span', 'actions'); actions.append(...[link, ...dismissal(n)].filter(Boolean))
+  const box = row(null, meta, ...parts, ...controls(n), actions)
   if (link) link.dataset.role = 'open'
   box.tabIndex = -1; box.classList.add('full'); return box
 }
+const offer = n => n.isOffer && el('em', 'quiet', 'Offer')
+// Where a chat runs, for one that cannot be opened from here
+const where = n => !n.agentId && n.place && el('span', 'where', placeLine(n.place))
 function needRow(n) {
   const isChat = canChat(n.agentId), open = () => isChat ? openChat(n.agentId) : show(n.person), label = isChat ? 'Open chat' : 'Show at desk'
-  const meta = [el('em', 'ask', ASKS[n.kind]), el('b', '', n.who), el('i', '', n.session), isNew(n.at) && el('mark', '', 'New'), age(n.at)]
-  const parts = [el('span', 'what', n.text), n.context && el('span', 'ctx', n.context)]
-  const b = n.answer === 'none' || !n.answer ? row(open, meta, ...parts, choices(n), go(label)) : answerRow(n, meta, parts, open, label)
+  const meta = [el('em', 'ask', ASKS[n.kind]), offer(n), el('b', '', n.who), el('i', '', n.session), isNew(n.at) && el('mark', '', 'New'), age(n.at)]
+  const parts = [el('span', 'what', n.text), n.context && el('span', 'ctx', n.context), where(n)]
+  const b = isPlain(n) ? row(open, meta, ...parts, choices(n), go(label)) : answerRow(n, meta, parts, open, label)
   b.dataset.person = n.person; b.dataset.id = n.id; return b
 }
 // A chat the office does not show has no desk to go to, so without a chat to open it is only read
 function otherRow(n) {
   const isChat = canChat(n.agentId), open = isChat ? () => openChat(n.agentId) : null
-  const meta = [el('em', 'quiet', ASKS[n.kind]), el('b', '', n.session), isNew(n.at) && el('mark', '', 'New'), age(n.at, 'waiting ')], parts = [el('span', 'what', n.text)]
-  const b = n.answer === 'none' || !n.answer ? row(open, meta, ...parts, choices(n), isChat && go('Open chat')) : answerRow(n, meta, parts, open, 'Open chat')
+  const meta = [el('em', 'quiet', ASKS[n.kind]), offer(n), el('b', '', n.session), isNew(n.at) && el('mark', '', 'New'), age(n.at, 'waiting ')]
+  const parts = [el('span', 'what', n.text), n.kind === 'background' && n.context && el('span', 'ctx', n.context), where(n)]
+  const b = isPlain(n) ? row(open, meta, ...parts, choices(n), isChat && go('Open chat')) : answerRow(n, meta, parts, open, 'Open chat')
   b.classList.add('other'); b.dataset.id = n.id; return b
 }
+// A heading that folds the rows under it away
+function fold(label, list, isShown, flip) {
+  if (!list.length) return []
+  const head = el('button', 'group', label); head.append(el('span', '', String(list.length)))
+  head.setAttribute('aria-expanded', isShown); head.onclick = () => { flip(); draw() }
+  return [head, ...isShown ? list.map(n => n.isOther ? otherRow(n) : needRow(n)) : []]
+}
 function needRows(all) {
-  const mine = watched(all), others = all.filter(n => n.isOther), rows = mine.length ? mine.map(needRow) : [el('p', 'empty', emptyOffice(office.data) || EMPTY.needs)]
+  const mine = watched(all), others = all.filter(n => n.isOther && !n.isOld), older = all.filter(n => n.isOld), rows = mine.length ? mine.map(needRow) : [el('p', 'empty', emptyOffice(office.data) || EMPTY.needs)]
   if (!office.data.sessions.length && !office.data.isHidden && !office.isDemo) rows.push(press('act', 'See a demo', () => startDemo()))
-  if (!others.length) return rows
-  const isShown = isOthersOpen ?? others.length <= 3, head = el('button', 'group', 'Other chats'); head.append(el('span', '', String(others.length)))
-  head.setAttribute('aria-expanded', isShown); head.onclick = () => { isOthersOpen = !isShown; draw() }
-  return [...rows, head, ...isShown ? others.map(otherRow) : []]
+  const isShown = isOthersOpen ?? others.length <= 3
+  return [...rows, ...fold('Other chats', others, isShown, () => { isOthersOpen = !isShown }), ...fold('Older', older, isOlderOpen, () => { isOlderOpen = !isOlderOpen })]
+}
+const sizeOf = p => p.additions !== undefined && `+${p.additions} -${p.deletions || 0}, ${p.changedFiles || 0} ${p.changedFiles === 1 ? 'file' : 'files'}`
+// The other open pull requests that change the same files, with up to three of their names
+function sameLine({ number, files, total }) {
+  const shown = files.slice(0, 3).map(f => f.split('/').pop())
+  return `Same files as #${number}: ${shown.join(', ')}${total > shown.length ? ` and ${total - shown.length} more` : ''}`
 }
 function prRow(p) {
   const [whose, color] = (!isDone(p) && TURN[p.turn]) || ['', ''], who = whose && el('em', 'turn', whose)
   if (who) who.style.background = color
   const next = isDone(p) ? p.state === 'merged' ? 'Merged' : 'Closed' : p.next || (p.state === 'draft' ? 'Draft' : 'Open')
-  const b = row(isGithub(p.url) ? () => openUrl(p.url) : null, [el('b', '', '#' + p.number), who, p.updatedAt && age(p.updatedAt)], el('span', 'what', next), el('span', 'ctx', p.title))
+  const b = row(isGithub(p.url) ? () => openUrl(p.url) : null, [el('b', '', '#' + p.number), who, p.updatedAt && age(p.updatedAt)], el('span', 'what', next), el('span', 'ctx', p.title), sizeOf(p) && el('span', 'size', sizeOf(p)), ...isDone(p) ? [] : (p.sameFiles || []).map(s => el('span', 'same', sameLine(s))))
   if (isDone(p)) b.classList.add('past')
   return b
 }
@@ -132,16 +162,18 @@ function todayRows() {
 
 function draw() {
   const d = office.data; if (!d) return
-  const all = items(d), open = isOpen ?? (!isNarrow() || watched(all.needs).length > 0 || !d.people.length)
+  const all = items(d), open = isOpen ?? (!isSheet() || watched(all.needs).length > 0 || !d.people.length)
   const counts = { needs: watched(all.needs).length, prs: all.prs.filter(p => !isDone(p)).length, warnings: all.warnings.length }
   for (const b of $('#tabs').children) { const t = b.dataset.tab, n = b.querySelector('span'); b.setAttribute('aria-selected', open && t === tab); if (n) { n.hidden = !counts[t]; set(n, String(counts[t])) } }
   const isToggled = $('#body').hidden === open; $('#body').hidden = !open
   $('#list').hidden = tab !== 'team'; const box = $('#items'); box.hidden = tab === 'team'
-  const list = all[tab], key = JSON.stringify([tab, list, report, seenAt, isOthersOpen, d.canOpen, office.isDemo, [...sent], emptyOffice(d), list && names(all.warnings.flatMap(w => w.people))])
+  const list = all[tab], key = JSON.stringify([tab, list, report, seenAt, isOthersOpen, isOlderOpen, d.canOpen, office.isDemo, [...sent], emptyOffice(d), list && names(all.warnings.flatMap(w => w.people))])
   if (tab !== 'team' && key !== drawn) {
     drawn = key; const active = box.contains(document.activeElement) ? document.activeElement : null, held = active?.closest('[data-id]'), at = held ? -1 : [...box.children].indexOf(active)
     const caret = active?.tagName === 'INPUT' ? [active.selectionStart, active.selectionEnd] : null
+    const tops = () => new Map([...box.querySelectorAll('.item[data-id]')].map(e => [e.dataset.id, e.offsetTop])), before = tops()
     box.replaceChildren(...tab === 'today' ? todayRows() : tab === 'needs' ? needRows(list) : list.length ? tab === 'prs' ? prRows(list) : list.map(warningRow) : [el('p', 'empty', EMPTY[tab])])
+    if (tab === 'needs' && before.size && [...tops()].some(([id, y]) => before.get(id) !== y)) movedAt = performance.now()
     if (at >= 0) box.children[at]?.focus()
     else if (active && !held && active.dataset.role) box.querySelector(`[data-role="${active.dataset.role}"]`)?.focus()
     const again = held && box.querySelector(`[data-id="${CSS.escape(held.dataset.id)}"]`), target = again && (active.dataset.role && again.querySelector(`[data-role="${active.dataset.role}"]:not(:disabled)`) || again)
