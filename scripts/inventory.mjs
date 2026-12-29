@@ -54,10 +54,17 @@ for (const [rows, parked, isNight] of [[1, 4, false], [3, 12, true], [6, 24, fal
   seed = 5
   const scene = new THREE.Scene(), room = buildRoom(rows); scene.add(room.g)
   room.outside.park(parked); room.outside.night(isNight); room.night(isNight)
-  const people = ['you', 'lead', 'p1', 'p2', 'p3', 'p4', 'p5', 'p6'].map((id, i) => { const p = new Person(id, { isShortHair: i === 1 }); p.pos.set(i - 4, 0, 3); p.carry([null, 'cup', 'paddle', 'shelf', 'web', 'team', 'prod', 'staging'][i]); scene.add(p.g); return p })
+  const people = ['you', 'lead', 'p1', 'p2', 'p3', 'p4', 'p5', 'p6'].map((id, i) => { const p = new Person(id, { isShortHair: i === 1, agent: i ? 'claude' : undefined }); p.pos.set(i - 4, 0, 3); p.carry([null, 'cup', 'paddle', 'shelf', 'web', 'team', 'prod', 'staging'][i]); scene.add(p.g); return p })
   const cat = new Cat(); cat.g.position.set(0, 0, 9); scene.add(cat.g)
   result[`${Array.isArray(rows) ? 'glass rooms in ' + rows.length : rows} rows, ${parked} parked, ${isNight ? 'night' : 'day'}`] = fingerprint(scene)
 }
+
+// An agent wears the clay jumper and its sparkle twinkles only while it thinks; a person with no agent wears neither
+const hues = look => { const scene = new THREE.Scene(); scene.add(new Person('p1', look).g); return Object.keys(fingerprint(scene)).map(k => k.split(' ').at(-1)) }
+const worn = hue => [hues({}).includes(hue), hues({ agent: 'claude' }).includes(hue)].join()
+const thinker = new Person('p1', { agent: 'claude' }), looks = (anim, t) => { thinker.anim = anim; thinker.animate(t, .03); return [thinker.spark.visible, thinker.spark.scale.x] }
+if (worn('d97757') !== 'false,true' || worn('fbf0dc') !== 'false,true') { console.log('FAIL  only an agent wears the jumper and its sparkle'); process.exit(1) }
+if (looks('type', 1)[0] || !looks('think', 1)[0] || looks('think', 1)[1] === looks('think', 1.3)[1] || looks('think', 0)[1] !== looks('think', 0)[1]) { console.log('FAIL  the sparkle twinkles only while thinking'); process.exit(1) }
 
 if (isWrite) { fs.writeFileSync(golden, JSON.stringify(result)); console.log('baseline saved') }
 else {
