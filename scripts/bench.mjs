@@ -437,7 +437,7 @@ if (mode === 'smoke') {
   check('a Codex question in a terminal says to answer it there, and a Claude one does not', await text('[data-id=o1] .hint') === 'Answer it in its terminal' && await run(`document.querySelectorAll('#items .hint').length`) === 1)
   await openTab('team')
   check('the team list names the tool only for Codex', (await text('#list [data-id=p1]')).includes('Codex · executor · ') && !(await text('#list [data-id=p0]')).includes('Codex'))
-  check('a possible approval is said as a guess', (await text('#list [data-id=p9]')).includes('May be waiting for your OK. Check its terminal.') && await sign(9) === 'May be waiting')
+  check('a possible approval is said as a guess', (await text('#list [data-id=p9]')).includes('May be waiting for your OK. Open its chat to check.') && await sign(9) === 'May be waiting')
   check('an unreadable log is said, not shown as a break', (await text('#list [data-id=p10]')).includes("This Codex version writes a log the office can't read yet") && !(await text('#list [data-id=p10]')).includes('On a break') && await sign(10) === 'Log not readable')
   await click('#list [data-id=p1]'); check('the Codex card names it and does not offer to ask for a check', (await text('#card .role')).startsWith('Codex · executor') && await run(`document.querySelector('#card .check').hidden`))
   await click('#card .close'); await click('#list [data-id=p0]'); check('and a Claude card says nothing about tools', !(await text('#card .role')).includes('Codex'))
