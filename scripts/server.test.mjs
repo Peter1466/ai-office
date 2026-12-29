@@ -2805,8 +2805,11 @@ test('check setup reads the Codex chats, and a missing codex command is no probl
   configure(BASE)
   const s = makeThread(prompted('Start demo'))
   await untilCodex(r => r.people.some(p => p.id === s.id))
+  // Only the stand-ins are left, so the installed codex is never started
+  process.env.PATH = path.join(HOME, 'codex-bin')
   const { codex } = await setupRows()
   assert.equal(codex.state, 'ok', codex.found)
+  assert.match(codex.found, /codex command was not found/)
   assert.match(codex.found, /1 chat open: 1 read, 0 unreadable/)
   write(path.join(HOME, 'codex-bin', 'codex'), '#!/bin/sh\necho codex-cli 9.8.7\n')
   fs.chmodSync(path.join(HOME, 'codex-bin', 'codex'), 0o755)
