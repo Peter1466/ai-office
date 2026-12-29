@@ -15,7 +15,7 @@ Every working agent is a person with a desk. Idle ones go home after 3 minutes a
 
 It shows **your own** agents, read from the Claude Code and Codex sessions on your computer.
 
-**What Codex can't do here yet:** you see its questions, but answer them in the chat, and there is no **Ask it to check**. Codex does not log that it waits for an approval, so for a chat outside Paseo the office can only say it *may* be waiting. The team workflow below is for Claude chats only.
+**What Codex can't do here yet:** you see its questions, but answer them in the chat, and there is no **Ask it to check**. Codex does not log that it waits for an approval, so for a chat outside Paseo the office can only say it *may* be waiting. The team workflow below is for Claude chats only. Codex agents do not show on Windows yet.
 
 ## Set it up with Claude
 

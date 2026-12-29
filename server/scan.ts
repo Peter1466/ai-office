@@ -66,9 +66,11 @@ export function takeRow(tally, row) {
     if (row.attachment.origin?.kind === 'task-notification') settleNotified(tally, row.attachment.prompt, at)
     return
   }
+  // Codex's answer read apart from its question arrives as the end of a step
+  if (row.type === 'step-ended') { if (tally.asking.delete(row.id)) tally.mark = Math.max(tally.mark, at); return }
   const content = row.message?.content
   // Time between two rows of one turn is time spent working; a new prompt starts the clock again
-  const spend = () => { if (tally.mark) tally.busy += Math.max(0, at - tally.mark); tally.mark = at }
+  const spend = () => { if (tally.mark) tally.busy += Math.max(0, at - tally.mark); tally.mark = Math.max(tally.mark, at) }
   if (row.type === 'assistant' && Array.isArray(content)) {
     takeUsage(tally, row.message); spend()
     for (const b of content) {

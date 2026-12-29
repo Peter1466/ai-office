@@ -6,6 +6,8 @@ import { describeTool, peekAt } from './describe.ts'
 import { clip, findQuestion, isUserQueued, isUserRow, mask, resultText, screenLines, plainWords } from './text.ts'
 
 const FIRST_READ = 1024 * 1024
+// How many such parts are searched back for the model and approval policy of a long Codex turn
+const CONTEXT_PARTS = 16
 const LOG_SIZE = 40
 const MINUTE = 60_000
 // Bash is stopped or moved to the background after 10 minutes at most, so 15 is never an honest run
@@ -20,6 +22,20 @@ function limitOf(name, input = {}) {
   return name === 'Bash' ? Math.max(SHELL_LIMIT, (Number(input.timeout) || 0) + 5 * MINUTE) : TOOL_LIMIT
 }
 
+function findContext(fd, end) {
+  let carry = Buffer.alloc(0)
+  for (let to = end, left = CONTEXT_PARTS; to > 0 && left; left--) {
+    const from = Math.max(0, to - FIRST_READ), part = Buffer.alloc(to - from)
+    fs.readSync(fd, part, 0, part.length, from)
+    const data = Buffer.concat([part, carry]), cut = from ? data.indexOf(10) + 1 : 0
+    to = from
+    if (from && !cut) { carry = data; continue }
+    const line = data.subarray(cut).toString('utf8').split('\n').findLast(l => l.includes('"type":"turn_context"'))
+    if (line) return line
+    carry = data.subarray(0, cut)
+  }
+}
+
 export class Transcript {
   constructor(file) {
     this.file = file; this.reset()
@@ -32,7 +48,7 @@ export class Transcript {
     // said is the latest text of this turn; ask is a question from an earlier turn that nobody answered
     this.said = null; this.ask = null; this.isEnded = false; this.lastAt = 0
     // Codex logs no busy flag, so its turns are followed here
-    this.isBusy = false; this.isDone = false
+    this.isBusy = false; this.isDone = false; this.rowAt = 0
     this.translate = isCodexLog(this.file) ? createReader() : null
   }
   refresh(isSidechainFile) {
@@ -49,21 +65,33 @@ export class Transcript {
     if (stat.size === this.offset) return this
     const buf = Buffer.alloc(stat.size - this.offset)
     const fd = fs.openSync(this.file, 'r')
-    let got
-    try { got = fs.readSync(fd, buf, 0, buf.length, this.offset) } finally { fs.closeSync(fd) }
+    let got, context
+    try {
+      got = fs.readSync(fd, buf, 0, buf.length, this.offset)
+      if (skipPartial && this.translate) context = findContext(fd, this.offset + buf.indexOf(10) + 1)
+    } finally { fs.closeSync(fd) }
     this.offset += got
     let data = Buffer.concat([this.rest, buf.subarray(0, got)])
     if (skipPartial) data = data.subarray(data.indexOf(10) + 1)
+    if (skipPartial && this.translate) { this.readLine(context, isSidechainFile); this.translate.startMidway() }
     const end = data.lastIndexOf(10)
     this.rest = Buffer.from(data.subarray(end + 1))
     if (end < 0) return this
-    for (const line of data.subarray(0, end).toString('utf8').split('\n')) {
-      // A row in a shape this does not know is skipped, never fatal
-      try {
-        const row = JSON.parse(line)
-        for (const one of this.translate ? this.translate(row) : [row]) if (!one.isSidechain || isSidechainFile) this.take(one)
-      } catch { /* not JSON, or not as expected */ }
-    }
+    for (const line of data.subarray(0, end).toString('utf8').split('\n')) this.readLine(line, isSidechainFile)
+    return this
+  }
+  // A row in a shape this does not know is skipped, never fatal
+  readLine(line, isSidechainFile) {
+    try {
+      const row = JSON.parse(line)
+      this.rowAt = Date.parse(row.timestamp) || this.rowAt
+      for (const one of this.translate ? this.translate(row) : [row]) if (!one.isSidechain || isSidechainFile) this.take(one)
+    } catch { /* not JSON, or not as expected */ }
+  }
+  // A turn the process was killed in is never ended in the log, and the chat opened again is not in it
+  dropTurnBefore(at) {
+    if (this.rowAt >= at || !(this.isBusy || this.pending.size)) return this
+    this.isBusy = false; this.pending.clear(); this.said = null
     return this
   }
   note(entry) { this.log.push(entry); if (this.log.length > LOG_SIZE) this.log.shift() }

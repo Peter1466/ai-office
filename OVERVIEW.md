@@ -35,6 +35,7 @@ Settings are optional and live in `~/.config/agent-office/settings.json`. You ca
 
 - A Claude Code background agent with no live session shows only when it is blocked on you.
 - Codex questions are shown, and you answer them in the chat. Codex does not log that it waits for an approval: in Paseo the office asks Paseo, elsewhere it can only say the chat may be waiting.
+- Codex agents do not show on Windows: the office cannot tell there which Codex chats are open.
 - Codex changes its log format often. When the office can't read a newer one, it says so.
 - Edits made through shell commands can be missing from the file list.
 - Warnings are hints. No warning does not mean nothing happened, and nothing is blocked.
