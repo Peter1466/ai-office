@@ -9,6 +9,9 @@ Every working agent is a person with a desk. Idle ones go home after 3 minutes a
 - **In the sidebar:** an AI Office row counts what needs you and opens the office full screen. **Open AI Office** in the Command Center does the same.
 - **Other agents** that Paseo runs, such as OpenCode or Copilot, get a desk: working, waiting for you or stopped with an error. Answer them in their chat.
 - **Needs you:** every question an agent is waiting on. Click an option to answer it there, or open the chat. Long questions open in the chat, so you never answer one you can't read in full. Most questions are plain text: to answer those from the office, set `"replies": true`. A chat running outside Paseo is shown with its app and folder, but you can't open or answer it from here. **Dismiss** clears a reply you don't need to answer, and replies older than a day fold away.
+- **Ready to look at:** chats in view that finished an answer you haven't seen, from Claude Code or Codex. They never count as needing you. Writing in the chat, **Open chat** or **Looked at** clears one, and so does reading it in Paseo. For a chat in a terminal the office can't know you read it there. After a day it is old, and after 7 days it goes.
+- **List view:** the same people as plain rows, grouped by project, those who need you first. It works from the keyboard and with a screen reader, and draws no 3D.
+- **What it can't read:** a chat whose log is missing, fails or is in an unknown shape says so instead of disappearing, and old pull request details are marked. **Check setup** says what the office found on your computer and what to do about it.
 - **Was it checked?** Whether tests or a build ran after an agent's last edit. When the office can't tell, it says so. **Ask it to check** sends the agent a short message.
 - **Files:** what each agent changed. Edits made through shell commands can be missing.
 - **PRs:** the next step for each pull request your agents opened, its size, and which others change the same files.
@@ -16,7 +19,7 @@ Every working agent is a person with a desk. Idle ones go home after 3 minutes a
 - **Warnings:** two agents editing the same file, a step that has hung, what looks like a write on a production database. They are hints, not a safety net: no warning does not mean nothing happened.
 - **Today:** what was merged, what is open and what is waiting, ready to copy.
 
-It shows **your own** agents, read from the Claude Code and Codex sessions on your computer.
+It shows **your own** agents, read from the Claude Code and Codex sessions on your computer. It opens on everyone, or on the chat and view you chose last.
 
 **What Codex can't do here yet:** you see its questions, but answer them in the chat, and there is no **Ask it to check**. Codex does not log that it waits for an approval, so for a chat outside Paseo the office can only say it *may* be waiting. The team workflow below is for Claude chats only. Codex agents do not show on Windows yet.
 
@@ -56,8 +59,15 @@ Plugins are trusted code: they run with your user's access. Read the code first 
 | E | Use what is next to you: coffee, couch, a person |
 | N | Next thing that needs you |
 | P | Pull requests |
-| T | Team list |
-| Esc | Close |
+| T | Team list; in the list view, to the list |
+| V | List view and back |
+| J / K | List view: next and previous row |
+| Enter | List view: open the chat, or the card when there is no chat |
+| Space | List view: open or close the card |
+| / | List view: filter |
+| Esc | Leave the filter, then close |
+
+Keys work once you have clicked in the office. Walking keys and E do nothing in the list view.
 
 ## Settings (optional)
 
@@ -86,11 +96,19 @@ Without settings, every running Claude Code and Codex session shows. To change t
 
 ## Privacy
 
-- It reads your Claude Code, Codex and Paseo files and never edits them. It never opens your Codex or Claude login. It writes to a chat only when you click an answer, send a reply or click **Ask it to check** or **Ask it to fix**. The **Alerts** switch changes `notify` in the office's own settings file, and nothing else in it. Installs no Claude Code hooks and never edits your Claude or Codex settings.
-- It keeps a few small files of its own in `~/.cache/agent-office`, readable only by you. From your session logs: the paths of changed files and their folders, the check commands it saw (passwords hidden) and whether they passed, token counts, ids and times. From GitHub: pull request links, titles, states, sizes, changed file paths and reviewer names. Also what it already asked or notified you about, and what you dismissed. No chat messages and no command output.
+| | |
+|---|---|
+| **Reads** | Claude Code, Codex and Paseo files on your computer, and its own settings file. It never edits your Claude Code, Codex or Paseo files and never opens your Codex or Claude login |
+| **Runs** | `gh`, `lsof`, `ps`, `codex`, and no other program |
+| **Contacts** | GitHub only: through your own GitHub CLI login to read pull requests and to check that you are signed in, and once a day to read the newest version number of the office |
+| **Stores** | Small files of its own in `~/.cache/agent-office`, readable only by you |
+
+A test reads the source and fails when it would run another program or open another connection. It cannot see what the GitHub CLI itself contacts.
+
+- It writes to a chat only when you click an answer, send a reply or click **Ask it to check** or **Ask it to fix**. The **Alerts** switch changes `notify` in the office's own settings file, and nothing else in it. It installs no Claude Code hooks and never edits your Claude or Codex settings.
+- The programs: the GitHub CLI for pull requests; `ps` to say which app a chat runs in; `lsof` to see which program holds a Codex chat open; and, only when you open **Check setup**, the version of the Codex command. It never updates itself.
+- What it stores from your session logs: the paths of changed files and their folders, the check commands it saw (passwords hidden) and whether they passed, token counts, ids and times. From GitHub: pull request links, titles, states, sizes, changed file paths and reviewer names. Also what it already asked or notified you about, what you dismissed or looked at, and the view you chose. No chat messages and no command output.
 - It tries to hide passwords and keys in the text it shows, but no filter catches everything. Be careful when you share your screen.
-- It looks at the names of running programs (`ps`) to say which app a chat runs in, and at which program holds a Codex chat open (`lsof`), and stores nothing from it.
-- The only thing it contacts is GitHub: through your own `gh` login to read pull requests, and once a day to read the newest version number of the office. It never updates itself.
 
 ## The team workflow
 
@@ -141,6 +159,7 @@ On a Mac, if `paseo` is not found, use `/Applications/Paseo.app/Contents/Resourc
 |---|---|
 | No Office button | Check that plugins are on, and that `paseo plugin ls` shows `ai-office` as `running` |
 | Nobody in the office | Start a Claude Code or Codex chat. Only running sessions show, and agents with nothing to do go home after 3 minutes (the Team list still shows chats that went home). **See a demo** shows made-up people |
+| Something is missing | Open **Check setup** in the office |
 | No pull requests | Run `gh auth status`. Only pull requests your agents opened with `gh pr create` show |
 | Something else | `paseo plugin logs ai-office` |
 
