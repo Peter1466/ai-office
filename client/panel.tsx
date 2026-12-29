@@ -3,20 +3,20 @@ import { HtmlFrame, type HtmlFrameHandle } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { View } from "react-native";
-import { answerRpc, askCheckRpc, askFixRpc, dismissRpc, officeRpc, setAlertsRpc, summaryRpc } from "../shared/office";
+import { answerRpc, askCheckRpc, askFixRpc, dismissRpc, officeRpc, rememberRpc, setAlertsRpc, summaryRpc } from "../shared/office";
 import { page } from "./page";
 import { isWindowBehind, watchWindow } from "./web";
 
-export function OfficePanel({ params, theme, navigation }: PluginAgentPanelProps) {
-  return <OfficeView agentId={params.agentId} theme={theme} navigation={navigation} />;
+export function OfficePanel({ theme, navigation }: PluginAgentPanelProps) {
+  return <OfficeView theme={theme} navigation={navigation} />;
 }
 
 export function OfficeScreen({ theme, navigation }: PluginScreenProps) {
-  return <OfficeView agentId="" theme={theme} navigation={navigation} />;
+  return <OfficeView theme={theme} navigation={navigation} />;
 }
 
-// An empty agentId shows everyone
-function OfficeView({ agentId, theme, navigation }: { agentId: string } & Pick<PluginScreenProps, "theme" | "navigation">) {
+// An empty session asks for the view chosen last
+function OfficeView({ theme, navigation }: Pick<PluginScreenProps, "theme" | "navigation">) {
   const frame = useRef<HtmlFrameHandle>(null);
   const [session, setSession] = useState("");
   const [isReady, setIsReady] = useState(false);
@@ -29,10 +29,11 @@ function OfficeView({ agentId, theme, navigation }: { agentId: string } & Pick<P
   const sendDismiss = useRpc(dismissRpc);
   const sendAskFix = useRpc(askFixRpc);
   const sendAlerts = useRpc(setAlertsRpc);
+  const sendRemember = useRpc(rememberRpc);
   // What is on its way, so one click is never sent twice
   const sending = useRef(new Set<string>());
   const { data, error, refetch } = useQuery({
-    queryKey: ["office", agentId, session],
+    queryKey: ["office", session],
     queryFn: () => readOffice({ session, isPanel: true }),
     // Nothing is read for a view nobody sees, and less while another app is in front
     refetchInterval: !isSeen ? false : isBehind ? 5000 : 1000,
@@ -109,6 +110,12 @@ function OfficeView({ agentId, theme, navigation }: { agentId: string } & Pick<P
     deliver("alerts", () => sendAlerts({ isOn }));
   };
 
+  // Only the two things the office can keep; a failed save costs nothing but the next opening
+  const remember = ({ session, isList }: { session?: unknown; isList?: unknown }) => {
+    const chosen = { ...(typeof session === "string" && session.length <= 200 && { session }), ...(typeof isList === "boolean" && { isList }) };
+    if (Object.keys(chosen).length) void sendRemember(chosen).catch(() => {});
+  };
+
   const dismiss = (id: string) => {
     const key = `dismiss:${id}`;
     const need = data?.needs.find((n) => n.id === id);
@@ -137,6 +144,7 @@ function OfficeView({ agentId, theme, navigation }: { agentId: string } & Pick<P
           if ("askCheck" in message && typeof message.askCheck === "string") askCheck(message.askCheck);
           if ("askFix" in message && typeof message.askFix === "string") askFix(message.askFix);
           if ("alerts" in message && typeof message.alerts === "boolean") setAlerts(message.alerts);
+          if ("remember" in message && typeof message.remember === "object" && message.remember !== null) remember(message.remember);
           if ("dismiss" in message && typeof message.dismiss === "string") dismiss(message.dismiss);
         }}
       />
