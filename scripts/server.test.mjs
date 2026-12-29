@@ -1326,6 +1326,7 @@ test('a background command started long before the end of the log still holds it
 })
 
 test('a shell change is credited only to a command that can have made it, and shown by its repository', async () => {
+  fs.mkdirSync(path.join(os.homedir(), '.cache'), { recursive: true })
   const base = fs.mkdtempSync(path.join(os.homedir(), '.cache', 'office-paths-')), [mine, other] = ['mine', 'other'].map(n => path.join(base, n))
   for (const dir of [mine, other]) fs.mkdirSync(path.join(dir, '.git'), { recursive: true })
   try {
