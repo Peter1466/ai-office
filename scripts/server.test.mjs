@@ -1306,11 +1306,11 @@ test('a question, a plan or a permission cannot be dismissed', () => {
   assert.ok(s.need())
 })
 
-test('a dismissal is forgotten after 30 days', async () => {
+test('a dismissal is forgotten after a year', async () => {
   const file = path.join(path.dirname(process.env.AGENT_OFFICE_CACHE), 'dismissed.json')
-  write(file, JSON.stringify([['month-old', Date.now() - 31 * 24 * 60 * MINUTE], ['recent', Date.now() - 29 * 24 * 60 * MINUTE]]))
+  write(file, JSON.stringify([['year-old', Date.now() - 366 * 24 * 60 * MINUTE], ['recent', Date.now() - 364 * 24 * 60 * MINUTE]]))
   const fresh = await import(pathToFileURL(path.join(SERVER, 'answer.ts')).href + '?prune')
-  assert.equal(fresh.isDismissed({ id: 'month-old' }), false)
+  assert.equal(fresh.isDismissed({ id: 'year-old' }), false)
   assert.equal(fresh.isDismissed({ id: 'recent' }), true)
 })
 
@@ -1407,7 +1407,7 @@ test('pull requests carry their size, and open ones of one repository name the f
 
 test('a blocked background job shows in other chats, an old one in Older, and a live session is not listed twice', () => {
   configure(BASE)
-  const jobs = path.join(process.env.CLAUDE_CONFIG_DIR, 'jobs'), live = makeSession([asked('Start')])
+  const jobs = path.join(process.env.CLAUDE_CONFIG_DIR, 'jobs'), live = makeSession([asked('Start')], { status: 'busy' })
   const job = (id, days, extra = {}) => write(path.join(jobs, id, 'state.json'), JSON.stringify({ state: 'blocked', name: 'Nightly sweep', needs: 'Which key? API_KEY=abcd1234SECRETVALUE', cwd: '/tmp/demo-app', sessionId: 'job-' + id, updatedAt: ago(days * 24 * 60 + 5), ...extra }))
   try {
     job('fresh', 0); job('stale', 30); job('done', 0, { state: 'done' }); job('twin', 0, { sessionId: live.id }); job('resumed', 0, { resumeSessionId: live.id })
@@ -1417,10 +1417,28 @@ test('a blocked background job shows in other chats, an old one in Older, and a 
     assert.deepEqual([fresh.person, stale.person, rest.length], ['job:fresh', 'job:stale', 0])
     assert.deepEqual([fresh.isOther, fresh.agentId, fresh.answer, fresh.context, fresh.canDismiss], [true, '', 'none', 'claude attach fresh', true])
     assert.deepEqual([fresh.isOld, stale.isOld, fresh.session, fresh.place], [false, true, 'Nightly sweep', { app: '', folder: 'demo-app' }])
-    assert.match(fresh.id, /^job:fresh:\d{4}-/)
+    assert.match(fresh.id, /^job:fresh:[0-9a-f]{12}$/)
     assert.doesNotMatch(fresh.text, /SECRETVALUE/)
     assert.equal(dismiss({ needId: stale.id }).status, 'sent')
     assert.deepEqual(found().map(n => n.person), ['job:fresh'])
+    job('stale', 1); assert.deepEqual(found().map(n => n.person), ['job:fresh'], 'a new time alone is not a new question')
+    job('stale', 1, { needs: 'Which region?' }); assert.equal(found().length, 2)
+  } finally { fs.rmSync(jobs, { recursive: true, force: true }) }
+})
+
+test('a blocked job in a live chat is listed only when the chat does not show the question itself', () => {
+  configure(BASE)
+  const jobs = path.join(process.env.CLAUDE_CONFIG_DIR, 'jobs')
+  const job = (id, session) => write(path.join(jobs, id, 'state.json'), JSON.stringify({ state: 'blocked', name: 'Deploy', needs: 'Which region?', sessionId: session.id, updatedAt: ago(5) }))
+  try {
+    const quiet = makeSession([asked('Deploy'), said('I need the region before I can deploy. Tell me which one.')], { status: 'idle' }), asking = replyAsked('Which region?', 5)
+    job('quiet', quiet); job('asking', asking)
+    const found = () => officeState('all').needs.filter(n => n.kind === 'background').map(n => n.person)
+    assert.deepEqual(found(), ['job:quiet'])
+    dismiss({ needId: officeState('all').needs.find(n => n.person === asking.id).id })
+    assert.deepEqual(found(), ['job:quiet'])
+    fs.rmSync(path.join(process.env.CLAUDE_CONFIG_DIR, 'sessions', asking.id + '.json'))
+    assert.deepEqual(found(), ['job:quiet'], 'a dismissed question does not come back once its chat ends')
   } finally { fs.rmSync(jobs, { recursive: true, force: true }) }
 })
 

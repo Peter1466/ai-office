@@ -3,6 +3,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
+import { createHash } from 'node:crypto'
 import { hasAskedCheck, isDismissed } from './answer.ts'
 import { blockerOf, isHeld, needsOf, warningsOf, OLD_AFTER } from './attention.ts'
 import { isSettled, isUnreadable, prState, sameFilesOf } from './github.ts'
@@ -194,22 +195,32 @@ function pullRequests(sessions) {
   return { prs: prs.map(({ paths, ...pr }) => ({ ...pr, sameFiles: sameFilesOf({ ...pr, paths }, prs) })), isReading: !listed.every(isSettled), isUnread: listed.some(isUnreadable) }
 }
 
-// Background jobs blocked on the person; they run without a session of their own, so only their state file tells
-function blockedJobs(live, now) {
-  const dir = path.join(CLAUDE, 'jobs'), running = new Set(live.map(s => s.sessionId))
+// Background jobs blocked on the person. The id follows the question, as Claude rewrites the time without asking anew
+function blockedJobs() {
+  const dir = path.join(CLAUDE, 'jobs')
   let ids = []
   try { ids = fs.readdirSync(dir) } catch { /* none yet */ }
   return ids.flatMap(id => {
     try {
       const job = readJson(path.join(dir, id, 'state.json')), at = Date.parse(job.updatedAt)
-      if (job.state !== 'blocked' || !at || running.has(job.sessionId) || running.has(job.resumeSessionId)) return []
-      return [{
-        id: `job:${id}:${job.updatedAt}`, person: `job:${id}`, agentId: '', who: 'Background job', session: nick(job.name), kind: 'background',
-        text: clip(mask(String(job.needs || 'Is waiting for you')), 300), context: `claude attach ${id}`, options: [], descriptions: [], at, answer: 'none',
-        isOther: true, isOffer: false, isOld: now - at > OLD_AFTER, canDismiss: true, place: job.cwd ? { app: '', folder: mask(path.basename(job.cwd)) } : null,
-      }]
+      if (job.state !== 'blocked' || !at) return []
+      const text = clip(mask(String(job.needs || 'Is waiting for you')), 300)
+      return [{ key: `job:${id}`, needId: `job:${id}:${createHash('sha256').update(text).digest('hex').slice(0, 12)}`, attach: `claude attach ${id}`, text, at, job }]
     } catch { return [] }
   })
+}
+const isJobOf = (job, session) => job.sessionId === session || job.resumeSessionId === session
+export const jobNeedsOf = session => blockedJobs().filter(b => isJobOf(b.job, session)).map(b => b.needId)
+
+// A job in a live chat is left out while the chat works or shows the question itself
+function jobNeeds(live, asking, now) {
+  return blockedJobs()
+    .filter(({ job }) => !live.some(s => isJobOf(job, s.sessionId) && (asking.has(s.sessionId) || !/^(idle|shell)$/.test(s.status))))
+    .map(({ key, needId, attach, text, at, job }) => ({
+      id: needId, person: key, agentId: '', who: 'Background job', session: nick(job.name), kind: 'background',
+      text, context: attach, options: [], descriptions: [], at, answer: 'none',
+      isOther: true, isOffer: false, isOld: now - at > OLD_AFTER, canDismiss: true, place: job.cwd ? { app: '', folder: mask(path.basename(job.cwd)) } : null,
+    }))
 }
 
 const fileOf = p => tallies.get(p.t.file)
@@ -223,7 +234,9 @@ const teamTallies = file => {
 function readOffice(want) {
   const live = liveSessions(), sessions = live.filter(isShown), now = Date.now()
   const chosen = want === 'all' ? sessions : sessions.filter(s => s.sessionId === want)
-  const records = paseoRecords(), people = [], needs = []
+  const records = paseoRecords(), people = [], needs = [], asking = new Set()
+  // Remembered before the dismissed ones go, so a job does not bring a dismissed question back
+  const unanswered = found => { found.forEach(n => asking.add(n.person)); return found.filter(n => !isDismissed(n)) }
   let isScanning = false
   for (const s of chosen) {
     try {
@@ -233,7 +246,7 @@ function readOffice(want) {
       const mine = [leadOf(s, file, chosen.length > 1 ? ` ${chosen.indexOf(s) + 1}` : ''), ...team.here]
       const room = { session: s, record, name: nick(s.name), people: mine }
       const place = record ? null : placeOf(s)
-      const asked = needsOf({ ...room, now }).filter(n => !isDismissed(n)).map(n => ({ ...n, place }))
+      const asked = unanswered(needsOf({ ...room, now })).map(n => ({ ...n, place }))
       // An old reply raises no sign and keeps nobody at a desk
       const fresh = asked.filter(n => !n.isOld)
       for (const p of mine) {
@@ -264,11 +277,11 @@ function readOffice(want) {
     try {
       const file = sessionFile(s.sessionId)
       if (!file) continue
-      const record = records.get(s.sessionId), found = needsOf({ session: s, record, name: nick(s.name), people: [leadOf(s, file, '')], now }).filter(n => !isDismissed(n))
+      const record = records.get(s.sessionId), found = unanswered(needsOf({ session: s, record, name: nick(s.name), people: [leadOf(s, file, '')], now }))
       needs.push(...found.map(n => ({ ...n, place: record ? null : placeOf(s), isOther: !isShown(s), ...(!isShown(s) && { answer: 'none' }) })))
     } catch { /* never break the office */ }
   }
-  needs.push(...blockedJobs(live, now).filter(n => !isDismissed(n)))
+  needs.push(...jobNeeds(live, asking, now).filter(n => !isDismissed(n)))
   const { prs, isReading, isUnread } = pullRequests(chosen)
   const warnings = warningsOf(people, fileOf, now)
   const flagged = new Set([...needs.filter(n => !n.isOld), ...warnings].flatMap(x => x.people || x.person))

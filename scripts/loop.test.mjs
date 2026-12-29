@@ -33,6 +33,12 @@ test('a slow machine goes lighter and comes back once it keeps up', () => {
   assert.deepEqual(seen.changes, [true, false])
 })
 
+test('a 30 Hz display, which gives 15 frames of the 20 asked for, comes back to sharp too', () => {
+  const { seen, pass } = run(20)
+  pass(300, 200); pass(11 * 60, 1000 / 15)
+  assert.deepEqual(seen.changes, [true, false])
+})
+
 test('each return to sharp waits twice as long as the one before', () => {
   const { seen, pass } = run(30)
   pass(300, 90); pass(11 * 60, FINE); pass(300, 90)

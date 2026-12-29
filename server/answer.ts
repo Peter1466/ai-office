@@ -1,7 +1,7 @@
 // @ts-nocheck
 // The only things the panel may send to an agent, each on a click and each checked again against Paseo first.
 import { loadKept, saveKept } from './keep.ts'
-import { officeState } from './office.ts'
+import { jobNeedsOf, officeState } from './office.ts'
 import { clip, mask, plainWords } from './text.ts'
 
 const RUN_CHECKS = "Run this project's checks on the final version and show the output. Don't change anything else."
@@ -9,7 +9,7 @@ const RUN_CHECKS = "Run this project's checks on the final version and show the 
 const QUEUED = { activeTurnBehavior: 'queue' }
 // What was sent is remembered this long, far beyond the life of any question or edit
 const KEPT = 7 * 24 * 60 * 60_000
-const DISMISSED_KEPT = 30 * 24 * 60 * 60_000
+const DISMISSED_KEPT = 365 * 24 * 60 * 60_000
 function pruneOld(map, now, kept = KEPT) {
   for (const [key, at] of map) if (now - at > kept) map.delete(key)
   return map
@@ -99,7 +99,9 @@ export function dismiss({ needId }: { needId: string }): { status: "sent" | "gon
   if (!need) return { status: 'gone' }
   if (!need.canDismiss) return { status: 'refused' }
   const now = Date.now()
-  pruneOld(dismissed, now, DISMISSED_KEPT).set(needId, now)
+  pruneOld(dismissed, now, DISMISSED_KEPT)
+  // Its chat may be a background job, which asks the same once the chat has ended
+  for (const id of [needId, ...jobNeedsOf(need.person)]) dismissed.set(id, now)
   saveKept('dismissed', dismissed)
   return { status: 'sent' }
 }

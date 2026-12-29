@@ -9,7 +9,7 @@ function watchPace() {
     if (gap > 1000) return isLight
     taken += gap; wanted += ask
     if (++frames < WINDOW) return isLight
-    slow = taken > wanted * 1.4 ? slow + 1 : 0; fine = taken <= wanted * 1.25 ? fine + 1 : 0; taken = wanted = frames = 0
+    slow = taken > wanted * 1.4 ? slow + 1 : 0; fine = taken <= wanted * 1.35 ? fine + 1 : 0; taken = wanted = frames = 0
     if (!isLight && slow >= SLOW_WINDOWS) { isLight = true; fine = 0 }
     // Each return to sharp makes the next one wait twice as long, so a weak machine does not keep switching
     else if (isLight && fine >= needed) { isLight = false; slow = 0; needed *= 2 }
