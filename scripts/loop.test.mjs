@@ -64,7 +64,7 @@ test('everyone at their desks: shadows are drawn 10 times a second at most', () 
 
 test('behind another app the display never wakes the office; a timer does, and a click at once', async () => {
   let tick = null, frames = 0, fps = 1
-  const wake = startLoop({ setAnimationLoop: f => { tick = f }, shadowMap: {} }, {}, () => frames++, () => fps, () => {})
+  const { wake } = startLoop({ setAnimationLoop: f => { tick = f }, shadowMap: {} }, {}, () => frames++, () => fps, () => {})
   tick(2000); await null
   assert.deepEqual([frames, tick], [1, null])
   fps = 60; wake(); tick(2100); await null
@@ -88,4 +88,17 @@ test('a page that starts hidden says so at once and draws nothing', () => {
   startLoop({ setAnimationLoop: f => { tick = f }, shadowMap: {} }, {}, () => {}, () => 30, () => {}, isSeen => said.push(isSeen))
   document.hidden = false
   assert.deepEqual([tick, said], [null, [false]])
+})
+
+test('a paused view draws nothing and still says it is seen; hidden says it is not', () => {
+  let tick = null, change; const said = [], was = document.addEventListener
+  document.addEventListener = (_, f) => { change = f }
+  const { setPaused } = startLoop({ setAnimationLoop: f => { tick = f }, shadowMap: {} }, {}, () => {}, () => 30, () => {}, isSeen => said.push(isSeen))
+  setPaused(true)
+  assert.deepEqual([tick, said], [null, [true]])
+  document.hidden = true; change(); document.hidden = false; change()
+  assert.deepEqual([tick, said], [null, [true, false, true]])
+  setPaused(false)
+  assert.equal(typeof tick, 'function'); assert.deepEqual(said, [true, false, true])
+  document.addEventListener = was
 })

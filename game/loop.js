@@ -1,4 +1,4 @@
-// Draws only as often as there is something worth seeing, and not at all while the view is out of sight.
+// Draws only as often as there is something worth seeing, and not at all while the view is out of sight or paused.
 const WINDOW = 60, SLOW_WINDOWS = 3, FINE_WINDOWS = 10
 
 // Says whether to draw lighter: after frames stay behind, until they have kept up for a while again
@@ -20,9 +20,9 @@ function watchPace() {
 // Below this rate the browser is woken by a timer instead of on every refresh of the display
 const RARE = 4
 
-// tell(isSeen) hears when the view is shown or hidden; the answer wakes a resting loop at once
+// tell(isSeen) hears when the view is shown or hidden; wake wakes a resting loop at once, setPaused stops drawing while still seen
 export function startLoop(renderer, canvas, frame, rate, setLighter, tell = () => {}) {
-  let drawnAt = -Infinity, shadowAt = -Infinity, isOnScreen = true, isRunning = null, isLight = false, resting = 0
+  let drawnAt = -Infinity, shadowAt = -Infinity, isOnScreen = true, isSeen = null, isPaused = false, isRunning = null, isLight = false, resting = 0
   const pace = watchPace()
   function tick(ms) {
     const fps = isLight ? Math.min(30, rate(ms)) : rate(ms), gap = ms - drawnAt
@@ -43,15 +43,21 @@ export function startLoop(renderer, canvas, frame, rate, setLighter, tell = () =
     clearTimeout(resting); resting = 0
     if (isRunning) renderer.setAnimationLoop(tick)
   }
-  function check() {
-    const isSeen = isOnScreen && !document.hidden
-    if (isSeen === isRunning) return
+  // Starts or stops the drawing when what it depends on changes
+  function apply() {
+    const isDrawing = isSeen && !isPaused
+    if (isDrawing === isRunning) return
     clearTimeout(resting); resting = 0
-    renderer.setAnimationLoop((isRunning = isSeen) ? tick : null)
-    tell(isSeen)
+    renderer.setAnimationLoop((isRunning = isDrawing) ? tick : null)
   }
+  function check() {
+    const is = isOnScreen && !document.hidden
+    if (is === isSeen) return
+    isSeen = is; apply(); tell(isSeen)
+  }
+  function setPaused(is) { isPaused = is; apply() }
   document.addEventListener('visibilitychange', check)
   new IntersectionObserver(seen => { isOnScreen = seen.at(-1).isIntersecting; check() }).observe(canvas)
   check()
-  return wake
+  return { wake, setPaused }
 }

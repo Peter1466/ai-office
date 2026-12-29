@@ -36,8 +36,18 @@ function announce(d, isSwitch) {
   known = new Set(ids); if (fresh.length) nabil.tell(player.pos, fresh.length > 1 ? `${fresh.length} things need you` : 'Someone needs you')
 }
 
-function render(d) {
-  const isSwitch = d.selected !== office.selected; office.data = d
+// The text around the view: header, panel and card; returns what the wall board shows
+function renderPage(d) {
+  office.data = d
+  const head = writeHeader(d)
+  drawUpdate(d.update); drawPanel()
+  if (office.openId) detail()
+  return head
+}
+
+// Everything drawn in three dimensions
+function renderScene(d, { title, counts }) {
+  const isSwitch = d.selected !== office.selected
   if (isSwitch) { for (const w of [...workers.values()]) w.remove(); office.selected = d.selected }
   const here = new Set(d.people.map(p => p.id))
   for (const w of workers.values()) if (!here.has(w.id)) w.isLeaving = true
@@ -54,13 +64,13 @@ function render(d) {
   plan.forEach((r, i) => { if (r.isRoom) office.room.dress(i, r.name, !here.has(r.lead)) })
   for (const p of d.people) { const w = workers.get(p.id); if (w) { w.isLeaving = false; w.take(p) } else workers.set(p.id, new Worker(p, chairs.get(p.id), !isSwitch)) }
   for (const p of d.people) postSign(workers.get(p.id), p, d)
-  const { title, counts } = writeHeader(d)
-  drawUpdate(d.update); drawPanel(); announce(d, isSwitch)
+  announce(d, isSwitch)
   drawBoard(title, counts, d.prs || [])
   $('#tags').hidden = false
   office.room.outside.park(d.people.length)
-  if (office.openId) detail()
 }
+
+function render(d) { const head = renderPage(d); renderScene(d, head) }
 
 // Who has arrived at the places that react to them
 function arrivals() {
@@ -117,7 +127,7 @@ function setDemo(isOn) {
 }
 onDemo(() => setDemo(true)); $('#demo button').onclick = () => setDemo(false)
 
-wake = startLoop(renderer, renderer.domElement, frame, rate, setLighter, isSeen => parent.postMessage({ isSeen }, '*'))
+;({ wake } = startLoop(renderer, renderer.domElement, frame, rate, setLighter, isSeen => parent.postMessage({ isSeen }, '*')))
 addEventListener('focus', () => { setBehind(false); parent.postMessage({ isFocused: true }, '*') }); addEventListener('blur', () => parent.postMessage({ isFocused: false }, '*'))
 addEventListener('message', e => {
   if (e.source !== parent) return
