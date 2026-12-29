@@ -81,3 +81,11 @@ test('the page says when it is hidden and draws nothing until it is seen again',
   assert.equal(typeof tick, 'function'); assert.deepEqual(said, [true, false, true])
   document.addEventListener = was
 })
+
+test('a page that starts hidden says so at once and draws nothing', () => {
+  let tick = 'untouched'; const said = []
+  document.hidden = true
+  startLoop({ setAnimationLoop: f => { tick = f }, shadowMap: {} }, {}, () => {}, () => 30, () => {}, isSeen => said.push(isSeen))
+  document.hidden = false
+  assert.deepEqual([tick, said], [null, [false]])
+})

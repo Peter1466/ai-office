@@ -9,6 +9,8 @@ To update: `paseo plugin update ai-office`
 - **Codex agents work in the office too,** next to your Claude ones, from Paseo or a terminal. They wear a black hoodie. You see their step, files, checks, pull requests and team.
 - **Codex needs you:** questions, replies and approvals held by Paseo show in the list, and you answer them in the chat. For an approval outside Paseo the office can only say the chat may be waiting.
 - Not for Codex yet: answering from the office, **Ask it to check**, the team workflow, and Windows.
+- **Windows:** the files and checks of Claude chats now show, since Windows paths are read correctly. Every change is tested on macOS and Windows too.
+- **Fixed:** an office that opens out of sight kept reading the logs.
 
 ## 0.3.2
 

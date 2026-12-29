@@ -22,7 +22,7 @@ const RARE = 4
 
 // tell(isSeen) hears when the view is shown or hidden; the answer wakes a resting loop at once
 export function startLoop(renderer, canvas, frame, rate, setLighter, tell = () => {}) {
-  let drawnAt = -Infinity, shadowAt = -Infinity, isOnScreen = true, isRunning = false, isLight = false, resting = 0
+  let drawnAt = -Infinity, shadowAt = -Infinity, isOnScreen = true, isRunning = null, isLight = false, resting = 0
   const pace = watchPace()
   function tick(ms) {
     const fps = isLight ? Math.min(30, rate(ms)) : rate(ms), gap = ms - drawnAt
