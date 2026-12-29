@@ -3,7 +3,7 @@ import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { W, LEFT } from './world.js'
 import { makeSky, HAZE } from './sky.js'
-import { $, office, workers, isStill } from './state.js'
+import { $, office, workers, isStill, isSheet } from './state.js'
 
 export const renderer = new THREE.WebGLRenderer({ canvas: $('#view'), antialias: true, alpha: true })
 renderer.toneMapping = THREE.NeutralToneMapping; renderer.toneMappingExposure = 1.08
@@ -44,12 +44,16 @@ function overview() {
   const room = office.room
   const isTall = camera.aspect < 1, dir = new THREE.Vector3(isTall ? -.5 : -.6, isTall ? 1 : .72, .85).normalize(), mid = new THREE.Vector3((LEFT + W / 2) / 2, .6, room.D / 2), v = new THREE.Vector3(), c = camera.clone()
   // The part of the width hidden behind the panel, which the room is framed beside
-  const covered = innerWidth > 640 && !$('#body').hidden ? ($('#side').offsetWidth + 12) / innerWidth : 0, target = mid.clone()
+  const isUnder = isSheet(), covered = !isUnder && !$('#body').hidden ? ($('#side').offsetWidth + 12) / innerWidth : 0, target = mid.clone()
+  // With the sheet, the office goes in the band it leaves free, under the header too on a phone
+  const high = isUnder && innerWidth <= 640 ? Math.min(.84, 1 - 2 * ($('#head').offsetHeight + 12) / innerHeight) : .84
+  const low = isUnder ? Math.max(-.86, -1 + 2 * ($('#side').offsetHeight + 12) / innerHeight) : -.86
   for (let d = 10; d < 70; d += .5) {
     c.position.copy(mid).addScaledVector(dir, d); c.lookAt(mid)
-    target.set(1, 0, 0).applyQuaternion(c.quaternion).multiplyScalar(covered * d * Math.tan(c.fov * Math.PI / 360) * c.aspect); c.position.add(target); target.add(mid); c.updateMatrixWorld()
+    const reach = d * Math.tan(c.fov * Math.PI / 360), rise = v.set(0, 1, 0).applyQuaternion(c.quaternion).clone()
+    target.set(1, 0, 0).applyQuaternion(c.quaternion).multiplyScalar(covered * reach * c.aspect).addScaledVector(rise, isUnder ? -(high + low) / 2 * reach : 0); c.position.add(target); target.add(mid); c.updateMatrixWorld()
     let fits = true
-    for (const x of [LEFT, W / 2]) for (const y of [0, 2.8]) for (const z of [0, room.D]) { v.set(x, y, z).project(c); if (v.x < -1 || v.x > 1 - 2 * covered || v.y > .84 || v.y < -.86) fits = false }
+    for (const x of [LEFT, W / 2]) for (const y of [0, 2.8]) for (const z of [0, room.D]) { v.set(x, y, z).project(c); if (v.x < -1 || v.x > 1 - 2 * covered || v.y > high || v.y < low) fits = false }
     if (fits) break
   }
   return { target, pos: c.position.clone() }

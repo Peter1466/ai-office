@@ -42,6 +42,20 @@ export function showcase(at) {
   // A second session, so the picture shows who leads whom
   Object.assign(demo.people[8], { lead: true, task: 'Payments page' }); demo.people[0].task = 'Demo shop checkout'
   for (const n of demo.needs) if (!n.isOther) { n.who = demo.people.find(p => p.id === n.person).name; n.session = 'Demo shop' }
+  // One of each thing the panel can show about a question, a chat and a pull request
+  const others = demo.needs.filter(n => n.isOther)
+  Object.assign(demo.needs.find(n => n.kind === 'reply' && !n.isOther), { text: 'Want me to open the pull request as a draft?', isOffer: true, canDismiss: true })
+  others[0].place = { app: 'Terminal', folder: 'docs-site' }
+  Object.assign(others[2], { kind: 'background', who: 'Background job', session: 'Nightly link check', context: 'claude attach 7f3a', answer: 'none', options: [], canDismiss: true, place: { app: '', folder: 'docs-site' } })
+  Object.assign(others.at(-1), { isOld: true, canDismiss: true, at: demo.now - 31 * 3600000 })
+  Object.assign(demo.people[10], { isShellRunning: true, status: 'idle', now: null, blocker: null })
+  Object.assign(demo.people[3], { agentId: '', place: { app: 'GoLand', folder: 'shop' } })
+  demo.needs.find(n => n.person === 'p3').place = { app: 'GoLand', folder: 'shop' }
+  demo.people[2].proof = { state: 'unknown', command: '', checkedAt: 0, editedAt: demo.now }
+  for (const p of demo.prs) if (p.state === 'open' || p.state === 'draft') Object.assign(p, { additions: 24 * (p.number - 100), deletions: 4 * (p.number - 100), changedFiles: p.number - 99 })
+  for (const [i, other] of [[0, 103], [2, 101]]) demo.prs[i].sameFiles = [{ number: other, files: ['src/cart/total.js', 'src/cart/coupon.js'], total: 2 }]
+  // Whoever has a question waits for the answer rather than going off to play
+  for (const p of demo.people) if (demo.needs.some(n => n.person === p.id)) p.status = 'waiting'
   for (const p of demo.prs) p.title = ['Add the checkout page', 'Cart totals', 'Fix the login redirect', 'Faster search', 'New empty states', 'Update the docs', 'Old experiment'][p.number - 101]
   return demo
 }
