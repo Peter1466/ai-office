@@ -27,7 +27,7 @@ export default function contribute(server: PluginServerContext) {
   // Saved with the new chat, so chats that are already open are left alone
   server.addHook("agent.create.before", async ({ request }) => ({ ...request, config: addWorkflow(request.config) }));
   // A handle for asking about approvals even when nobody has opened the office yet
-  server.addHook("agent.permission.before", async (_, { paseo }) => watchPaseo(paseo));
+  server.addHook("agent.turn.before", async (_, { paseo }) => watchPaseo(paseo));
   syncNotify(server.notifications);
   return () => stopNotify();
 }
