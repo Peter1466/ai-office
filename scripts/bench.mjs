@@ -283,7 +283,9 @@ async function checkList(check) {
   await run(`document.querySelector('#find').value = 'zzz'; document.querySelector('#find').dispatchEvent(new Event('input'))`)
   check('nobody matching says so', await run(`document.querySelector('#nobody').textContent.startsWith('Nobody matches')`)); await key('Escape')
   await run(`document.querySelector('[data-id=n7] input').focus()`); await type('vj'); check('typing v in a reply box stays text', await run(`document.querySelector('[data-id=n7] input').value`) === 'vj' && await isListed())
-  await run(`document.activeElement.blur()`)
+  await run(`document.querySelector('#find').value = 'cart'; document.querySelector('[data-id=n7] input').focus()`); await key('Escape')
+  check('Esc in a reply box only leaves the box, filtered or not', await focused() !== 'INPUT' && await run(`document.querySelector('#find').value`) === 'cart')
+  await key('Escape'); await run(`document.activeElement.blur()`)
   // Rows stay put under the pointer and under the focus
   const top = id => run(`document.querySelector('#groups [data-id=${id}]').getBoundingClientRect().top`)
   const longer = () => { const d = listed(); d.people[11].status = 'waiting'; d.needs.push({ ...d.needs[0], id: 'late', person: 'p11', at: d.now - 3600000 }); return d }
@@ -810,6 +812,15 @@ if (mode === 'smoke') {
   for (const [width, height, name] of [[1400, 900, 'wide'], [400, 800, 'narrow']]) { await start(width, height, office(0)); await shot('list-empty-' + name) }
   await start(1400, 900, { ...office(12), sessions: [{ id: 's', name: 'Demo', project: 'demo' }], isHidden: true, people: [], needs: [] }); await shot('list-hidden')
   await start(1400, 900, { ...projects(), people: [], needs: [] }); await shot('list-home')
+  for (const [width, height, name] of [[1400, 900, 'wide'], [400, 800, 'narrow']]) {
+    const tab = () => run(`const t = document.querySelector('#tabs [data-tab=needs]'); if (t.getAttribute('aria-selected') !== 'true') t.click(); __step(10)`)
+    await start(width, height); await tab(); await run(`document.querySelector('#body').scrollTop = 9999; __step(3)`); await shot('ready-' + name)
+    await post({ error: 'the plugin stopped' }); await run('__step(5)'); await shot('stale-' + name)
+    await start(width, height); await run(`document.querySelector('#open-setup').click(); __step(10)`)
+    await post({ setup: { rows: [['claude', 'ok', 'Claude Code', '3 chats open, all read. Version 2.1.358', ''], ['codex', 'off', 'Codex', 'No Codex folder found', ''], ['paseo', 'ok', 'Paseo', 'Answers', ''], ['github', 'problem', 'GitHub', 'gh is not signed in', 'Run gh auth login in a terminal.'], ['office', 'unknown', 'Office', 'The settings file did not answer in time', 'Press Check again.']].map(([id, state, title, found, fix]) => ({ id, state, title, found, fix })) } }); await run('__step(5)'); await shot('setup-' + name)
+    await size(width, height); await open('#virtual'); await run('__step(2)'); await post(projects()); await run('__step(600)'); await tab(); await shot('office-' + name)
+  }
+  await start(1400, 900, office(0)); await run(`document.querySelector('#open-setup').click(); __step(10)`); await post({ setup: { rows: [] } }); await run(`document.querySelector('#tabs [data-tab=needs]').click(); __step(5)`); await shot('list-empty-wide')
   await run(`(() => { const D = Date; window.Date = class extends D { getHours() { return 22 } }; })(); __timers(); __step(3)`); await start(1400, 900); await run(`document.body.classList.add('night')`); await shot('list-night')
 } else if (mode === 'shots') {
   // Colour transitions run on the real clock, so they get a moment to finish

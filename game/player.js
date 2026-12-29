@@ -69,7 +69,7 @@ export function movePlayer(t, dt) {
 addEventListener('keydown', e => {
   const k = keyOf(e)
   // In the reply box Escape only leaves the box; a filter is left before the card is closed
-  if (k === 'escape') return office.isList && clearFilter() ? undefined : e.target.tagName === 'INPUT' ? e.target.blur() : office.openId ? closeCard() : hidePanel()
+  if (k === 'escape') return e.target.tagName === 'INPUT' && e.target.id !== 'find' ? e.target.blur() : office.isList && clearFilter() ? undefined : office.openId ? closeCard() : hidePanel()
   if (/^(SELECT|INPUT|TEXTAREA)$/.test(e.target.tagName) || e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return
   if (k === 'v') return e.repeat ? undefined : chooseView(!office.isList)
   if (office.isList && takeListKey(e, k)) return e.preventDefault()
