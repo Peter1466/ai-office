@@ -37,6 +37,8 @@ jobs:
           fi
       - run: npx tsc --noEmit
       - run: node --test scripts/server.test.mjs scripts/loop.test.mjs
+      - name: It runs and contacts only what the README lists
+        run: node --test scripts/reach.test.mjs
       - name: The office state matches its contract with no Claude data
         run: node scripts/check.mjs
       - run: node scripts/walls.mjs
@@ -67,6 +69,8 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: node --test scripts/server.test.mjs scripts/loop.test.mjs
+      - name: It runs and contacts only what the README lists
+        run: node --test scripts/reach.test.mjs
       - name: The office state matches its contract with no Claude data
         run: node scripts/check.mjs
       - name: The plugin loads its page
