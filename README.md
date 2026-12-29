@@ -105,3 +105,7 @@ On a Mac, if `paseo` is not found, use `/Applications/Paseo.app/Contents/Resourc
 | Nobody in the office | Start a Claude Code chat. Only running sessions show |
 | No pull requests | Run `gh auth status`. Only pull requests your agents opened with `gh pr create` show |
 | Something else | `paseo plugin logs agent-office` |
+
+## License
+
+[MIT](LICENSE)
