@@ -72,6 +72,13 @@ const sessions = (spec, away = []) => {
 const post = data => run(`postMessage(${JSON.stringify(data)}, '*')`), feed = (count, isEmpty) => post(office(count, isEmpty))
 const open = async hash => { await send('Page.navigate', { url: `http://127.0.0.1:${server.address().port}/?${Math.random()}${hash}` }); await sleep(1500) }
 
+// The listing draws the icon, so it has to ship with the plugin
+function checkIcon(check) {
+  const read = name => fs.existsSync(path.join(root, name)) ? fs.readFileSync(path.join(root, name)) : Buffer.alloc(0)
+  const { icon = '' } = JSON.parse(read('paseo-plugin.json')), png = icon ? read(icon) : Buffer.alloc(0)
+  check('the listing has a 256 px icon that ships', png.toString('latin1', 1, 4) === 'PNG' && png.readUInt32BE(16) === 256 && png.readUInt32BE(20) === 256 && JSON.parse(read('package.json')).files.includes(icon))
+}
+
 // The Paseo side runs in Node against stand-ins for the app, so what it registers and sends can be read back
 async function checkClient(check) {
   const stubs = {
@@ -251,7 +258,7 @@ if (mode === 'smoke') {
   await open('#virtual'); await run('__step(2)'); await feed(12); await run('__n.draws = 0; __step(90)'); check('reduced motion draws, but seldom', await run('__n.draws') > 0)
 } else if (mode === 'panel') {
   const check = (label, ok) => { console.log((ok ? 'ok    ' : 'FAIL  ') + label); if (!ok) errors.push(label) }
-  await checkClient(check)
+  checkIcon(check); await checkClient(check)
   const press = async key => { await send('Input.dispatchKeyEvent', { type: 'keyDown', key }); await run('__step(3)'); await send('Input.dispatchKeyEvent', { type: 'keyUp', key }) }
   const on = () => run(`document.querySelector('#tabs [aria-selected=true]')?.dataset.tab || 'closed'`)
   await open('#virtual'); await run('__step(2)')
