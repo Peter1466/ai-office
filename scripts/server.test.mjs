@@ -1489,10 +1489,11 @@ const prompted = text => [event('task_started', {}, 5), codexRow('turn_context',
 
 let threads = 0
 // An open Codex chat: its lock, its log, and a stand-in lsof that names the holder of each lock
-function makeThread(rows, { pid = process.pid, meta = {}, isLogged = true, name } = {}) {
+function makeThread(rows, { pid = process.pid, meta = {}, isLogged = true, name, lockedAt = 120 } = {}) {
   const id = `01c0dex0-0000-7000-8000-${String(++threads).padStart(12, '0')}`, home = process.env.CODEX_HOME
   const lock = path.join(home, 'thread-writer-locks', id + '.lock'), file = path.join(home, 'sessions', '2026', '01', '02', `rollout-2026-01-02T03-04-05-${id}.jsonl`)
   write(lock, '')
+  fs.utimesSync(lock, new Date(ago(lockedAt)), new Date(ago(lockedAt)))
   if (isLogged) write(file, lines([codexRow('session_meta', { id, cwd: '/tmp/demo-codex', source: 'cli', thread_source: 'user', timestamp: ago(30), ...meta }, 30), ...rows]))
   if (name) fs.appendFileSync(path.join(home, 'session_index.jsonl'), lines([{ id, thread_name: name }]))
   fs.appendFileSync(path.join(HOME, 'codex-bin', 'holders'), `p${pid}\nf3\nn${lock}\n`)
@@ -1523,11 +1524,11 @@ test('an open Codex chat is one a live process holds, with a log, started by a p
   // Without nicknames the chat's own title shows as it is
   configure({ ...BASE, nicknames: {} })
   assert.deepEqual(codexPeople(), [])
-  const open = makeThread(prompted('Start'), { name: 'Nightly demo codex chat' })
-  makeThread(prompted('Start'), { pid: 999999999 })
+  const open = makeThread(prompted('Start demo'), { name: 'Nightly demo codex chat' })
+  makeThread(prompted('Start demo'), { pid: 999999999 })
   makeThread([], { isLogged: false })
-  makeThread(prompted('Start'), { meta: { thread_source: 'subagent' } })
-  makeThread(prompted('Start'), { meta: { source: { subagent: 'review' }, thread_source: undefined } })
+  makeThread(prompted('Start demo'), { meta: { thread_source: 'subagent' } })
+  makeThread(prompted('Start demo'), { meta: { source: { subagent: 'review' }, thread_source: undefined } })
   await untilCodex(r => r.people.some(p => p.id === open.id))
   assert.deepEqual(codexPeople().map(p => [p.id, p.task, p.tool]), [[open.id, 'Nightly demo codex chat', 'codex']])
   assert.ok(codexRead().sessions.some(s => s.id === open.id && s.project === 'demo-codex'))
@@ -1537,7 +1538,7 @@ test('an open Codex chat is one a live process holds, with a log, started by a p
 
 test('without lsof a Codex chat shows while its log was written lately', () => withCodex(async () => {
   configure(BASE)
-  const fresh = makeThread(prompted('Start')), quiet = makeThread(prompted('Start')), old = new Date(Date.now() - 20 * MINUTE)
+  const fresh = makeThread(prompted('Start demo')), quiet = makeThread(prompted('Start demo')), old = new Date(Date.now() - 20 * MINUTE)
   fs.utimesSync(quiet.file, old, old)
   await untilCodex(r => r.people.some(p => p.id === fresh.id))
   assert.deepEqual(codexPeople().map(p => p.id), [fresh.id])
@@ -1547,7 +1548,7 @@ test('a Codex log shows its steps once each, its files, its check, its tokens an
   configure(BASE)
   const script = (id, minutes) => codexRow('response_item', { type: 'custom_tool_call', name: 'exec', call_id: id, input: 'invented' }, minutes)
   const scripted = (id, minutes) => codexRow('response_item', { type: 'custom_tool_call_output', call_id: id, output: [] }, minutes)
-  const s = makeThread([...prompted('Fix the sum'), script('c1', 4), changed('e1', '/tmp/demo-codex/sum.go', 4), scripted('c1', 4),
+  const s = makeThread([...prompted('Fix the sum demo'), script('c1', 4), changed('e1', '/tmp/demo-codex/sum.go', 4), scripted('c1', 4),
     script('c2', 3), codexRan('x1', 'go test ./...', 1, 'FAIL demo', 3), scripted('c2', 3), codexRan('x2', 'gh pr create --fill', 0, 'https://github.com/octo/demo-codex/pull/4\n', 2),
     spent(1100, 1000, 800, 100), spent(1100, 1000, 800, 100), script('c3', 0)])
   inPaseo(s)
@@ -1574,12 +1575,13 @@ test('a Codex log shows its steps once each, its files, its check, its tokens an
 
 const codexCall = (name, id, input, minutes = 1) => codexRow('response_item', { type: 'function_call', name, call_id: id, arguments: JSON.stringify(input) }, minutes)
 const codexQuestion = { id: 'door', header: 'Door colour', question: 'Which colour should the door be?', options: [{ label: 'Red', description: 'Warm' }, { label: 'Green', description: 'Calm' }] }
-const asking = () => makeThread([...prompted('Start'), codexCall('request_user_input', 'call-q', { questions: [codexQuestion] })])
+const asking = () => makeThread([...prompted('Start demo'), codexCall('request_user_input', 'call-q', { questions: [codexQuestion] })])
+const personOf = (r, s) => r.people.find(p => p.id === s.id)
 const needFor = (s, check = () => true) => untilCodex(r => r.needs.some(n => n.person === s.id && check(n))).then(r => r.needs.find(n => n.person === s.id))
 
 test('a Codex team is one room, and a teammate whose turn ended reads as done', () => withCodex(async () => {
   configure(BASE)
-  const lead = makeThread([...prompted('Start'), codexCall('spawn_agent', 'sp', { task_name: 'count_tests' }), codexRow('response_item', { type: 'function_call_output', call_id: 'sp', output: '{}' }), codexCall('wait_agent', 'wa', {})])
+  const lead = makeThread([...prompted('Start demo'), codexCall('spawn_agent', 'sp', { task_name: 'count_tests' }), codexRow('response_item', { type: 'function_call_output', call_id: 'sp', output: '{}' }), codexCall('wait_agent', 'wa', {})])
   const spawn = { source: { subagent: { thread_spawn: { parent_thread_id: lead.id, agent_path: '/root/count_tests', agent_nickname: 'Ada', agent_role: null } } }, thread_source: 'subagent', session_id: lead.id }
   const mate = makeThread([event('task_started', {}), codexRow('turn_context', { model: 'gpt-6-astra' }), codexRan('m1', 'go test ./...', 0, 'ok'), changed('m2', '/tmp/demo-codex/mate.go')], { meta: spawn })
   const team = r => r.people.filter(p => p.session === lead.id)
@@ -1631,8 +1633,8 @@ test('a Codex answer goes by header to the exact call, or not at all', () => wit
 test('a Codex call asking to leave the sandbox is only a maybe outside Paseo, and a permission inside it', () => withCodex(async () => {
   configure(BASE)
   const escalated = id => codexRow('response_item', { type: 'custom_tool_call', name: 'exec', call_id: id, input: 'const r = await tools.exec_command({cmd:"npm install left-pad",sandbox_permissions:"require_escalated"});' }, 1)
-  const outside = makeThread([...prompted('Start'), escalated('g1')]), inside = makeThread([...prompted('Start'), escalated('g2')])
-  const plain = makeThread([...prompted('Start'), codexRow('response_item', { type: 'custom_tool_call', name: 'exec', call_id: 'g3', input: 'tools.exec_command({cmd:"ls"})' })])
+  const outside = makeThread([...prompted('Start demo'), escalated('g1')]), inside = makeThread([...prompted('Start demo'), escalated('g2')])
+  const plain = makeThread([...prompted('Start demo'), codexRow('response_item', { type: 'custom_tool_call', name: 'exec', call_id: 'g3', input: 'tools.exec_command({cmd:"ls"})' })])
   inPaseo(inside, { requiresAttention: true, attentionReason: 'permission' })
   const person = (r, s) => r.people.find(p => p.id === s.id)
   const state = await untilCodex(r => [outside, inside, plain].every(s => person(r, s)?.now))
@@ -1654,7 +1656,7 @@ test('a Codex log in a shape not known yet is shown as unreadable, and stays at 
   const newer = makeThread([codexRow('turn_frame', { steps: [] }, 30)])
   const headless = makeThread([], { isLogged: false })
   write(headless.file, lines([{ kind: 'header' }]))
-  const good = makeThread([...prompted('Start'), event('task_complete', {}, 30)]), fresh = makeThread([])
+  const good = makeThread([...prompted('Start demo'), event('task_complete', {}, 30)]), fresh = makeThread([])
   const all = [older, newer, headless, good, fresh], long = new Date(Date.now() - 30 * MINUTE)
   await untilCodex(r => all.every(s => r.people.some(p => p.id === s.id) || r.home.some(h => h.id === s.id)))
   for (const s of all) fs.utimesSync(s.file, long, long)
@@ -1666,7 +1668,7 @@ test('a Codex log in a shape not known yet is shown as unreadable, and stays at 
 
 test('a long wait on a Codex teammate is not a stuck step', () => withCodex(async () => {
   configure(BASE)
-  const s = makeThread([...prompted('Start'), codexCall('wait_agent', 'wa', {}, 30)])
+  const s = makeThread([...prompted('Start demo'), codexCall('wait_agent', 'wa', {}, 30)])
   const person = r => r.people.find(p => p.id === s.id)
   const state = await untilCodex(r => person(r)?.now)
   assert.deepEqual([person(state).now.text, person(state).blocker], ['Waiting for the team', null])
@@ -1674,7 +1676,7 @@ test('a long wait on a Codex teammate is not a stuck step', () => withCodex(asyn
 
 test('the time a Codex question waits is not counted as work', () => withCodex(async () => {
   configure(BASE)
-  const s = makeThread([...prompted('Start'), codexCall('request_user_input', 'call-w', { questions: [codexQuestion] }, 5),
+  const s = makeThread([...prompted('Start demo'), codexCall('request_user_input', 'call-w', { questions: [codexQuestion] }, 5),
     codexRow('response_item', { type: 'function_call_output', call_id: 'call-w', output: '{}' }, 0), spent(10, 8, 0, 2)])
   const person = r => r.people.find(p => p.id === s.id)
   assert.ok(person(await untilCodex(r => person(r)?.tokens?.output === 2)).busyMs < MINUTE)
@@ -1708,7 +1710,7 @@ test('an approval a Codex chat waits on in Paseo comes from the daemon, not from
   const person = (r, s) => r.people.find(p => p.id === s.id), needsFor = (r, s) => r.needs.filter(n => n.person === s.id)
   const open = async (daemon, rows = [escalatedCall('a1')]) => {
     watchPaseo(fakeDaemon(daemon))
-    const s = makeThread([...prompted('Start'), ...rows])
+    const s = makeThread([...prompted('Start demo'), ...rows])
     inPaseo(s)
     await untilCodex(r => person(r, s)?.now)
     return s
@@ -1719,6 +1721,7 @@ test('an approval a Codex chat waits on in Paseo comes from the daemon, not from
     const [need] = needsFor(state, s)
     assert.deepEqual([need.kind, need.tool, need.answer, need.context, need.isOther, need.agentId], ['permission', 'codex', 'none', 'touch /tmp/demo-out', false, 'agent-' + s.id])
     assert.match(need.text, /May I write outside/)
+    assert.deepEqual([person(state, s).now.kind, person(state, s).now.text], ['ask', need.text])
     assert.doesNotMatch(need.text, /SECRETVALUE/)
     assert.deepEqual([person(state, s).status, person(state, s).blocker.kind, person(state, s).isMaybeWaiting], ['waiting', 'you', false])
     for (let i = 0; i < 5; i++) codexRead()
@@ -1746,12 +1749,130 @@ test('an approval a Codex chat waits on in Paseo comes from the daemon, not from
 test('a Codex chat that does not ask the person is never waiting on them', () => withCodex(async () => {
   configure(BASE)
   const context = extra => codexRow('turn_context', { model: 'gpt-6-astra', ...extra }, 2)
-  const auto = makeThread([...prompted('Start'), context({ approvals_reviewer: 'auto_review' }), escalatedCall('b1')])
-  const never = makeThread([...prompted('Start'), context({ approval_policy: 'never' }), escalatedCall('b2')])
-  const asks = makeThread([...prompted('Start'), context({ approvals_reviewer: 'user', approval_policy: 'on-request' }), escalatedCall('b3')])
+  const auto = makeThread([...prompted('Start demo'), context({ approvals_reviewer: 'auto_review' }), escalatedCall('b1')])
+  const never = makeThread([...prompted('Start demo'), context({ approval_policy: 'never' }), escalatedCall('b2')])
+  const asks = makeThread([...prompted('Start demo'), context({ approvals_reviewer: 'user', approval_policy: 'on-request' }), escalatedCall('b3')])
   const state = await untilCodex(r => [auto, never, asks].every(s => r.people.find(p => p.id === s.id)?.now))
   assert.deepEqual([auto, never, asks].map(s => state.people.find(p => p.id === s.id).isMaybeWaiting), [false, false, true])
 }))
+
+test('a Codex chat is named by Paseo, else by Codex, else by what was first typed', () => withCodex(async () => {
+  configure({ ...BASE, nicknames: {}, show: [] })
+  const injected = codexRow('response_item', { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Invented house rules' }] }, 6)
+  const typed = text => [injected, ...prompted(text)]
+  const held = makeThread(typed('Fix the demo door'), { name: 'Index title' })
+  inPaseo(held, { title: 'Door approval' })
+  const indexed = makeThread(typed('Fix the demo window'), { name: 'Window title' })
+  const bare = makeThread(typed('<environment_context>\n\nPaint the demo roof API_KEY=abcd1234SECRETVALUE ' + 'x'.repeat(80) + '\nand then rest'))
+  const empty = makeThread([injected])
+  const all = [held, indexed, bare, empty]
+  const state = await untilCodex(r => all.every(s => r.sessions.some(x => x.id === s.id)))
+  const [a, b, c, d] = all.map(s => state.sessions.find(x => x.id === s.id).name)
+  assert.deepEqual([a, b, d], ['Door approval', 'Window title', 'demo-codex'])
+  assert.match(c, /^Paint the demo roof .*…$/)
+  assert.ok(c.length <= 60 && !c.includes('SECRETVALUE'), c)
+  assert.equal(state.people.find(p => p.id === held.id).task, 'Door approval')
+}))
+
+test('a Codex chat that cannot be read is left out, and nothing else is', () => withCodex(async () => {
+  configure({ ...BASE, show: [] })
+  const claude = makeSession([asked('Start'), said('Done.')])
+  const odd = makeThread([], { meta: { cwd: 5 } }), good = makeThread(prompted('Start demo')), bad = makeThread(prompted('Start demo'))
+  const has = (r, s) => r.sessions.some(x => x.id === s.id)
+  await untilCodex(r => [odd, good, bad].every(s => has(r, s)))
+  assert.ok(has(codexRead(), odd))
+  const warned = [], warn = console.warn
+  console.warn = text => warned.push(text)
+  try {
+    bad.add(...prompted('More demo'))
+    fs.chmodSync(bad.file, 0)
+    const state = codexRead()
+    codexRead()
+    assert.deepEqual([claude, odd, good, bad].map(s => has(state, s)), [true, true, true, false])
+    assert.equal(warned.length, 1)
+  } finally { console.warn = warn; fs.chmodSync(bad.file, 0o600) }
+}))
+
+test('a long Codex turn begun before the part read is still busy, with its model', () => withCodex(async () => {
+  configure(BASE)
+  const filler = Array.from({ length: 40 }, () => codexRow('response_item', { type: 'reasoning', text: 'x'.repeat(64 * 1024) }, 2))
+  const note = ended({ type: 'AgentMessage', content: [{ type: 'Text', text: 'Shall I go on?' }], phase: 'commentary' }, 1)
+  const busy = makeThread([...prompted('Start demo'), ...filler, note])
+  const over = makeThread([...prompted('Start demo'), ...filler.slice(0, 20), codexRow('response_item', { type: 'reasoning', text: 'x'.repeat(1100 * 1024) }, 2), event('task_complete', {}, 1)])
+  await untilCodex(r => [busy, over].every(s => r.people.some(p => p.id === s.id)))
+  const state = codexRead()
+  const [a, b] = [busy, over].map(s => personOf(state, s))
+  assert.deepEqual([a.status, a.name.split(' · ')[1], state.needs.find(n => n.person === busy.id)], ['thinking', 'GPT-6 Astra', undefined])
+  assert.deepEqual([b.status, !!b.isUnreadable, b.name.split(' · ')[1]], ['idle', false, 'GPT-6 Astra'])
+}))
+
+test('a turn a Codex chat was killed in is over once it is opened again', () => withCodex(async () => {
+  configure(BASE)
+  const s = makeThread([...prompted('Start demo'), escalatedCall('exec-1', 5)], { lockedAt: 1 })
+  inPaseo(s)
+  await untilCodex(r => r.people.some(p => p.id === s.id))
+  const p = personOf(codexRead(), s)
+  assert.deepEqual([p.status, p.now, codexRead().needs.some(n => n.person === s.id)], ['idle', null, false])
+}))
+
+test('a stopped lsof takes no Codex chat away', () => withCodex(async () => {
+  configure(BASE)
+  const first = makeThread(prompted('Start demo'))
+  await untilCodex(r => r.people.some(p => p.id === first.id))
+  const log = path.join(HOME, 'codex-bin', 'killed')
+  write(path.join(HOME, 'codex-bin', 'lsof'), `#!/bin/sh\necho x >> '${log}'\nkill -9 $$\n`)
+  makeThread(prompted('Start demo'))
+  codexRead()
+  for (let i = 0; i < 500 && !fs.existsSync(log); i++) await sleep(20)
+  await sleep(300)
+  assert.ok(codexPeople().some(p => p.id === first.id))
+}))
+
+test('a lock nobody holds does not have the logs listed', () => withCodex(async () => {
+  configure(BASE)
+  makeThread([], { pid: 999999999, isLogged: false })
+  const list = fs.readdirSync, now = Date.now
+  let listed = 0
+  fs.readdirSync = (folder, ...rest) => { if (String(folder) === path.join(process.env.CODEX_HOME, 'sessions')) listed++; return list(folder, ...rest) }
+  Date.now = () => now() + 5000
+  try {
+    for (let i = 0; i < 3; i++) { codexRead(); await sleep(100) }
+  } finally { fs.readdirSync = list; Date.now = now }
+  assert.equal(listed, 0)
+}))
+
+test('parallel Codex commands are counted as time once, and a wait for an answer not at all', async () => {
+  const { newTally, scanFile } = await load('scan.ts')
+  assert.ok(newTally)
+  const file = path.join(HOME, 'rollout-parallel.jsonl')
+  const context = codexRow('turn_context', { model: 'gpt-6-astra' }, 30)
+  const run = id => ({ ...codexRan(id, 'ls', 0, '', 20), payload: { ...codexRan(id, 'ls', 0, '', 20).payload, started_at_ms: Date.now() - 29 * MINUTE } })
+  const first = run('p1'), second = { ...run('p2'), timestamp: first.timestamp }
+  write(file, lines([context, first, second]))
+  const busy = (await scanFile(file, false)).busy
+  assert.ok(Math.abs(busy - 10 * MINUTE) < 5000, String(busy))
+  fs.appendFileSync(file, lines([codexCall('request_user_input', 'q1', { questions: [codexQuestion] }, 19)]))
+  const asking = (await scanFile(file, false)).busy
+  fs.appendFileSync(file, lines([codexRow('response_item', { type: 'function_call_output', call_id: 'q1', output: 'Red' }, 2), spent(10, 10, 0, 1)]))
+  const answered = (await scanFile(file, false)).busy
+  assert.ok(answered - asking < MINUTE * 2, String(answered - asking))
+})
+
+test('a patch that mentions leaving the sandbox does not ask to', () => withCodex(async () => {
+  configure(BASE)
+  const patch = codexRow('response_item', { type: 'custom_tool_call', name: 'apply_patch', call_id: 'a1', input: '+ sandbox_permissions:"require_escalated"' }, 1)
+  const script = codexRow('response_item', { type: 'custom_tool_call', name: 'exec', call_id: 'e1', input: 'tools.apply_patch("+ sandbox_permissions:\\"require_escalated\\"");' }, 1)
+  const made = [makeThread([...prompted('Start demo'), patch]), makeThread([...prompted('Start demo'), script])]
+  await untilCodex(r => made.every(s => r.people.some(p => p.id === s.id)))
+  assert.deepEqual(made.map(s => !!personOf(codexRead(), s).isMaybeWaiting), [false, false])
+}))
+
+test('a project folder name is masked like any other text', () => {
+  configure({ ...BASE, show: [] })
+  const s = makeSession([asked('Start'), said('Done.')], { cwd: '/tmp/token=abcd1234SECRETVALUE' })
+  assert.ok(!JSON.stringify(officeState('all')).includes('SECRETVALUE'))
+  assert.ok(officeState(s.id).sessions.some(x => x.id === s.id))
+})
 
 test('a send that may have arrived is not offered again', async () => {
   configure(BASE)
