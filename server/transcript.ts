@@ -53,6 +53,8 @@ export class Transcript {
     this.last = null; this.model = ''; this.tools = 0
     // said is the latest text of this turn; ask is a question from an earlier turn that nobody answered
     this.said = null; this.ask = null; this.isEnded = false; this.lastAt = 0
+    // The last finished answer, which only the person's next message ends
+    this.final = null
     // Codex logs no busy flag, so its turns are followed here
     this.isBusy = false; this.isDone = false; this.rowAt = 0
     this.isUnderstood = false; this.strangeRows = 0
@@ -119,7 +121,7 @@ export class Transcript {
   }
   // A new prompt ends the turn before it: what was asked there stays open until the person writes
   startTurn(isFromUser) {
-    if (isFromUser) this.ask = null
+    if (isFromUser) this.ask = this.final = null
     else if (this.said && findQuestion(this.said.text)) this.ask = this.said
     this.said = null; this.isEnded = false
   }
@@ -145,6 +147,7 @@ export class Transcript {
         else if (b.type === 'text' && b.text.trim()) {
           this.note({ kind: 'say', text: clip(mask(plainWords(b.text)), 400), at })
           this.said = { text: b.text, at }; this.isEnded = row.message.stop_reason === 'end_turn'
+          if (this.isEnded) this.final = this.said
         }
       }
     } else if (row.type === 'user') {

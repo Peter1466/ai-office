@@ -2635,3 +2635,75 @@ test('a pull request GitHub stops answering about is kept, and marked old', need
     assert.deepEqual([kept.number, kept.isStale, kept.readAt], [1, true, first.readAt])
   })
 })
+
+const QUESTIONLESS = 'Let me know which option you prefer.'
+const notification = () => ({ type: 'user', timestamp: ago(2), origin: { kind: 'task-notification' }, promptSource: 'system', message: { role: 'user', content: '<task-notification>done</task-notification>' } })
+const readReady = s => officeRpc.output.parse(officeState('all')).ready.filter(r => r.person === s.id)
+// An answer is listed only once the whole log has been read
+async function untilRead(s) {
+  await until(s, r => r.people.filter(p => p.id === s.id).every(p => p.tokens))
+  return readReady(s)
+}
+
+test('a finished answer is ready to look at until you write again, and never counted', async () => {
+  configure(BASE)
+  const before = countNeeds().needs, s = makeSession([asked('Start'), said(`**Done.** ${QUESTIONLESS}`, { ago: 5 })])
+  const [ready] = await untilRead(s)
+  assert.deepEqual([ready?.text, ready?.who.startsWith('Lead'), ready?.session, ready?.isOld, ready?.tool], [`Done. ${QUESTIONLESS}`, true, 'Demo', false, 'claude'])
+  assert.equal(ready.id, `${s.id}:${ready.at}`)
+  assert.equal(countNeeds().needs, before)
+  assert.match(officeSummary(s.id).text, /Ready to look at \(1\)\n- Lead/)
+  s.add(notification())
+  assert.equal(readReady(s)[0]?.id, ready.id, 'a notification is not you')
+  s.add(asked('The second one', { ago: 1 }))
+  assert.deepEqual(readReady(s), [])
+  s.add(said('Took the second.', { ago: 0 }))
+  assert.equal((await untilRead(s))[0]?.text, 'Took the second.')
+})
+
+test('an answer marked as looked at stays away after a reload', async () => {
+  configure(BASE)
+  const s = makeSession([asked('Start'), said(QUESTIONLESS)])
+  const [ready] = await untilRead(s)
+  assert.equal(dismiss({ needId: ready.id }).status, 'sent')
+  assert.deepEqual(readReady(s), [])
+  assert.equal(dismiss({ needId: ready.id }).status, 'gone')
+  const later = await import(pathToFileURL(path.join(SERVER, 'answer.ts')).href + '?ready')
+  assert.equal(later.isDismissed(ready), true)
+})
+
+test('a dismissed reply does not come back as ready, and a day-old answer is old', async () => {
+  configure(BASE)
+  const s = replyAsked('Should I open the pull request?'), old = makeSession([asked('Start', { ago: 26 * 60 }), said(QUESTIONLESS, { ago: 25 * 60 })])
+  const gone = makeSession([asked('Start', { ago: 9 * 24 * 60 }), said(QUESTIONLESS, { ago: 8 * 24 * 60 })])
+  assert.deepEqual(await untilRead(s), [], 'a need is not also ready')
+  assert.equal(dismiss({ needId: needOf(s.id).id }).status, 'sent')
+  assert.deepEqual(readReady(s), [])
+  assert.deepEqual((await untilRead(old)).map(r => r.isOld), [true])
+  assert.deepEqual(await untilRead(gone), [])
+})
+
+test('nothing is ready while work goes on, a need is open, or Paseo says you saw it', async () => {
+  configure(BASE)
+  const answered = () => [asked('Start'), said(QUESTIONLESS)]
+  const team = makeSession(answered(), { team: { busy: { rows: [called('rd1', 'Read', { file_path: '/tmp/demo/a' })] } } })
+  const shell = makeSession(answered(), { status: 'shell' }), held = makeSession(answered(), { status: 'waiting' })
+  const busy = makeSession(answered(), { status: 'busy' }), doubted = makeSession(answered(), { status: 'compacting' })
+  const background = makeSession([asked('Start'), ...inBackground('bg-ready'), said(QUESTIONLESS)])
+  const pending = makeSession([...answered(), called('rd2', 'Read', { file_path: '/tmp/demo/a' })])
+  const seen = makeSession(answered()), unseen = makeSession(answered()), job = makeSession(answered())
+  inPaseo(seen, { requiresAttention: false })
+  inPaseo(unseen, { requiresAttention: true, attentionReason: 'finished' })
+  const state = path.join(process.env.CLAUDE_CONFIG_DIR, 'jobs', 'readyjob', 'state.json')
+  write(state, JSON.stringify({ state: 'blocked', needs: 'Which one?', sessionId: job.id, updatedAt: ago(5) }))
+  try {
+    assert.equal((await untilRead(unseen)).length, 1)
+    for (const [why, s] of Object.entries({ team, shell, held, busy, doubted, pending, background, seen, job })) assert.deepEqual(await untilRead(s), [], why)
+  } finally { fs.rmSync(path.dirname(state), { recursive: true }) }
+})
+
+test('an answer whose whole log is not read yet is not listed', () => {
+  configure(BASE)
+  const s = makeSession([asked('Start'), said(QUESTIONLESS)])
+  assert.deepEqual(readReady(s), [])
+})

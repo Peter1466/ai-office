@@ -126,11 +126,12 @@ export function askFix({ url }, paseo) {
   })
 }
 
-// Clears a need from the list; a newer question has its own id, so it shows again
+// Clears a need, or marks an answer as looked at; a newer one has its own id, so it shows again
 export function dismiss({ needId }: { needId: string }): { status: "sent" | "gone" | "refused" } {
-  const need = officeState('all').needs.find(n => n.id === needId)
+  const state = officeState('all'), ready = state.ready.find(r => r.id === needId)
+  const need = ready || state.needs.find(n => n.id === needId)
   if (!need) return { status: 'gone' }
-  if (!need.canDismiss) return { status: 'refused' }
+  if (!ready && !need.canDismiss) return { status: 'refused' }
   const now = Date.now()
   pruneOld(dismissed, now, DISMISSED_KEPT)
   // Its chat may be a background job, which asks the same once the chat has ended

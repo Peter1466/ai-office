@@ -18,7 +18,7 @@ import { canSetNotify, isShownName, isStandingTeam, nicknameOf, settings } from 
 import { writeSummary } from './summary.ts'
 import { newVersion } from './update.ts'
 import { follow, Transcript } from './transcript.ts'
-import { base, clip, mask } from './text.ts'
+import { base, clip, mask, plainWords } from './text.ts'
 
 export { describeTool } from './describe.ts'
 export { readPr } from './github.ts'
@@ -27,6 +27,8 @@ export { isPrCreate } from './scan.ts'
 const PASEO = process.env.PASEO_HOME || path.join(os.homedir(), '.paseo')
 const STAYS_AFTER_DONE = 3 * 60_000
 const QUIET_MEANS_GONE = 15 * 60_000
+// An answer nobody looked at is listed this long
+const READY_KEPT = 7 * OLD_AFTER
 // A call nobody answered for this long was lost with its agent, unless the session is waiting on the person
 const CALL_IS_LOST = 3 * 60 * 60_000
 // The roles this repo ships in .claude/agents
@@ -169,6 +171,15 @@ function teamOf(s, file, isWaiting) {
   return { here }
 }
 
+// A finished turn with nothing left running, that raised no need and that nobody has looked at
+function readyOf(p, { record, name, isAsking, now }) {
+  const final = p.t.final, id = `${p.id}:${final?.at}`
+  const isDone = p.lead && p.status === 'idle' && !p.t.current() && !p.isShellRunning && !p.blocker && !p.doubt && fileOf(p)?.isRead
+  // Paseo clears its own mark once the chat has been seen
+  if (!isDone || !final || isAsking || record?.requiresAttention === false || now - final.at > READY_KEPT || isDismissed({ id })) return []
+  return [{ id, person: p.id, tool: p.tool, agentId: p.agentId, who: p.name, session: name, text: clip(mask(plainWords(final.text)), 300), at: final.at, isOld: now - final.at > OLD_AFTER, place: p.place }]
+}
+
 // Paseo keeps one record per agent; the newest one that resumed a session speaks for it
 function paseoRecords() {
   const root = path.join(PASEO, 'agents'), bySession = new Map()
@@ -233,11 +244,15 @@ export const jobNeedsOf = session => blockedJobs().filter(b => isJobOf(b.job, se
 function jobNeeds(live, asking, now) {
   return blockedJobs()
     .filter(({ job }) => !live.some(s => isJobOf(job, s.sessionId) && (asking.has(s.sessionId) || !/^(idle|shell)$/.test(s.status))))
-    .map(({ key, needId, attach, text, at, job }) => ({
+    .map(({ key, needId, attach, text, at, job }) => {
+      // Its chat has raised a need, so it is not merely ready to look at
+      for (const s of live) if (isJobOf(job, s.sessionId)) asking.add(s.sessionId)
+      return {
       id: needId, person: key, agentId: '', who: 'Background job', session: nick(job.name), kind: 'background',
       text, context: attach, options: [], descriptions: [], at, answer: 'none',
       isOther: true, isOffer: false, isOld: now - at > OLD_AFTER, canDismiss: true, place: job.cwd ? { app: '', folder: mask(path.basename(job.cwd)) } : null,
-    }))
+      }
+    })
 }
 
 // What Paseo holds matters only while a Codex step is unfinished; nothing back means it has not said
@@ -261,7 +276,7 @@ const teamTallies = (s, file) => {
 function readOffice(want, isCounting = false) {
   const records = paseoRecords(), live = liveSessions(records), sessions = live.filter(isShown), now = Date.now()
   const chosen = want === 'all' ? sessions : sessions.filter(s => s.sessionId === want)
-  const people = [], needs = [], asking = new Set()
+  const people = [], needs = [], asking = new Set(), rooms = []
   // Remembered before the dismissed ones go, so a job does not bring a dismissed question back
   const unanswered = found => { found.forEach(n => asking.add(n.person)); return found.filter(n => !isDismissed(n)) }
   let isScanning = false
@@ -319,6 +334,7 @@ function readOffice(want, isCounting = false) {
       // Its files are read in the background, for the pull requests it opened
       isScanning ||= !isCounting && !openedBy(s.sessionId, file, crewFiles(s)).isRead
       people.push(...mine); needs.push(...asked.map(n => ({ ...n, isOther: false })))
+      rooms.push({ lead: mine[0], record, name: room.name })
     // One unreadable session must not empty the office
     } catch (error) { warnOnce(s.sessionId, 'a chat could not be read', error); addUnread('failed') }
   }
@@ -347,6 +363,8 @@ function readOffice(want, isCounting = false) {
     else seated.push({ ...other.person, ...(!roster.fresh && { doubt: 'paseo' }) })
   }
   needs.push(...jobNeeds(live, asking, now).filter(n => !isDismissed(n)))
+  // Last, when every need of this reading is known
+  const ready = rooms.flatMap(({ lead, record, name }) => readyOf(lead, { record, name, isAsking: asking.has(lead.id), now })).sort((a, b) => b.at - a.at)
   // A count is asked all day long, so it never reaches GitHub
   const { prs, isReading, isUnread } = isCounting ? { prs: [], isReading: false, isUnread: false } : pullRequests(chosen, records)
   const warnings = warningsOf(people, fileOf, now)
@@ -357,7 +375,7 @@ function readOffice(want, isCounting = false) {
   const listed = others.filter(o => o.isListed)
   const isOwn = n => n.person === want || n.person.startsWith(want + ':')
   const state = {
-    now, selected: want, left: home.length, home,
+    now, selected: want, left: home.length, home, ready,
     // Alive but left out by the "show" setting, which must not read as ended
     isHidden: want === 'all' ? !sessions.length && !listed.length && live.length + others.length > 0
       : !chosen.length && (live.some(s => s.sessionId === want) || others.some(o => !o.isListed && OTHER + o.agent.id === want)), prs, update: isCounting ? null : newVersion(), alerts: { isOn: settings().notify, canChange: canSetNotify() },
