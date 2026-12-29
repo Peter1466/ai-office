@@ -13,7 +13,7 @@ The office reads the Claude Code session files in `~/.claude`, the Codex ones in
 - Paseo 0.22.4 or newer.
 - Claude Code or Codex, signed in. Both work side by side.
 - For the pull request list: the GitHub CLI (`gh`), signed in. Everything else works without it.
-- Tested on macOS only. Linux and Windows have not been tried.
+- Used on macOS. The tests also pass on Windows and Linux, but nobody has used it there yet.
 
 Settings are optional and live in `~/.config/agent-office/settings.json`. You can limit which sessions show, give chats short names, name your production and staging databases, and add your own scripts that count as a check. These are off until you turn them on:
 

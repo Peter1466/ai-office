@@ -41,7 +41,7 @@ Then:
 2. Under **Plugin source**, enter `git:Peter1466/ai-office` and choose **Install plugin**.
 3. Open a Claude or Codex chat in Paseo and click **Office** above the message box.
 
-Built and tested on macOS. It has not been tried on Linux or Windows yet.
+Built and used on macOS. Every change also runs its tests on Windows and Linux, but nobody has used the office there yet.
 
 Plugins are trusted code: they run with your user's access. Read the code first if you want to; it is small.
 

@@ -18,7 +18,7 @@ On macOS, if `paseo` is not found but the app is installed, use `/Applications/P
 
 If Paseo is older than 0.22.4, ask to update it: `brew upgrade --cask --greedy paseo` if Homebrew installed it, otherwise https://paseo.sh/download. Then the user reopens Paseo.
 
-On Windows or Linux, first tell the user that the office has not been tried there yet.
+On Windows or Linux, first tell the user that the tests pass there, but nobody has used the office there yet.
 
 ## 2. Install Paseo, if it is missing
 
