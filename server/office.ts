@@ -9,9 +9,10 @@ import { CLAUDE, listCrew, liveSessions as claudeSessions, readJson, sessionFile
 import { liveSessions as codexSessions } from './codex.ts'
 import { blockerOf, isHeld, needsOf, warningsOf, OLD_AFTER } from './attention.ts'
 import { fixOf, isSettled, isUnreadable, prState, sameFilesOf } from './github.ts'
-import { isOtherProvider, listOthers, makeOther, OTHER, titleOf } from './others.ts'
+import { listOthers, makeOther, OTHER, titleOf } from './others.ts'
 import { readRoster } from './roster.ts'
 import { filesOf, proofOf } from './proof.ts'
+import { view } from './keep.ts'
 import { placeOf } from './place.ts'
 import { isAwaiting, openedBy, tallies } from './scan.ts'
 import { canSetNotify, isShownName, isStandingTeam, nicknameOf, settings } from './settings.ts'
@@ -65,7 +66,7 @@ function modelName(id = '', isShort = false) {
 }
 
 // A Codex chat was named after its folder before it had a title, and a "show" setting may still say the folder
-const isShown = s => isShownName(s.name) || (s.tool === 'codex' && !!s.cwd && isShownName(base(s.cwd)))
+export const isShown = s => isShownName(s.name) || (s.tool === 'codex' && !!s.cwd && isShownName(base(s.cwd)))
 const nick = name => { const n = String(name ?? '').trim(); return mask(nicknameOf(n) || n) || 'Untitled session' }
 
 const warned = new Set()
@@ -90,6 +91,16 @@ function codexChats(records) {
 }
 // Both tools' open chats, oldest first; a Codex one is busy while its log has an unfinished turn
 const liveSessions = (records = new Map()) => [...claudeSessions(), ...codexChats(records)].sort((a, b) => (a.startedAt || 0) - (b.startedAt || 0))
+// Every open chat, and whether its log can be read, for Check setup
+export const listChats = () => liveSessions(paseoRecords())
+export function checkChat(s) {
+  try {
+    if (s.error) return 'unreadable'
+    const file = logOf(s)
+    if (!file) return s.promptedAt ? 'unreadable' : 'unasked'
+    return follow(file, false).isUnreadable ? 'unreadable' : 'read'
+  } catch { return 'unreadable' }
+}
 const logOf = s => s.tool === 'codex' ? s.file : sessionFile(s.sessionId)
 const crewFiles = s => (s.crew || []).map(c => c.jsonl)
 // Codex marks no teammate as finished, so its log says when its turn ended
@@ -273,18 +284,22 @@ const teamTallies = (s, file) => {
 }
 
 // The reading, and whether the first pass over the logs or GitHub is still under way
-function readOffice(want, isCounting = false) {
+function readOffice(asked, isCounting = false) {
   const records = paseoRecords(), live = liveSessions(records), sessions = live.filter(isShown), now = Date.now()
+  const roster = readRoster(now)
+  const agents = listOthers(roster.listed?.agents || [], live).map(agent => {
+    const raw = titleOf(agent)
+    return { agent, task: nick(raw), isListed: isShownName(raw) }
+  })
+  // Nothing asked means the chat kept last, while it is still listed; decided on every reading, as some show up late
+  const kept = view.get('session')
+  const want = asked || (sessions.some(s => s.sessionId === kept) || agents.some(o => o.isListed && OTHER + o.agent.id === kept) ? kept : 'all')
+  const others = agents.map(o => ({ ...o, isHere: o.isListed && (want === 'all' || want === OTHER + o.agent.id) }))
   const chosen = want === 'all' ? sessions : sessions.filter(s => s.sessionId === want)
   const people = [], needs = [], asking = new Set(), rooms = []
   // Remembered before the dismissed ones go, so a job does not bring a dismissed question back
   const unanswered = found => { found.forEach(n => asking.add(n.person)); return found.filter(n => !isDismissed(n)) }
   let isScanning = false
-  const roster = readRoster(now)
-  const others = listOthers(roster.listed?.agents || [], live).map(agent => {
-    const raw = titleOf(agent), isListed = isShownName(raw)
-    return { agent, task: nick(raw), isListed, isHere: isListed && (want === 'all' || want === OTHER + agent.id) }
-  })
   const seats = chosen.length + others.filter(o => o.isHere).length
   const numberOf = i => seats > 1 ? ` ${i + 1}` : ''
   for (const s of chosen) {
@@ -375,7 +390,7 @@ function readOffice(want, isCounting = false) {
   const listed = others.filter(o => o.isListed)
   const isOwn = n => n.person === want || n.person.startsWith(want + ':')
   const state = {
-    now, selected: want, left: home.length, home, ready,
+    now, selected: want, isList: !!view.get('isList'), left: home.length, home, ready,
     // Alive but left out by the "show" setting, which must not read as ended
     isHidden: want === 'all' ? !sessions.length && !listed.length && live.length + others.length > 0
       : !chosen.length && (live.some(s => s.sessionId === want) || others.some(o => !o.isListed && OTHER + o.agent.id === want)), prs, update: isCounting ? null : newVersion(), alerts: { isOn: settings().notify, canChange: canSetNotify() },
@@ -405,19 +420,4 @@ export const countNeeds = () => ({ needs: readOffice('all', true).state.needs.fi
 export const officeSummary = session => {
   const { state, isReading, isUnread } = readOffice(session || 'all')
   return { text: writeSummary(state, { isReading, isUnread }) }
-}
-
-// Paseo stores the session behind each of its agents in the agent's own record; one with no log here goes by its agent
-export function sessionOfAgent(agentId) {
-  if (!/^[\w-]+$/.test(agentId)) return ''
-  const root = path.join(PASEO, 'agents')
-  try {
-    for (const p of fs.readdirSync(root)) {
-      const f = path.join(root, p, agentId + '.json')
-      if (!fs.existsSync(f)) continue
-      const { provider, persistence } = JSON.parse(fs.readFileSync(f, 'utf8')), id = persistence?.sessionId || ''
-      return !isOtherProvider(provider) || liveSessions().some(s => s.sessionId === id) ? id : OTHER + agentId
-    }
-  } catch { /* record is being rewritten */ }
-  return ''
 }

@@ -3,9 +3,11 @@ import { answer, askCheck, askFix, dismiss } from "./server/answer";
 import { noteWatched } from "./server/github";
 import { setAlerts, stopNotify, syncNotify } from "./server/notify";
 import { countNeeds, officeState, officeSummary } from "./server/office";
+import { rememberView } from "./server/keep";
 import { watchPaseo } from "./server/roster";
+import { readSetup } from "./server/setup";
 import { addWorkflow } from "./server/workflow";
-import { answerRpc, askCheckRpc, askFixRpc, countRpc, dismissRpc, officeRpc, setAlertsRpc, summaryRpc } from "./shared/office";
+import { answerRpc, askCheckRpc, askFixRpc, countRpc, dismissRpc, officeRpc, rememberRpc, setAlertsRpc, setupRpc, summaryRpc } from "./shared/office";
 
 export default function contribute(server: PluginServerContext) {
   server.handle(officeRpc, async ({ session, isPanel }, { paseo }) => {
@@ -13,7 +15,7 @@ export default function contribute(server: PluginServerContext) {
     if (isPanel) noteWatched();
     // Picks up the notify setting without a reload
     syncNotify(server.notifications);
-    return officeState(session || "all");
+    return officeState(session);
   });
   server.handle(countRpc, async (_, { paseo }) => {
     watchPaseo(paseo);
@@ -26,6 +28,8 @@ export default function contribute(server: PluginServerContext) {
   server.handle(setAlertsRpc, async (input) => setAlerts(input, server.notifications));
   server.handle(dismissRpc, async (input) => dismiss(input));
   server.handle(summaryRpc, async ({ session }) => officeSummary(session));
+  server.handle(rememberRpc, async (input) => rememberView(input));
+  server.handle(setupRpc, async (_, { paseo }) => readSetup(paseo));
   // Saved with the new chat, so chats that are already open are left alone
   server.addHook("agent.create.before", async ({ request }) => ({ ...request, config: addWorkflow(request.config) }));
   // A handle for asking about approvals even when nobody has opened the office yet

@@ -15,11 +15,24 @@ const DEFAULTS = schema.parse({})
 // A file that cannot be understood may have said not to look for updates
 const UNREADABLE = { ...DEFAULTS, checkUpdates: false }
 
+function readRaw() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8'))
+    return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : null
+  } catch { return null }
+}
+// For Check setup: whether the file is there and understood
+export function readSettingsState() {
+  if (!fs.existsSync(SETTINGS_FILE)) return 'none'
+  const raw = readRaw()
+  if (!raw) return 'invalid'
+  return Object.entries(schema.shape).every(([name, field]) => field.safeParse(raw[name]).success) ? 'ok' : 'partial'
+}
+
 // Each field stands on its own, so one typo does not drop the rest
 function readSettings() {
-  let raw
-  try { raw = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')) } catch { return UNREADABLE }
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return UNREADABLE
+  const raw = readRaw()
+  if (!raw) return UNREADABLE
   const fields = Object.entries(schema.shape).map(([name, field]) => [name, field.safeParse(raw[name])])
   const values = Object.fromEntries(fields.map(([name, r]) => [name, r.success ? r.data : DEFAULTS[name]]))
   return fields.every(([, r]) => r.success) ? values : { ...values, checkUpdates: false }

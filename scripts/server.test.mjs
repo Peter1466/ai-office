@@ -2146,7 +2146,6 @@ test('the count is the badge of the panel, and asks neither GitHub nor the updat
 })
 
 const { watchPaseo, readRoster } = await load('roster.ts')
-const { sessionOfAgent } = await load('office.ts')
 const inRoster = (id, extra = {}) => ({ id, provider: 'opencode', status: 'idle', title: 'Demo other ' + id, cwd: '/tmp/demo-other', model: 'demo/model', createdAt: ago(20), updatedAt: ago(1), pendingPermissions: [], persistence: { sessionId: 'ses-' + id }, ...extra })
 // A Paseo that lists these agents, a page at a time when a size is given
 function listing(agents, size = agents.length || 1) {
@@ -2267,15 +2266,6 @@ test('one list serves every reading, more often while the office is open, and a 
   fake.agents.list = async () => { throw new Error('down') }
   await read(4)
   assert.equal((await read(1)).fresh, undefined)
-})
-
-test('a chat of a provider without logs is found by its agent', () => {
-  const record = (id, provider, sessionId) => write(path.join(process.env.PASEO_HOME, 'agents', 'demo', id + '.json'), JSON.stringify({ id, provider, persistence: { sessionId } }))
-  const logged = makeSession([asked('Start')])
-  record('rec-other', 'opencode', 'ses-x')
-  record('rec-custom', 'my-claude', logged.id)
-  record('rec-claude', 'claude', 'ses-y')
-  assert.deepEqual(['rec-other', 'rec-custom', 'rec-claude'].map(sessionOfAgent), ['paseo:rec-other', logged.id, 'ses-y'])
 })
 
 test('what Paseo said before a Codex step began says nothing about it', needsCodex, () => withCodex(async () => {
@@ -2476,14 +2466,6 @@ test('a settings file changed while being written keeps the other change', t => 
   assert.equal(onDisk(), '{"show":["theirs"]}')
   assert.deepEqual(leftovers(path.dirname(settingsFile)), [])
 })
-
-test('the chat of a custom provider built on Codex is found by its own log', needsCodex, () => withCodex(async () => {
-  configure(BASE)
-  const s = makeThread(prompted('Start demo'))
-  await untilCodex(r => r.people.some(p => p.id === s.id))
-  write(path.join(process.env.PASEO_HOME, 'agents', 'demo', 'rec-cdx.json'), JSON.stringify({ id: 'rec-cdx', provider: 'my-codex', persistence: { sessionId: s.id } }))
-  assert.equal(sessionOfAgent('rec-cdx'), s.id)
-}))
 
 test('a failed or hung look keeps the others listed for a minute, and no longer', async t => {
   configure(OPEN_BOOK)
@@ -2707,3 +2689,127 @@ test('an answer whose whole log is not read yet is not listed', () => {
   const s = makeSession([asked('Start'), said(QUESTIONLESS)])
   assert.deepEqual(readReady(s), [])
 })
+
+const { rememberView } = await load('keep.ts')
+const chosen = () => officeRpc.output.parse(officeState(''))
+
+test('the office opens on everyone, then on what was chosen last while it is listed', async () => {
+  configure(BASE)
+  assert.deepEqual([chosen().selected, chosen().isList], ['all', false])
+  const s = makeSession([asked('Start')])
+  assert.equal(rememberView({ session: s.id, isList: true }).status, 'sent')
+  assert.deepEqual([chosen().selected, chosen().isList], [s.id, true])
+  assert.equal(officeState('all').selected, 'all', 'a chat asked for wins')
+  const later = await import(pathToFileURL(path.join(SERVER, 'keep.ts')).href + '?reload')
+  assert.deepEqual([later.view.get('session'), later.view.get('isList')], [s.id, true])
+  rememberView({ isList: false })
+  assert.deepEqual([chosen().selected, chosen().isList], [s.id, false], 'one choice does not clear the other')
+  const registry = path.join(process.env.CLAUDE_CONFIG_DIR, 'sessions', s.id + '.json'), kept = fs.readFileSync(registry, 'utf8')
+  fs.rmSync(registry)
+  assert.equal(chosen().selected, 'all', 'an ended chat gives everyone')
+  write(registry, kept)
+  assert.equal(chosen().selected, s.id, 'and the choice stays kept')
+  rememberView({ session: 'all' })
+})
+
+test('a kept Codex chat that shows up late is picked then', needsCodex, () => withCodex(async () => {
+  configure(BASE)
+  const s = makeThread(prompted('Start demo'))
+  rememberView({ session: s.id })
+  try {
+    assert.equal(chosen().selected, 'all')
+    assert.equal((await untilCodex(r => r.selected === s.id, chosen)).selected, s.id)
+  } finally { rememberView({ session: 'all' }) }
+}))
+
+const { readSetup } = await load('setup.ts')
+const { ELSEWHERE } = await load('run.ts')
+const { setupRpc } = await import(new URL('../shared/office.ts', import.meta.url).href)
+const answering = { agents: { list: async () => ({ entries: [] }) } }
+// Runs with only these stand-ins to start, so no real program is reached
+async function withPrograms(scripts, run) {
+  const bin = path.join(HOME, 'setup-' + ++made), was = process.env.PATH, fallback = ELSEWHERE.gh
+  fs.mkdirSync(bin)
+  for (const [name, script] of Object.entries(scripts)) fs.writeFileSync(path.join(bin, name), `#!/bin/sh\n${script}\n`, { mode: 0o755 })
+  process.env.PATH = bin
+  ELSEWHERE.gh = path.join(bin, 'no-such-folder', 'gh')
+  try { await run() } finally { process.env.PATH = was; ELSEWHERE.gh = fallback }
+}
+async function setupRows(paseo = answering, limit) {
+  const { rows } = setupRpc.output.parse(await readSetup(paseo, limit))
+  return Object.fromEntries(rows.map(r => [r.id, r]))
+}
+const OTHER_TOOLS = { codex: 'echo codex-cli 9.8.7', lsof: 'exit 0' }
+
+test('check setup says when gh is missing, without asking it anything more', needsShell, () => withPrograms(OTHER_TOOLS, async () => {
+  configure(BASE)
+  const { github, paseo, office, codex } = await setupRows()
+  assert.deepEqual([github.state, paseo.state, office.state], ['off', 'ok', 'ok'])
+  assert.match(github.found, /was not found/)
+  assert.match(github.fix, /gh auth login/)
+  assert.equal(codex.state, 'off', 'no Codex folder here')
+}))
+
+test('check setup never repeats what gh says about the account', needsShell, async () => {
+  configure(BASE)
+  const gh = exit => `if [ "$1" = --version ]; then echo "gh version 2.3.4 (2026-01-01)"; exit 0; fi\necho "Logged in to github.com account SECRETACCOUNT"\necho "Token: ghp_SECRETACCOUNT" >&2\nexit ${exit}`
+  for (const [exit, state] of [[1, 'problem'], [0, 'ok']]) await withPrograms({ ...OTHER_TOOLS, gh: gh(exit) }, async () => {
+    const rows = await setupRows()
+    assert.deepEqual([rows.github.state, rows.github.found.includes('gh 2.3.4')], [state, true])
+    assert.doesNotMatch(JSON.stringify(rows), /SECRETACCOUNT/)
+  })
+})
+
+test('a program or a Paseo that never answers reads as unknown within the limit', needsShell, () => withPrograms({ ...OTHER_TOOLS, gh: 'exec /bin/sleep 30' }, async () => {
+  configure(BASE)
+  const from = performance.now()
+  const hung = await setupRows({ agents: { list: () => new Promise(() => {}) } }, 1000)
+  assert.ok(performance.now() - from < 8000)
+  assert.deepEqual([hung.github.state, hung.paseo.state, hung.claude.id, hung.office.state], ['unknown', 'unknown', 'claude', 'ok'])
+  const failed = await setupRows({ agents: { list: async () => { throw new Error('SECRETVALUE') } } }, 1000)
+  assert.deepEqual([failed.paseo.state, failed.paseo.fix], ['problem', 'Restart Paseo.'])
+  assert.equal((await setupRows(null, 1000)).paseo.state, 'problem')
+}))
+
+test('check setup names a broken settings file, counts the chats and hides the home folder', needsShell, () => withPrograms(OTHER_TOOLS, async () => {
+  const was = process.env.HOME
+  process.env.HOME = HOME
+  const counts = found => found.match(/(\d+) chats? open: (\d+) read, (\d+) unreadable, (\d+) with nothing/).slice(1).map(Number)
+  const before = counts((await setupRows()).claude.found)
+  const unasked = makeUnlogged(), lost = makeUnlogged({ promptedAt: Date.now(), version: '2.1.358' })
+  try {
+    configure('{half')
+    let rows = await setupRows()
+    assert.deepEqual([rows.office.state, /not valid JSON/.test(rows.office.found)], ['problem', true])
+    assert.ok(rows.claude.found.includes(`Folder ~${path.sep}claude.`), rows.claude.found)
+    assert.deepEqual(counts(rows.claude.found).map((n, i) => n - before[i]), [2, 0, 1, 1])
+    assert.match(rows.claude.found, /Claude Code .*2\.1\.358/)
+    assert.equal(rows.claude.state, 'problem')
+    assert.ok(!JSON.stringify(rows).includes(HOME))
+    configure({ show: ['demo'], replies: 'yes' })
+    assert.match((await setupRows()).office.found, /Part of your settings file/)
+    configure(BASE)
+    fs.rmSync(path.join(process.env.CLAUDE_CONFIG_DIR, 'sessions', lost.id + '.json'))
+    rows = await setupRows()
+    assert.equal(rows.office.state, 'ok')
+    assert.equal(counts(rows.claude.found)[2], before[2])
+    assert.match(rows.office.found, /[1-9]\d* chats? hidden by the "show" setting/)
+  } finally {
+    process.env.HOME = was
+    for (const s of [unasked, lost]) fs.rmSync(path.join(process.env.CLAUDE_CONFIG_DIR, 'sessions', s.id + '.json'), { force: true })
+    configure(BASE)
+  }
+}))
+
+test('check setup reads the Codex chats, and a missing codex command is no problem', needsCodex, () => withCodex(async () => {
+  configure(BASE)
+  const s = makeThread(prompted('Start demo'))
+  await untilCodex(r => r.people.some(p => p.id === s.id))
+  const { codex } = await setupRows()
+  assert.equal(codex.state, 'ok', codex.found)
+  assert.match(codex.found, /1 chat open: 1 read, 0 unreadable/)
+  write(path.join(HOME, 'codex-bin', 'codex'), '#!/bin/sh\necho codex-cli 9.8.7\n')
+  fs.chmodSync(path.join(HOME, 'codex-bin', 'codex'), 0o755)
+  assert.match((await setupRows()).codex.found, /codex 9\.8\.7 is installed/)
+  fs.rmSync(path.join(HOME, 'codex-bin', 'codex'))
+}))
