@@ -40,10 +40,12 @@ export function showcase(at) {
   const demo = office(12, false, at); demo.sessions = [{ id: 's', name: 'Demo shop', project: 'shop' }]; demo.warnings = demo.warnings.slice(1, 3)
   demo.people.forEach((p, i) => { p.name = team[i % team.length][0] + (i < team.length ? '' : ' 2'); p.task = team[i % team.length][1] })
   // Two of them are Codex, which wears its own hoodie and reports no cost
-  for (const [i, name] of [[5, 'GPT-6 Security'], [9, 'GPT-6 Builder']]) Object.assign(demo.people[i], { tool: 'codex', name, model: 'gpt-6-astra', cost: undefined, canAskCheck: false })
+  for (const [i, name] of [[6, 'GPT-6 Writer'], [9, 'GPT-6 Builder']]) Object.assign(demo.people[i], { tool: 'codex', name, model: 'gpt-6-astra', cost: undefined, canAskCheck: false })
+  // One is known only through Paseo, which gives no log, files, checks or tokens
+  Object.assign(demo.people[5], { tool: 'other', provider: 'OpenCode', name: 'OpenCode Security', model: '', tools: 0, log: [], now: null, lastAction: null, tokens: undefined, cost: undefined, busyMs: undefined, proof: null, canAskCheck: false, context: null, files: [], fileCount: 0 })
   // A second session, so the picture shows who leads whom
   Object.assign(demo.people[8], { lead: true, task: 'Payments page' }); demo.people[0].task = 'Demo shop checkout'
-  for (const n of demo.needs) if (!n.isOther) { n.who = demo.people.find(p => p.id === n.person).name; n.session = 'Demo shop'; n.tool = demo.people.find(p => p.id === n.person).tool }
+  for (const n of demo.needs) if (!n.isOther) { n.who = demo.people.find(p => p.id === n.person).name; n.session = 'Demo shop'; Object.assign(n, { tool: demo.people.find(p => p.id === n.person).tool, provider: demo.people.find(p => p.id === n.person).provider }) }
   // One of each thing the panel can show about a question, a chat and a pull request
   const others = demo.needs.filter(n => n.isOther)
   Object.assign(demo.needs.find(n => n.kind === 'reply' && !n.isOther), { text: 'Want me to open the pull request as a draft?', isOffer: true, canDismiss: true })

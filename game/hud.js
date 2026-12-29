@@ -65,7 +65,7 @@ function drawFiles(p) {
 function drawProof(p, data) {
   const line = $('#card .proof'), text = proofLine(p, data.now), ask = $('#card .check'), key = 'check:' + p.id, stamp = p.proof?.editedAt || 0, status = statusOf(key, stamp)
   line.hidden = !text && !p.canAskCheck; line.dataset.state = p.proof?.state || ''; set(line.children[0], text); line.children[0].title = p.proof?.command || ''
-  ask.hidden = p.tool === 'codex' || (!p.canAskCheck && !status); ask.disabled = isTaken(status)
+  ask.hidden = !!toolName(p) || (!p.canAskCheck && !status); ask.disabled = isTaken(status)
   set(ask, status === 'gone' ? 'No longer there' : status === 'refused' ? 'Open the chat to ask' : SAID[status] || 'Ask it to check')
   ask.onclick = () => { if (sendOnce(key, { askCheck: p.id }, stamp)) detail() }
 }
@@ -184,7 +184,7 @@ export function closeCard() {
 export function detail() {
   const data = office.data, p = data.people.find(p => p.id === office.openId); if (!p) return closeCard()
   $('#card').dataset.status = p.status; set($('#card h2'), p.name); set($('#card em'), labelOf(p)); set($('#card .role'), [toolName(p), p.role, p.model.replace(/^claude-/, ''), placeLine(p.place)].filter(Boolean).join(' · ')); set($('#card .task'), p.task)
-  set($('#card .doing'), says(p)); set($('#card .facts'), [spent(p), p.busyMs && `${ago(p.busyMs)} working`, `${p.tools} actions`, `here for ${ago(data.now - p.startedAt)}`, p.now && `this step ${ago(data.now - p.now.at)}`].filter(Boolean).join(' · '))
+  set($('#card .doing'), says(p)); set($('#card .facts'), [spent(p), p.busyMs && `${ago(p.busyMs)} working`, p.tool !== 'other' && `${p.tools} actions`, `here for ${ago(data.now - p.startedAt)}`, p.now && `this step ${ago(data.now - p.now.at)}`].filter(Boolean).join(' · '))
   const blocked = $('#card .blocked'); blocked.hidden = !p.blocker; if (p.blocker) set(blocked, /\d/.test(p.blocker.text) ? p.blocker.text : `${p.blocker.text} · ${since(data.now - p.blocker.since)}`)
   $('#card .chat').hidden = !canChat(p.agentId); $('#card .chat').onclick = () => openChat(p.agentId)
   drawProof(p, data); drawFiles(p)

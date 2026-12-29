@@ -1,5 +1,5 @@
 // What is on a worker's screens, drawn from the real command, edit, file or search.
-import { UNREADABLE } from './state.js'
+import { UNREADABLE, toolName } from './state.js'
 const MONO = '"SF Mono",Menlo,Consolas,monospace', SANS = '"Avenir Next",system-ui,sans-serif'
 const KEYWORD = /\b(func|return|if|else|for|range|const|let|var|type|struct|import|from|export|function|class|new|def|select|where|and|or|nil|null|true|false|err|error|package|async|await|case|switch|SELECT|FROM|WHERE|ORDER BY|LIMIT|UPDATE|INSERT|SET)\b/
 const TOKENS = /(\/\/.*|"[^"]*"?|'[^']*'?|`[^`]*`?|\b\d+\b|\b[A-Za-z_]\w*\b(?=\()|\b[A-Za-z_]+\b|\s+|.)/g
@@ -102,7 +102,7 @@ export function paintSteps(scr, p) {
   const { ctx: c, w, h } = scr, log = p.log.filter(e => e.id).slice(-7), key = p.name + p.tools + log.map(e => e.id + e.state).join()
   if (scr.key === key) return
   scr.key = key; c.fillStyle = '#14232b'; c.fillRect(0, 0, w, h); c.textAlign = 'left'; c.textBaseline = 'middle'
-  c.fillStyle = '#f2f7f5'; c.font = `700 24px ${SANS}`; c.fillText(fit(c, p.name, w - 28), 14, 28); c.fillStyle = '#93aab5'; c.font = `500 18px ${SANS}`; c.fillText(`${p.tools} actions`, 14, 54)
+  c.fillStyle = '#f2f7f5'; c.font = `700 24px ${SANS}`; c.fillText(fit(c, p.name, w - 28), 14, 28); c.fillStyle = '#93aab5'; c.font = `500 18px ${SANS}`; c.fillText(p.tool === 'other' ? toolName(p) : `${p.tools} actions`, 14, 54)
   log.reverse().forEach((e, i) => {
     const y = 84 + i * 42; c.fillStyle = e.state === 'running' ? '#23404c' : '#1b2e38'; c.beginPath(); c.roundRect(8, y - 16, w - 16, 36, 6); c.fill()
     c.fillStyle = e.state === 'failed' ? '#ff5f4a' : KIND[e.kind] || '#8fa5ad'; c.fillRect(8, y - 16, 6, 36); c.fillStyle = '#d5e2e8'; c.font = `500 17px ${SANS}`; c.fillText(fit(c, e.text, w - 40), 22, y + 2)

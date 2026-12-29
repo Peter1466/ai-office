@@ -477,9 +477,27 @@ if (mode === 'smoke') {
   await click('#list [data-id=p1]'); check('the Codex card names it and does not offer to ask for a check', (await text('#card .role')).startsWith('Codex · executor') && await run(`document.querySelector('#card .check').hidden`))
   await click('#card .close'); await click('#list [data-id=p0]'); check('and a Claude card says nothing about tools', !(await text('#card .role')).includes('Codex'))
   await click('#card .close')
+  // An agent known only through Paseo is named by its provider, with nothing made up about it
+  const other = () => {
+    const d = office(12), who = { tool: 'other', provider: 'OpenCode' }
+    Object.assign(d.people[5], who, { model: '', tools: 0, log: [], now: null, lastAction: null, tokens: undefined, cost: undefined, busyMs: undefined, proof: null, context: null, files: [], fileCount: 0, canAskCheck: false })
+    Object.assign(d.needs.find(n => n.id === 'n5'), who)
+    return d
+  }
+  await post(other()); await run('__step(900)'); await openTab('needs')
+  check('a need from another agent names its provider', (await run(`[...document.querySelectorAll('[data-id=n5] .meta em')].map(e => e.textContent).join()`)) === 'Permission,OpenCode')
+  await openTab('team'); check('and so does the team list', (await text('#list [data-id=p5]')).includes('OpenCode · executor · '))
+  await click('#list [data-id=p5]')
+  check('its card names it and leaves out what Paseo does not give', (await text('#card .role')) === 'OpenCode · executor' && !/actions|tokens|\b0\b/.test(await text('#card .facts')) && await run(`['.files', '.context', '.proof'].every(s => document.querySelector('#card ' + s).hidden)`))
+  await click('#card .close'); await click('#list [data-id=p0]'); check('a Claude card still counts its actions', (await text('#card .facts')).includes('12 actions'))
+  await click('#card .close')
   // An older server sends none of the new fields
   const old = office(12); delete old.needs; delete old.warnings; delete old.canOpen; for (const p of old.prs) { delete p.next; delete p.turn; delete p.updatedAt }
   await post(old); await run('__step(10)'); await openTab('prs'); check('old data still draws', await run(`document.querySelectorAll('#items .item').length`) === 7)
+  await send('Page.navigate', { url: 'file://' + await hooked() }); await sleep(1500); await run('__step(2)'); await post(other()); await run('__step(30)')
+  const worn = id => run(`(() => { const all = new Set(); __office.workers.get('${id}').body.g.traverse(o => { const c = o.geometry?.attributes.color; if (!c) return; for (let i = 0; i < c.count; i++) all.add('#' + [c.getX(i), c.getY(i), c.getZ(i)].map(v => Math.round(255 * (v <= .0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - .055)).toString(16).padStart(2, '0')).join('')) }); return [...all].join() })()`)
+  const grey = await worn('p5'), clay = await worn('p0')
+  check('another agent wears plain grey-blue, with no sparkle', grey.includes('#7e93aa') && !grey.includes('#d97757') && !grey.includes('#fbf0dc') && await run(`!__office.workers.get('p5').body.spark`) && clay.includes('#d97757'))
 } else if (mode === 'readme') {
   // The pictures for the README and Paseo's plugin list, from made-up data only
   await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false })
