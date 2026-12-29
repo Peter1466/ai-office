@@ -521,6 +521,13 @@ if (mode === 'smoke') {
   for (const [status, words] of [['sent', 'Sent'], ['gone', 'No longer there'], ['refused', 'Open the chat to ask']]) { await answered('fix:' + pull, status); check(`the fix button says ${words}`, await text(fix(103)) === words && !(await isOn(fix(103)))) }
   await answered('fix:' + pull, 'failed'); check('a failed ask can be tried again', await isOn(fix(103)) && await text(fix(103)) === 'Could not send. Try again')
   await answered('fix:' + pull, 'sent'); await post(fixable({ updatedAt: 1 })); await run('__step(10)'); check('and so can a changed pull request', await isOn(fix(103)))
+  // Once asked, the reading offers no fix, and the row keeps what the button said
+  await post(fixable({ updatedAt: 2 })); await run('__step(10)'); await run('__step(30)'); await click(fix(103)); await sent()
+  await post(fixable({ updatedAt: 2, fix: null })); await run('__step(10)')
+  check('a sent fix stays on its row when the reading offers none', await text(fix(103)) === 'Sending…' && !(await isOn(fix(103))))
+  await answered('fix:' + pull, 'unsure'); check('and so does the doubt about it', await text(fix(103)) === 'It may have arrived. Open the chat' && !(await isOn(fix(103))))
+  await post(fixable({ updatedAt: 2, fix: 'conflicts' })); await run('__step(10)'); check('a new reason can be asked about', await isOn(fix(103)) && await text(fix(103)) === 'Ask to fix the conflicts')
+  await post(fixable({ updatedAt: 3, fix: null })); await run('__step(10)'); check('a later change clears the words', await run(`!document.querySelector('${fix(103)}')`))
   // The rows above it go, so it lands where another one was
   const moved2 = fixable({ updatedAt: 1 }); moved2.prs.splice(0, 2); await run('__step(30)'); await post(moved2); await run('__step(1)'); await sent()
   await tapOn(fix(103)); check('a fix click just after the rows moved is ignored', (await sent()) === '')

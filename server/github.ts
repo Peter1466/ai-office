@@ -60,8 +60,8 @@ export function readPr(url, v) {
     blockers: reviews.filter(r => r.state === 'CHANGES_REQUESTED' && !requested.includes(r.name)),
     isUnanswered: !!pushed && commented.some(r => Date.parse(r.submittedAt) > pushed),
   })
-  // paths, head and isConflicting stay on the server
-  const size = { head: v.headRefOid, isConflicting: v.mergeable === 'CONFLICTING', additions: v.additions, deletions: v.deletions, changedFiles: v.changedFiles, paths: (v.files || []).map(f => f.path) }
+  // paths, head, isConflicting and isMergeUnknown stay on the server
+  const size = { head: v.headRefOid, isConflicting: v.mergeable === 'CONFLICTING', isMergeUnknown: v.mergeable === 'UNKNOWN', additions: v.additions, deletions: v.deletions, changedFiles: v.changedFiles, paths: (v.files || []).map(f => f.path) }
   return { ...pr, ...step, ...size, updatedAt: Date.parse(v.updatedAt) || undefined, endedAt: Date.parse(v.mergedAt || v.closedAt) || undefined }
 }
 
@@ -86,6 +86,8 @@ export function refreshAfter(pr, isSeen) {
 const isUnmerged = pr => pr.state === 'open' || pr.state === 'draft'
 // What the chat that opened it can be asked to fix, the same order as the next step
 export const fixOf = pr => !isUnmerged(pr) ? null : pr.checks === 'fail' ? 'checks' : pr.isConflicting ? 'conflicts' : null
+// GitHub is still working out whether it conflicts, so this reading cannot say a conflict is gone
+export const isMergeUnsettled = pr => !!pr?.isMergeUnknown && isUnmerged(pr) && pr.checks !== 'fail'
 const repoOf = pr => pr.url.split('/pull/')[0]
 // The other open pull requests of one repository that change a file this one changes
 export function sameFilesOf(pr, all) {
@@ -107,7 +109,11 @@ function keepPr(view, pr) {
   if (pr && JSON.stringify(pr) !== JSON.stringify(view.pr)) { view.pr = pr; save() }
 }
 // Asks GitHub now about one already listed, for a click; nothing when it could not be read
-export const rereadPr = url => new Promise(resolve => viewPr(url, pr => { keepPr(views.get(url), pr); resolve(pr) }))
+export const rereadPr = url => new Promise(resolve => viewPr(url, pr => {
+  const view = views.get(url)
+  if (!(isMergeUnsettled(pr) && view.pr?.isConflicting)) keepPr(view, pr)
+  resolve(pr)
+}))
 // Answers from the last reading, and asks GitHub again in the background when that is old; a failure keeps what was known
 export function prState(url) {
   if (!views.has(url)) views.set(url, { pr: null, askedAt: 0, isBusy: false })

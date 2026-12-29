@@ -1939,7 +1939,7 @@ test('a lookup of approvals that never returns is given up, and its late answer 
     await sleep(5)
     held[0]('late')
     await sleep(5)
-    assert.deepEqual(readRoster(now + 11_000).agents.map(a => a.id), ['new'])
+    assert.deepEqual(readRoster(now + 11_000).fresh.agents.map(a => a.id), ['new'])
   } finally { watchPaseo(null) }
 })
 
@@ -2263,7 +2263,7 @@ test('one list serves every reading, more often while the office is open, and a 
   assert.equal(fake.asked, 3, 'open: every three')
   fake.agents.list = async () => { throw new Error('down') }
   await read(4)
-  assert.equal(await read(1), undefined)
+  assert.equal((await read(1)).fresh, undefined)
 })
 
 test('a chat of a provider without logs is found by its agent', () => {
@@ -2478,3 +2478,64 @@ test('the chat of a custom provider built on Codex is found by its own log', nee
   write(path.join(process.env.PASEO_HOME, 'agents', 'demo', 'rec-cdx.json'), JSON.stringify({ id: 'rec-cdx', provider: 'my-codex', persistence: { sessionId: s.id } }))
   assert.equal(sessionOfAgent('rec-cdx'), s.id)
 }))
+
+test('a failed or hung look keeps the others listed for a minute, and no longer', async t => {
+  configure(OPEN_BOOK)
+  t.after(() => watchPaseo(null))
+  let clock = Date.now()
+  t.mock.method(Date, 'now', () => clock)
+  for (const [why, broken] of [['failed', async () => { throw new Error('down') }], ['hung', () => new Promise(() => {})]]) {
+    const fake = listing([inRoster('kept', { pendingPermissions: [{ id: 'r9', kind: 'tool', title: 'Run it' }] })])
+    assert.equal(others(await withRoster(fake)).length, 1, why)
+    fake.agents.list = broken
+    const shown = async seconds => { clock += seconds * 1000; officeState('all'); await sleep(5); const r = officeState('all'); return [others(r).length, r.needs.filter(n => n.person === 'paseo:kept').length] }
+    assert.deepEqual(await shown(11), [1, 1], why)
+    assert.deepEqual(await shown(11), [1, 1], why + ', and the look after it')
+    assert.equal(readRoster(clock).fresh, undefined, why)
+    assert.deepEqual(await shown(40), [0, 0], why + ', past the minute')
+    watchPaseo(null)
+    assert.equal(readRoster(clock).listed, undefined, 'no handle forgets everything')
+  }
+})
+
+test('a kept answer opens no approval check', () => withCodex(async () => {
+  configure(BASE)
+  const daemon = { pending: [approval], asked: 0 }, real = Date.now
+  let ahead = 0
+  Date.now = () => real() + ahead
+  watchPaseo(null)
+  watchPaseo(fakeDaemon(daemon))
+  try {
+    const s = makeThread([...prompted('Start demo'), escalatedCall('k1')])
+    daemon.id = 'agent-' + s.id
+    inPaseo(s)
+    const needs = r => r.needs.filter(n => n.person === s.id && n.kind === 'permission')
+    assert.equal(needs(await untilCodex(r => needs(r).length)).length, 1)
+    daemon.isDown = true
+    ahead = 11_000
+    codexRead()
+    await sleep(30)
+    const after = codexRead()
+    assert.equal(needs(after).length, 0)
+    assert.equal(after.people.find(p => p.id === s.id).isMaybeWaiting, true)
+    assert.ok(readRoster(Date.now()).listed, 'still listed')
+  } finally { Date.now = real; watchPaseo(null) }
+}))
+
+test('a conflict GitHub is still working out is tried again, and not forgotten', async () => {
+  configure(BASE)
+  await withPulls({ 1: { ...GREEN, mergeable: 'CONFLICTING' }, 2: { ...GREEN, mergeable: 'CONFLICTING' } }, async ({ urls, pulls, answer: change }) => {
+    const { paseo, sent } = fakePaseo()
+    change(1, { ...GREEN, mergeable: 'UNKNOWN' })
+    assert.equal((await askFix({ url: urls[0] }, paseo)).status, 'failed')
+    assert.equal(pulls()[0].fix, 'conflicts')
+    assert.ok(officeState('all').prs.every(pr => !('isMergeUnknown' in pr)))
+    change(1, { ...GREEN, mergeable: 'CONFLICTING' })
+    assert.equal((await askFix({ url: urls[0] }, paseo)).status, 'sent')
+    // A merged one never says whether it conflicted, and is gone all the same
+    change(2, { ...GREEN, state: 'MERGED', mergeable: 'UNKNOWN' })
+    assert.equal((await askFix({ url: urls[1] }, paseo)).status, 'gone')
+    assert.equal(pulls()[1].state, 'merged')
+    assert.equal(sent.length, 1)
+  })
+})

@@ -3,13 +3,16 @@
 import { isWatched } from './github.ts'
 
 const WHEN_OPEN = 3000, OTHERWISE = 10_000, HUNG = 10_000
+// How long the last good answer still lists agents when Paseo stops answering
+const LISTED_FOR = 60_000
 const PAGE = 200
 
-let paseo = null, state = { askedAt: 0, isBusy: false, answer: null }
+const newState = () => ({ askedAt: 0, isBusy: false, answer: null, good: null })
+let paseo = null, state = newState()
 // No handle forgets what the last one said
 export function watchPaseo(handle) {
   paseo = handle
-  if (!handle) state = { askedAt: 0, isBusy: false, answer: null }
+  if (!handle) state = newState()
 }
 
 async function listAgents(handle) {
@@ -23,7 +26,7 @@ async function listAgents(handle) {
   return agents.filter(a => a.status !== 'closed' && !a.archivedAt)
 }
 
-// The last answer and when it was asked for, or nothing when Paseo has not said
+// "fresh" is for what an agent may do, nothing once a look hangs or fails; "listed" is only for who has a desk
 export function readRoster(now) {
   const seen = state, isHung = seen.isBusy && now - seen.askedAt > HUNG
   // A look that hangs ends the trust in the last one, and another is sent
@@ -32,8 +35,9 @@ export function readRoster(now) {
     seen.askedAt = now; seen.isBusy = true
     const isLatest = () => seen.askedAt === now
     listAgents(paseo)
-      .then(agents => { if (isLatest()) seen.answer = { at: now, agents } }, () => { if (isLatest()) seen.answer = null })
+      .then(agents => { if (isLatest()) seen.answer = seen.good = { at: now, agents } }, () => { if (isLatest()) seen.answer = null })
       .finally(() => { if (isLatest()) seen.isBusy = false })
   }
-  return seen.answer || undefined
+  const kept = seen.good && now - seen.good.at <= LISTED_FOR ? seen.good : undefined
+  return { fresh: seen.answer || undefined, listed: seen.answer || kept }
 }

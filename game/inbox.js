@@ -134,11 +134,16 @@ function sameLine({ number, files, total }) {
   return `Same files as #${number}: ${shown.join(', ')}${total > shown.length ? ` and ${total - shown.length} more` : ''}`
 }
 const FIXES = { checks: 'Ask to fix the checks', conflicts: 'Ask to fix the conflicts' }
+// Once sent the reading offers no fix, so the reason asked about is taken from what was sent
+function fixAsk(p) {
+  const key = 'fix:' + p.url, stamp = `${p.fix || sent.get(key)?.stamp.split(' ')[0]} ${p.updatedAt}`
+  return { key, stamp, status: statusOf(key, stamp) }
+}
 // Asks the chat that opened it; after a later change it can be asked again
 function fixButton(p) {
-  const key = 'fix:' + p.url, stamp = p.fix + p.updatedAt, status = statusOf(key, stamp)
+  const { key, stamp, status } = fixAsk(p)
   const b = press('check', sayAsk(status, FIXES[p.fix]), e => { if (!isSettling(e) && sendOnce(key, { askFix: p.url }, stamp)) draw() })
-  b.disabled = isTaken(status); b.dataset.role = 'fix'
+  b.disabled = !p.fix || isTaken(status); b.dataset.role = 'fix'
   return b
 }
 function prRow(p) {
@@ -147,7 +152,7 @@ function prRow(p) {
   const next = isDone(p) ? p.state === 'merged' ? 'Merged' : 'Closed' : p.next || (p.state === 'draft' ? 'Draft' : 'Open')
   const open = isGithub(p.url) ? () => openUrl(p.url) : null, meta = [el('b', '', '#' + p.number), who, p.updatedAt && age(p.updatedAt)]
   const parts = [el('span', 'what', next), el('span', 'ctx', p.title), sizeOf(p) && el('span', 'size', sizeOf(p)), ...isDone(p) ? [] : (p.sameFiles || []).map(s => el('span', 'same', sameLine(s)))]
-  const b = p.fix && !isDone(p) ? linkedRow(meta, parts, open, 'Open pull request', [fixButton(p)]) : row(open, meta, ...parts)
+  const b = !isDone(p) && (p.fix || fixAsk(p).status) ? linkedRow(meta, parts, open, 'Open pull request', [fixButton(p)]) : row(open, meta, ...parts)
   if (isDone(p)) b.classList.add('past')
   b.dataset.id = p.url; return b
 }

@@ -1,6 +1,6 @@
 // @ts-nocheck
 // The only things the panel may send to an agent, each on a click and each checked again against Paseo first.
-import { fixOf, rereadPr } from './github.ts'
+import { fixOf, isMergeUnsettled, rereadPr } from './github.ts'
 import { loadKept, saveKept } from './keep.ts'
 import { jobNeedsOf, officeState } from './office.ts'
 import { clip, mask, plainWords } from './text.ts'
@@ -113,7 +113,7 @@ export function askFix({ url }, paseo) {
     if (!shown || !number) return 'gone'
     if (!shown.fix) return 'refused'
     const fresh = await rereadPr(url)
-    if (!fresh) return 'failed'
+    if (!fresh || (shown.fix === 'conflicts' && isMergeUnsettled(fresh))) return 'failed'
     if (fixOf(fresh) !== shown.fix) return 'gone'
     if (hasAskedFix(fresh, shown.fix)) return 'refused'
     // Read as its own session, where a lead who went home is still found

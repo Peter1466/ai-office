@@ -191,7 +191,7 @@ function pullRequests(sessions, records) {
   const listed = [...urls].sort((a, b) => b[1].at - a[1].at).map(([url]) => url)
   const prs = listed.map(prState).filter(Boolean)
   return {
-    prs: prs.map(({ paths, head, isConflicting, ...pr }) => ({ ...pr, sameFiles: sameFilesOf({ ...pr, paths }, prs), ...offerFix({ ...pr, head, isConflicting }, urls.get(pr.url).opener, records) })),
+    prs: prs.map(({ paths, head, isConflicting, isMergeUnknown, ...pr }) => ({ ...pr, sameFiles: sameFilesOf({ ...pr, paths }, prs), ...offerFix({ ...pr, head, isConflicting }, urls.get(pr.url).opener, records) })),
     isReading: !listed.every(isSettled), isUnread: listed.some(isUnreadable),
   }
 }
@@ -253,7 +253,7 @@ function readOffice(want, isCounting = false) {
   const unanswered = found => { found.forEach(n => asking.add(n.person)); return found.filter(n => !isDismissed(n)) }
   let isScanning = false
   const roster = readRoster(now)
-  const others = listOthers(roster?.agents || [], live).map(agent => {
+  const others = listOthers(roster.listed?.agents || [], live).map(agent => {
     const raw = titleOf(agent), isListed = isShownName(raw)
     return { agent, task: nick(raw), isListed, isHere: isListed && (want === 'all' || want === OTHER + agent.id) }
   })
@@ -267,7 +267,7 @@ function readOffice(want, isCounting = false) {
       const mine = [leadOf(s, file, numberOf(chosen.indexOf(s))), ...team.here]
       const room = { session: s, record, name: nick(s.name), people: mine }
       const place = record ? null : placeOf(s)
-      const requests = readRequests(s, record, mine, roster)
+      const requests = readRequests(s, record, mine, roster.fresh)
       const asked = unanswered(needsOf({ ...room, now, requests })).map(n => ({ ...n, place }))
       // An old reply raises no sign and keeps nobody at a desk
       const fresh = asked.filter(n => !n.isOld)
@@ -306,7 +306,7 @@ function readOffice(want, isCounting = false) {
       const file = logOf(s)
       if (!file) continue
       const record = records.get(s.sessionId), people = [leadOf(s, file, '')]
-      const found = unanswered(needsOf({ session: s, record, name: nick(s.name), people, now, requests: readRequests(s, record, people, roster) }))
+      const found = unanswered(needsOf({ session: s, record, name: nick(s.name), people, now, requests: readRequests(s, record, people, roster.fresh) }))
       needs.push(...found.map(n => ({ ...n, place: record ? null : placeOf(s), isOther: !isShown(s), ...(!isShown(s) && { answer: 'none' }) })))
     } catch { /* never break the office */ }
   }
@@ -349,7 +349,7 @@ function readOffice(want, isCounting = false) {
     sessions: [...sessions.map(s => ({ id: s.sessionId, name: nick(s.name), project: s.cwd ? mask(base(s.cwd)) : '', status: s.status })),
       ...listed.map(o => ({ id: OTHER + o.agent.id, name: o.task, project: o.agent.cwd ? mask(base(o.agent.cwd)) : '' })),
       // Until Paseo has answered, the chat asked for must not read as ended
-      ...(!roster && want.startsWith(OTHER) ? [{ id: want, name: 'Chat', project: '' }] : [])],
+      ...(!roster.listed && want.startsWith(OTHER) ? [{ id: want, name: 'Chat', project: '' }] : [])],
   }
   return { state, isScanning, isReading: isScanning || isReading, isUnread }
 }
