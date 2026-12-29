@@ -202,7 +202,10 @@ function blockedJobs() {
   try { ids = fs.readdirSync(dir) } catch { /* none yet */ }
   return ids.flatMap(id => {
     try {
-      const job = readJson(path.join(dir, id, 'state.json')), at = Date.parse(job.updatedAt)
+      const file = path.join(dir, id, 'state.json'), stat = fs.lstatSync(file)
+      // The name becomes part of a command, and a link, pipe or huge file is none of Claude's
+      if (!/^[\w-]+$/.test(id) || !stat.isFile() || stat.size > 1024 * 1024) return []
+      const job = readJson(file), at = Date.parse(job.updatedAt)
       if (job.state !== 'blocked' || !at) return []
       const text = clip(mask(String(job.needs || 'Is waiting for you')), 300)
       return [{ key: `job:${id}`, needId: `job:${id}:${createHash('sha256').update(text).digest('hex').slice(0, 12)}`, attach: `claude attach ${id}`, text, at, job }]

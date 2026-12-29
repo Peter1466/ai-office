@@ -1412,6 +1412,9 @@ test('a blocked background job shows in other chats, an old one in Older, and a 
   try {
     job('fresh', 0); job('stale', 30); job('done', 0, { state: 'done' }); job('twin', 0, { sessionId: live.id }); job('resumed', 0, { resumeSessionId: live.id })
     write(path.join(jobs, 'broken', 'state.json'), '{half'); write(path.join(jobs, 'pins.json'), '[]')
+    job('odd;name', 0); job('huge', 0, { needs: 'x'.repeat(1024 * 1024) });
+    write(path.join(jobs, 'elsewhere.json'), JSON.stringify({ state: 'blocked', needs: 'Linked', updatedAt: ago(5) }))
+    fs.mkdirSync(path.join(jobs, 'linked')); fs.symlinkSync(path.join(jobs, 'elsewhere.json'), path.join(jobs, 'linked', 'state.json'))
     const found = () => officeRpc.output.parse(officeState('all')).needs.filter(n => n.kind === 'background')
     const [fresh, stale, ...rest] = found()
     assert.deepEqual([fresh.person, stale.person, rest.length], ['job:fresh', 'job:stale', 0])
