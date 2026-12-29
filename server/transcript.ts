@@ -91,7 +91,7 @@ export class Transcript {
   // A turn the process was killed in is never ended in the log, and the chat opened again is not in it
   dropTurnBefore(at) {
     if (this.rowAt >= at || !(this.isBusy || this.pending.size)) return this
-    this.isBusy = false; this.pending.clear()
+    this.isBusy = false; this.pending.clear(); this.said = null
     return this
   }
   note(entry) { this.log.push(entry); if (this.log.length > LOG_SIZE) this.log.shift() }

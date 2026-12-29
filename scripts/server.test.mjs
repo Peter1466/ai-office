@@ -298,10 +298,12 @@ test('secrets are hidden and ordinary text stays readable', () => {
     '{\\"password\\":\\"SECRET VALUE\\"}', '{"client_secret": "SECRETVALUE"}', 'git clone https://SECRETVALUE99@github.com/o/r',
     '-----BEGIN RSA PRIVATE KEY-----\nSECRETVALUE\n-----END RSA PRIVATE KEY-----', 'ghs_SECRETVALUE0123456789', 'github_pat_SECRETVALUE0123456789', 'AKIASECRETVALUE01234', 'xoxb-123-SECRETVALUE-abc', 'xapp-1-SECRETVALUE-0123456789',
     'https://hooks.slack.com/services/T000/B000/SECRETVALUE', 'mysql -h x -p"SECRET VALUE" db',
+    'password="SECRET VALUE', "DB_PASSWORD='SECRET VALUE", 'login --password "SECRET VALUE', '{\\"password\\":\\"SECRET VALUE', "identified by 'SECRET VALUE",
   ]
   for (const text of hidden) assert.doesNotMatch(mask(text), /SECRET(?!_)|dXNlcj|VALUE(?!")/, text)
   const plain = ['A basic understanding is enough.', 'The bearer of bad news.', 'input_tokens: 5000', 'Reset the password on the login page.', 'https://git@github.com/o/r.git',
-    'PRIMARY KEY (id)', 'sort_key = name', 'The task-runner is risk-based.', 'mkdir -p build', 'Run it with --password --host x', 'Authorization is checked first.']
+    'PRIMARY KEY (id)', 'sort_key = name', 'The task-runner is risk-based.', 'mkdir -p build', 'Run it with --password --host x', 'Authorization is checked first.',
+    'grep "token:" app.log', "line.split('password=') keeps both halves", 'Set "password=" to empty', 'It printed "Password:". Then it stopped', '("secret=" + name)', "echo 'pwd=' >> notes", 'ends with password="']
   for (const text of plain) assert.equal(mask(text), text)
 })
 
@@ -1737,8 +1739,11 @@ test('an approval a Codex chat waits on in Paseo comes from the daemon, not from
     assert.deepEqual([person(state, s).now.kind, person(state, s).now.text], ['ask', need.text])
     assert.doesNotMatch(need.text, /SECRETVALUE/)
     assert.deepEqual([person(state, s).status, person(state, s).blocker.kind, person(state, s).isMaybeWaiting], ['waiting', 'you', false])
-    for (let i = 0; i < 5; i++) codexRead()
-    assert.equal(waiting.asked, 1, 'asked at most every few seconds')
+    // A stopped clock, so a slow machine cannot make another lookup due between the reads
+    const before = waiting.asked, now = Date.now, stopped = now()
+    Date.now = () => stopped
+    try { for (let i = 0; i < 5; i++) { codexRead(); await sleep(5) } } finally { Date.now = now }
+    assert.ok(waiting.asked - before <= 1, 'asked at most every few seconds')
     // Once the call has its result, nothing is pending and the need goes
     s.add(codexRow('response_item', { type: 'custom_tool_call_output', call_id: 'a1', output: [] }, 0))
     waiting.pending = []
@@ -1821,7 +1826,8 @@ test('a long Codex turn begun before the part read is still busy, with its model
 
 test('a turn a Codex chat was killed in is over once it is opened again', needsCodex, () => withCodex(async () => {
   configure(BASE)
-  const s = makeThread([...prompted('Start demo'), escalatedCall('exec-1', 5)], { lockedAt: 1 })
+  const note = ended({ type: 'AgentMessage', content: [{ type: 'Text', text: 'Shall I go on?' }], phase: 'commentary' }, 5)
+  const s = makeThread([...prompted('Start demo'), escalatedCall('exec-1', 5), note], { lockedAt: 1 })
   inPaseo(s)
   await untilCodex(r => r.people.some(p => p.id === s.id))
   const p = personOf(codexRead(), s)
@@ -1875,9 +1881,10 @@ test('a patch that mentions leaving the sandbox does not ask to', needsCodex, ()
   configure(BASE)
   const patch = codexRow('response_item', { type: 'custom_tool_call', name: 'apply_patch', call_id: 'a1', input: '+ sandbox_permissions:"require_escalated"' }, 1)
   const script = codexRow('response_item', { type: 'custom_tool_call', name: 'exec', call_id: 'e1', input: 'tools.apply_patch("+ sandbox_permissions:\\"require_escalated\\"");' }, 1)
-  const made = [makeThread([...prompted('Start demo'), patch]), makeThread([...prompted('Start demo'), script])]
+  const held = codexRow('response_item', { type: 'custom_tool_call', name: 'exec', call_id: 'e2', input: 'const p = `+ sandbox_permissions:"require_escalated"`; tools.apply_patch(p);' }, 1)
+  const made = [patch, script, held].map(call => makeThread([...prompted('Start demo'), call]))
   await untilCodex(r => made.every(s => r.people.some(p => p.id === s.id)))
-  assert.deepEqual(made.map(s => !!personOf(codexRead(), s).isMaybeWaiting), [false, false])
+  assert.deepEqual(made.map(s => !!personOf(codexRead(), s).isMaybeWaiting), [false, false, false])
 }))
 
 test('a project folder name is masked like any other text', () => {
@@ -1906,6 +1913,39 @@ test('on Windows, where an open Codex chat cannot be told, none is listed or loo
     assert.deepEqual(codexPeople(), [])
     assert.equal(listed, 0)
   } finally { Object.defineProperty(process, 'platform', real); fs.readdirSync = list }
+}))
+
+test('a lookup of approvals that never returns is given up, and its late answer ignored', async () => {
+  const { readPending, watchPaseo } = await load('approvals.ts')
+  const now = Date.now, held = []
+  let ahead = 0
+  Date.now = () => now() + ahead
+  watchPaseo({ agents: { ref: () => {
+    const agent = { pendingPermissions: [], refresh: () => new Promise(done => held.push(requests => { agent.pendingPermissions = requests; done() })) }
+    return agent
+  } } })
+  try {
+    readPending('agent-hung', 0)
+    ahead = 11_000
+    readPending('agent-hung', 0)
+    assert.equal(held.length, 2)
+    held[1](['new'])
+    await sleep(5)
+    held[0](['late'])
+    await sleep(5)
+    assert.deepEqual(readPending('agent-hung', 0), ['new'])
+  } finally { watchPaseo(null); Date.now = now }
+})
+
+test('one log that cannot be opened for its first message hides no Codex chat', needsCodex, () => withCodex(async () => {
+  configure({ ...BASE, show: [] })
+  const good = makeThread(prompted('Start demo')), silent = makeThread([])
+  const has = s => codexRead().sessions.some(x => x.id === s.id)
+  await untilCodex(r => [good, silent].every(s => r.sessions.some(x => x.id === s.id)))
+  try {
+    fs.chmodSync(silent.file, 0)
+    assert.ok(has(good) && has(silent))
+  } finally { fs.chmodSync(silent.file, 0o600) }
 }))
 
 test('a send that may have arrived is not offered again', async () => {

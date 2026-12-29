@@ -10,15 +10,19 @@ export function watchPaseo(handle) { paseo = handle }
 export function readPending(agentId, since) {
   if (!looked.has(agentId)) looked.set(agentId, { at: 0, isBusy: false, answer: null })
   const seen = looked.get(agentId)
-  if (paseo && !seen.isBusy && Date.now() - seen.at >= EVERY) {
+  // A lookup that never returns is given up, so it cannot end the checks for this chat
+  if (paseo && Date.now() - seen.at >= (seen.isBusy ? HUNG : EVERY)) {
+    if (seen.isBusy) seen.answer = null
     const at = seen.at = Date.now()
     seen.isBusy = true
     const look = async () => {
       const agent = paseo.agents.ref(agentId)
       await agent.refresh()
-      seen.answer = { at, requests: agent.pendingPermissions || [] }
+      return { at, requests: agent.pendingPermissions || [] }
     }
-    look().catch(() => { seen.answer = null }).finally(() => { seen.isBusy = false })
+    // A given up lookup that returns late changes nothing
+    const settle = answer => { if (seen.at === at) { seen.answer = answer; seen.isBusy = false } }
+    look().then(settle, () => settle(null))
   }
   // An answer from before the step began says nothing about it, and a lookup that hangs ends the trust in the last one
   return seen.answer && seen.answer.at >= since && !(seen.isBusy && Date.now() - seen.at > HUNG) ? seen.answer.requests : undefined

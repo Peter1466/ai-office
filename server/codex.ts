@@ -92,9 +92,12 @@ function readMeta(file) {
 const prompts = new Map()
 function firstPromptOf(file) {
   if (prompts.has(file)) return prompts.get(file)
-  const head = Buffer.alloc(FIRST_LINE_MOST), fd = fs.openSync(file, 'r')
+  const head = Buffer.alloc(FIRST_LINE_MOST)
   let got = 0
-  try { got = fs.readSync(fd, head, 0, head.length, 0) } finally { fs.closeSync(fd) }
+  try {
+    const fd = fs.openSync(file, 'r')
+    try { got = fs.readSync(fd, head, 0, head.length, 0) } finally { fs.closeSync(fd) }
+  } catch { return '' }
   for (const line of head.toString('utf8', 0, got).split('\n')) {
     if (!line.includes('"UserMessage"')) continue
     try {
@@ -159,6 +162,8 @@ const commandOf = command => !Array.isArray(command) ? String(command ?? '') : c
 const textOf = content => Array.isArray(content) ? content.map(b => b?.text || '').join('\n') : ''
 // The command a call wants to run outside the sandbox, or nothing when it does not ask
 function readEscalation(text) {
+  // A script that only patches runs no command, whatever its patch text says
+  if (/\bapply_patch\b/.test(text) && !/\bexec_command\b/.test(text)) return null
   // Quotes escaped inside a script's own string are a patch's text, not the call's setting
   if (!/sandbox_permissions["']?\s*:\s*["']require_escalated["']/.test(text)) return null
   const quoted = /"?\b(?:cmd|command)"?\s*:\s*("(?:\\.|[^"\\])*")/.exec(text)?.[1]

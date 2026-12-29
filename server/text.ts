@@ -6,7 +6,8 @@ export const clip = (s, n = 140) => { s = String(s ?? '').replace(/\s+/g, ' ').t
 export const base = p => path.basename(String(p ?? '')) || 'a file'
 
 // A secret's value: in escaped quotes (JSON in a string), in quotes with any spaces, or bare
-const VALUE = String.raw`(\\"(?:(?!\\")[^\n])*\\"|"(?:\\.|[^"\\\n])*"|'[^'\n]*'|[^\s"',;\\}]+)`
+// A quote never closed takes the rest of its line; one followed by a space or punctuation is closing other text
+const VALUE = String.raw`(\\"(?:(?!\\")[^\n])*\\"|"(?:\\.|[^"\\\n])*"|'[^'\n]*'|(?:\\"|["'])(?![\s)\]}.,:;|+&>])[^\n]+|[^\s"',;\\}]+)`
 const hide = value => value.startsWith('\\"') ? '\\"•••\\"' : /^["']/.test(value) ? `${value[0]}•••${value[0]}` : '•••'
 const named = (name, flags) => [new RegExp(`(${name})${VALUE}`, flags), (_, head, value) => head + hide(value)]
 const SECRETS = [
