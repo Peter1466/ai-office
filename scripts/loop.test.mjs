@@ -56,3 +56,28 @@ test('a lighter office draws at most 30 frames and 10 shadows a second', () => {
   const slow = run(30); slow.pass(300, 90); Object.assign(slow.seen, { frames: 0, shadows: 0 }); slow.pass(540, 1000 / 60)
   assert.deepEqual([slow.seen.frames, slow.seen.shadows], [270, 90])
 })
+
+test('everyone at their desks: shadows are drawn 10 times a second at most', () => {
+  const { seen, pass } = run(15); Object.assign(seen, { frames: 0, shadows: 0 }); pass(600, 1000 / 60)
+  assert.deepEqual([seen.frames, seen.shadows], [150, 75])
+})
+
+test('behind another app the display never wakes the office; a timer does, and a click at once', async () => {
+  let tick = null, frames = 0, fps = 1
+  const wake = startLoop({ setAnimationLoop: f => { tick = f }, shadowMap: {} }, {}, () => frames++, () => fps, () => {})
+  tick(2000); await null
+  assert.deepEqual([frames, tick], [1, null])
+  fps = 60; wake(); tick(2100); await null
+  assert.deepEqual([frames, typeof tick], [2, 'function'])
+})
+
+test('the page says when it is hidden and draws nothing until it is seen again', () => {
+  let tick = null, change; const said = [], was = document.addEventListener
+  document.addEventListener = (_, f) => { change = f }
+  startLoop({ setAnimationLoop: f => { tick = f }, shadowMap: {} }, {}, () => {}, () => 1, () => {}, isSeen => said.push(isSeen))
+  tick(2000); document.hidden = true; change()
+  assert.equal(tick, null)
+  document.hidden = false; change()
+  assert.equal(typeof tick, 'function'); assert.deepEqual(said, [true, false, true])
+  document.addEventListener = was
+})
