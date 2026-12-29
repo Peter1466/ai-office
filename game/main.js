@@ -6,7 +6,7 @@ import { Cat } from './person.js'
 import { $, set, office, workers, taken, isStill, watched, settle } from './state.js'
 import { renderer, scene, camera, orbit, daylight, fitSun, fitDisplay, fitFog, frameAll, glide, keepInside, setLighter, focusOn } from './view.js'
 import { player, youTag, keys, movePlayer, resetPlayer } from './player.js'
-import { writeHeader, sharpenCard, tags, detail, postSign } from './hud.js'
+import { writeHeader, sharpenCard, tags, detail, postSign, drawAlerts } from './hud.js'
 import { drawPanel, takeReport, onDemo, leaveDemo, drawUpdate } from './inbox.js'
 import { showcase } from './demo.mjs'
 import { drawBoard } from './board.js'
@@ -117,6 +117,6 @@ addEventListener('message', e => {
     reading = e.data
     if (!office.isDemo) render(e.data); else if (e.data.sessions.length) setDemo(false)
   } else if (e.data?.report) takeReport(e.data.report)
-  else if (e.data?.answered) { settle(e.data.answered.key, e.data.answered.status); drawPanel(); if (office.openId) detail() } else if (e.data?.error) set($('#counts'), 'Lost touch with the office: ' + e.data.error)
+  else if (e.data?.answered) { settle(e.data.answered.key, e.data.answered.status); drawPanel(); if (office.data) drawAlerts(); if (office.openId) detail() } else if (e.data?.error) set($('#counts'), 'Lost touch with the office: ' + e.data.error)
 })
 parent.postMessage({ ready: true }, '*')

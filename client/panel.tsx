@@ -1,12 +1,21 @@
-import { openExternalUrl, type PluginAgentPanelProps, useRpc } from "@getpaseo/plugin/client";
+import { openExternalUrl, type PluginAgentPanelProps, type PluginScreenProps, useRpc } from "@getpaseo/plugin/client";
 import { HtmlFrame, type HtmlFrameHandle } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { View } from "react-native";
-import { answerRpc, askCheckRpc, dismissRpc, officeRpc, summaryRpc } from "../shared/office";
+import { answerRpc, askCheckRpc, askFixRpc, dismissRpc, officeRpc, setAlertsRpc, summaryRpc } from "../shared/office";
 import { page } from "./page";
 
 export function OfficePanel({ params, theme, navigation }: PluginAgentPanelProps) {
+  return <OfficeView agentId={params.agentId} theme={theme} navigation={navigation} />;
+}
+
+export function OfficeScreen({ theme, navigation }: PluginScreenProps) {
+  return <OfficeView agentId="" theme={theme} navigation={navigation} />;
+}
+
+// An empty agentId shows everyone
+function OfficeView({ agentId, theme, navigation }: { agentId: string } & Pick<PluginScreenProps, "theme" | "navigation">) {
   const frame = useRef<HtmlFrameHandle>(null);
   const [session, setSession] = useState("");
   const [isReady, setIsReady] = useState(false);
@@ -15,11 +24,13 @@ export function OfficePanel({ params, theme, navigation }: PluginAgentPanelProps
   const sendAnswer = useRpc(answerRpc);
   const sendAskCheck = useRpc(askCheckRpc);
   const sendDismiss = useRpc(dismissRpc);
+  const sendAskFix = useRpc(askFixRpc);
+  const sendAlerts = useRpc(setAlertsRpc);
   // What is on its way, so one click is never sent twice
   const sending = useRef(new Set<string>());
   const { data, error } = useQuery({
-    queryKey: ["office", params.agentId, session],
-    queryFn: () => readOffice({ agentId: params.agentId, session, isPanel: true }),
+    queryKey: ["office", agentId, session],
+    queryFn: () => readOffice({ agentId, session, isPanel: true }),
     refetchInterval: 1000,
     retry: false,
   });
@@ -74,6 +85,20 @@ export function OfficePanel({ params, theme, navigation }: PluginAgentPanelProps
     deliver(key, () => sendAskCheck({ person }));
   };
 
+  const askFix = (url: string) => {
+    const key = `fix:${url}`;
+    const found = data?.prs.find((pr) => pr.url === url);
+    if (!found) return reply(key, data ? "gone" : "failed");
+    if (!found.fix) return reply(key, "refused");
+    deliver(key, () => sendAskFix({ url }));
+  };
+
+  const setAlerts = (isOn: boolean) => {
+    if (!data) return reply("alerts", "failed");
+    if (!data.alerts.canChange) return reply("alerts", "refused");
+    deliver("alerts", () => sendAlerts({ isOn }));
+  };
+
   const dismiss = (id: string) => {
     const key = `dismiss:${id}`;
     const need = data?.needs.find((n) => n.id === id);
@@ -98,6 +123,8 @@ export function OfficePanel({ params, theme, navigation }: PluginAgentPanelProps
           if ("summary" in message) sendSummary();
           if ("answer" in message && typeof message.answer === "object" && message.answer !== null) answer(message.answer);
           if ("askCheck" in message && typeof message.askCheck === "string") askCheck(message.askCheck);
+          if ("askFix" in message && typeof message.askFix === "string") askFix(message.askFix);
+          if ("alerts" in message && typeof message.alerts === "boolean") setAlerts(message.alerts);
           if ("dismiss" in message && typeof message.dismiss === "string") dismiss(message.dismiss);
         }}
       />

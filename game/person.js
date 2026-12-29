@@ -12,6 +12,8 @@ const SHIRT = ['#e8432f', '#2f8fe0', '#ffc21f', '#8a5bd6', '#2fae5b', '#ec5a9a',
 const NIGHT = '#131315', SLATE = '#2c2c30', CHALK = '#f7f7f5'
 // A Claude agent's clothes: a terracotta jumper, cream trim and a four-point sparkle of our own
 const CLAY = '#d97757', CREAM = '#fbf0dc', TWINKLE = new THREE.MeshBasicMaterial({ color: '#ff9a5c', toneMapped: false })
+// Any other agent's clothes: plain grey-blue, no logo
+const MIST = '#7e93aa', DUSK = '#4d5b70', BOOT = '#38414e'
 const STYLES = [0, 1, 2, 3, 5, 6], SHORT = 4, INK = '#1d1714', WHITE = '#fbf7ec', DARK = '#22282b', EYE = '#ffffff', LIP = '#7a2f24', SHOE = ['#2a2422', '#6b3f22']
 export const hash = s => { let h = 7; for (const c of s) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h }
 
@@ -124,10 +126,10 @@ function makeHead(head, skin, hair, style, look, hasPhones, jaw, hasGlasses) {
 
 export class Person {
   constructor(id, look = {}) {
-    const h = hash(id), isClaude = look.agent === 'claude', isCodex = look.agent === 'codex', skin = look.skin || SKIN[h % 6], hair = HAIR[(h >>> 4) % 6], style = look.isShortHair ? SHORT : STYLES[(h >>> 13) % 6]
-    const shirt = isCodex ? NIGHT : isClaude ? CLAY : look.shirt || SHIRT[(h >>> 8) % 8], pants = isCodex ? SLATE : PANTS[(h >>> 11) % 4]
-    const jaw = (h >>> 24) % 3, hasGlasses = !look.cap && (h >>> 26) % 4 === 0, girth = (h >>> 28) % 3 === 0 ? 1.14 : 1, shoe = isCodex ? CHALK : SHOE[(h >>> 19) % 2]
-    const top = look.cap || isClaude || isCodex ? 1 : (h >>> 21) % 4, isLongSleeve = top === 1 || top === 2
+    const h = hash(id), isClaude = look.agent === 'claude', isCodex = look.agent === 'codex', isOther = look.agent === 'other', skin = look.skin || SKIN[h % 6], hair = HAIR[(h >>> 4) % 6], style = look.isShortHair ? SHORT : STYLES[(h >>> 13) % 6]
+    const shirt = isCodex ? NIGHT : isClaude ? CLAY : isOther ? MIST : look.shirt || SHIRT[(h >>> 8) % 8], pants = isCodex ? SLATE : isOther ? DUSK : PANTS[(h >>> 11) % 4]
+    const jaw = (h >>> 24) % 3, hasGlasses = !look.cap && (h >>> 26) % 4 === 0, girth = (h >>> 28) % 3 === 0 ? 1.14 : 1, shoe = isCodex ? CHALK : isOther ? BOOT : SHOE[(h >>> 19) % 2]
+    const top = look.cap || isClaude || isCodex || isOther ? 1 : (h >>> 21) % 4, isLongSleeve = top === 1 || top === 2
     this.g = new THREE.Group(); this.body = new THREE.Group(); this.g.add(this.body)
     dressTorso(this.body, top, shirt, pants, skin, girth)
     if (isClaude) dressJumper(this.body, girth)
