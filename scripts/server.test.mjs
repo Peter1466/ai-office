@@ -1556,6 +1556,18 @@ test('a stuck chat comes before a reply, the longest stuck first and the newest 
   const oldReply = reply(900), freshStuck = stuck(2), newReply = reply(5), oldStuck = stuck(60)
   const ids = [oldReply, freshStuck, newReply, oldStuck].map(s => s.id)
   assert.deepEqual(officeState('all').needs.map(n => n.person).filter(id => ids.includes(id)), [oldStuck.id, freshStuck.id, newReply.id, oldReply.id])
+  assert.equal(officeState(oldReply.id).needs[0].person, oldReply.id, 'the chat being looked at comes first')
+})
+
+test('a background command shows as running in a chat that only says idle, for a day at most', async () => {
+  configure(BASE)
+  const running = makeSession([asked('Start'), ...inBackground('bg-idle'), said('Started.')], { status: 'idle' })
+  const lead = async s => { await until(s, r => r.people[0]?.tokens); return s.read().people[0] }
+  assert.equal((await lead(running)).isShellRunning, true)
+  running.add(notified('bg-idle', 'completed', 0, 0))
+  await until(running, r => !r.people[0].isShellRunning)
+  const quiet = makeSession([asked('Start'), said('Done.')], { status: 'idle' })
+  assert.equal((await lead(quiet)).isShellRunning, false)
 })
 
 test('a live chat the show setting leaves out is called hidden, not ended', () => {

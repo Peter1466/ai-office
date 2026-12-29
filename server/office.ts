@@ -101,7 +101,7 @@ function isResting(p, { want, people, flagged, tally, now }) {
   if (!p.lead || p.session === want || p.status !== 'idle' || p.isShellRunning || p.t.current()) return false
   // Until its log is read, whether its last check failed is not known
   // A failed check, like a production write, is a warning and so is flagged
-  if (!tally?.isRead || (!p.isShellOver && isAwaiting(tally, p.startedAt)) || p.blocker || flagged.has(p.id)) return false
+  if (!tally?.isRead || p.blocker || flagged.has(p.id)) return false
   return now - p.t.mtime > STAYS_AFTER_DONE && !people.some(m => !m.lead && m.session === p.session && /^(working|thinking|waiting)$/.test(m.status))
 }
 
@@ -242,6 +242,8 @@ function readOffice(want) {
         p.place = place
         p.blocker = blockerOf(p, room, fresh, now)
         if (tally?.isRead) {
+          // Only a terminal chat says "shell"; for the others the log tells
+          p.isShellRunning ||= p.lead && p.status === 'idle' && !p.isShellOver && isAwaiting(tally, Math.max(p.startedAt, now - SHELL_HOLDS))
           p.tokens = { ...tally.tokens }; p.busyMs = tally.busy
           Object.assign(p, filesOf(tally, s.cwd))
           p.proof = proofOf(tally, p.lead ? teamTallies(file) : [])
@@ -272,12 +274,13 @@ function readOffice(want) {
   const flagged = new Set([...needs.filter(n => !n.isOld), ...warnings].flatMap(x => x.people || x.person))
   const gone = new Set(people.filter(p => isResting(p, { want, people, flagged, tally: fileOf(p), now })))
   const home = [...gone].map(p => ({ id: p.id, name: p.name, task: p.task, agentId: p.agentId, at: p.t.mtime, last: p.lastAction?.text || '', place: p.place }))
+  const isOwn = n => n.person === want || n.person.startsWith(want + ':')
   const state = {
     now, selected: want, left: home.length, home,
     // Alive but left out by the "show" setting, which must not read as ended
     isHidden: want === 'all' ? !sessions.length && live.length > 0 : !chosen.length && live.some(s => s.sessionId === want), prs, update: newVersion(),
-    // Longest stuck first among those holding a chat, newest first among the rest
-    needs: needs.sort((a, b) => !!a.isOther - !!b.isOther || rankOf(a) - rankOf(b) || (rankOf(a) ? b.at - a.at : a.at - b.at)), warnings: warnings.sort((a, b) => b.at - a.at),
+    // The chat being looked at comes first. Longest stuck first among those holding a chat, newest first among the rest
+    needs: needs.sort((a, b) => !!a.isOther - !!b.isOther || !!a.isOld - !!b.isOld || isOwn(b) - isOwn(a) || rankOf(a) - rankOf(b) || (rankOf(a) ? b.at - a.at : a.at - b.at)), warnings: warnings.sort((a, b) => b.at - a.at),
     // Somebody waiting on the person is shown as that and nothing else, with the question as the step
     people: people.filter(p => !gone.has(p)).map(({ t, isShellOver, ...p }) => {
       const need = p.blocker?.kind === 'you' && needs.find(n => n.person === p.id)
