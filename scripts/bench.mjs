@@ -317,6 +317,15 @@ if (mode === 'smoke') {
   check(`no name tag is under the header on a small window (${under})`, under === 0)
   await size(1400, 900); await run('dispatchEvent(new Event("resize")); document.querySelector("#fit").click(); __step(300)')
   await fresh(); await run('__step(10)'); await openTab('team')
+  const covered = () => run(`(() => { const panels = [...document.querySelectorAll('#side, #card')].map(e => e.getBoundingClientRect()).filter(r => r.width); return [...document.querySelectorAll('.tag')].filter(t => { const a = t.getBoundingClientRect(); return t.style.visibility !== 'hidden' && panels.some(r => a.right > r.left + 1 && a.left < r.right - 1 && a.bottom > r.top + 1 && a.top < r.bottom - 1) }).length })()`)
+  for (const [width, height] of [[1280, 800], [700, 600], [400, 800]]) {
+    await size(width, height); await fresh(); await run('dispatchEvent(new Event("resize")); document.querySelector("#fit").click(); __step(300)'); await openTab('team')
+    // Zooming in spreads the names across the whole window, the panel's part of it included
+    for (let i = 0; i < 4; i++) { await send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: width / 4, y: height / 3, deltaX: 0, deltaY: -120 }); await run('__step(8)') }
+    await run('__step(60)'); const n = await covered(); check(`no name shows through the panel at ${width}px (${n})`, n === 0)
+  }
+  await size(1400, 900); await run('dispatchEvent(new Event("resize")); document.querySelector("#fit").click(); __step(300)')
+  await fresh(); await run('__step(10)'); await openTab('team')
   // A lead who went home has no desk, and is still listed with the chat
   const wentHome = { id: 'gone', name: 'Lead · Opus 5.6', task: 'Old work', agentId: 'agent-gone', at: office(12).now - 600000, last: 'Ran the tests' }
   await post({ ...office(12), left: 1, home: [wentHome] }); await run('__step(10)'); await openTab('team'); await sent()
@@ -390,6 +399,10 @@ if (mode === 'smoke') {
   await run('__step(30)'); await tap('[data-id=n7] .drop'); check('and they work once the rows rest', (await sent()) === '{"dismiss":"n7"}')
   // A background command keeps somebody at their desk
   await post(asked()); await run('__step(600)'); await openTab('team')
+  const idle = asked().people.filter(p => p.status === 'idle').length - 1
+  check('the header does not call them on a break', await text('#chips [data-status=shell]') === '1 command still running' && await text('#chips [data-status=idle]') === `${idle} on a break` && (await text('#list [data-id=p10]')).includes('Command still running') && !(await text('#list [data-id=p10]')).includes('On a break'))
+  await click('#list [data-id=p10]'); check('nor does their card', await text('#card em') === 'Command still running')
+  await click('#card .close'); await click('#fit'); await run('__step(120)')
   const tagOf = i => run(`(() => { const t = [...document.querySelectorAll('button.tag')].find(t => t.firstChild.textContent === 'Worker ${i}'); return [t?.style.transform, t?.dataset.blocker, t?.children[1].textContent] })()`)
   const busy = await tagOf(10)
   check('a background command is signed as running', busy[1] === 'shell' && busy[2] === 'Background command still running')

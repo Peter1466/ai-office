@@ -20,7 +20,7 @@ button,select{font:inherit;color:inherit}
 .tag.nabil{--s:#8a5a34}.tag small{display:block;font-size:11.5px;font-weight:600;color:var(--muted)}.tag:has(small:not([hidden])){border-radius:12px}
 .tag[data-status=waiting] small{color:#fff}.tag[data-blocker=stuck] small{color:#8f5b00}.tag[data-blocker=agent] small{color:#2c5f9e}
 .tag.you{background:var(--accent);color:#ffd66b;font-weight:700;font-size:12px;padding:2px 9px;pointer-events:none}
-[data-status=working]{--s:#187a48}[data-status=thinking]{--s:#8f5b00}[data-status=waiting]{--s:#b3341f}[data-status=idle]{--s:#64716f}[data-status=done]{--s:#2c5f9e}
+[data-status=working]{--s:#187a48}[data-status=thinking]{--s:#8f5b00}[data-status=waiting]{--s:#b3341f}[data-status=idle]{--s:#64716f}[data-status=done]{--s:#2c5f9e}[data-status=shell]{--s:#187a48}
 [data-kind]{--k:#64716f}[data-kind=terminal]{--k:#187a48}[data-kind=code]{--k:#6a55a5}[data-kind=read]{--k:#c07a12}[data-kind=web]{--k:#2b7fb5}[data-kind=prod]{--k:#c23a2b}[data-kind=staging]{--k:#2b8f5e}[data-kind=team]{--k:#c44d7d}[data-kind=ask]{--k:#b3341f}
 .panel{position:fixed;background:var(--card);border-radius:14px;box-shadow:0 6px 22px #1f2d2c2e;z-index:2}
 #head{left:12px;top:12px;padding:12px 14px;width:min(290px,calc(100vw - 24px))}
@@ -108,7 +108,7 @@ button.item{cursor:pointer}button.item:hover{background:#f7f0e0}button.item:focu
 <canvas id="view" aria-label="3D office. The Team tab has the same information as text."></canvas>
 <section class="panel" id="head"><h1 id="title">AI Office</h1>
 <select id="pick" aria-label="Which session to watch"><option>Opening the office…</option></select>
-<div id="chips"><span class="chip" data-status="working" hidden></span><span class="chip" data-status="thinking" hidden></span><span class="chip" data-status="waiting" hidden></span><span class="chip" data-status="idle" hidden></span><span class="chip" data-status="done" hidden></span></div>
+<div id="chips"><span class="chip" data-status="working" hidden></span><span class="chip" data-status="thinking" hidden></span><span class="chip" data-status="waiting" hidden></span><span class="chip" data-status="shell" hidden></span><span class="chip" data-status="idle" hidden></span><span class="chip" data-status="done" hidden></span></div>
 <p id="counts" role="status"></p>
 <p id="demo" hidden><b>Demo</b><span role="status"></span><button>Exit demo</button></p>
 <div id="update" hidden><p><span role="status"></span><button class="how" aria-expanded="false">How to update</button><button class="later">Not now</button></p><p class="cmd" hidden><code>paseo plugin update ai-office || paseo plugin update agent-office</code><button class="take">Copy</button></p></div>
