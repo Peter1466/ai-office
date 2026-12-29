@@ -1701,18 +1701,24 @@ test('a Codex question outside Paseo is announced as Codex', () => withCodex(asy
 
 const escalatedCall = (id, minutes = 1) => codexRow('response_item', { type: 'custom_tool_call', name: 'exec', call_id: id, input: 'tools.exec_command({cmd:"touch /tmp/demo-out",sandbox_permissions:"require_escalated"});' }, minutes)
 const approval = { id: 'permission-exec-1', kind: 'tool', name: 'CodexBash', title: 'Run command: touch', description: 'May I write outside? API_KEY=abcd1234SECRETVALUE', input: { command: 'touch /tmp/demo-out' } }
-// A daemon that answers for every agent with what the test says it holds
+// A daemon whose one agent holds what the test says it holds
 function fakeDaemon(state) {
-  return { agents: { ref: () => ({ get pendingPermissions() { return state.pending }, refresh: async () => { state.asked++; if (state.isDown) throw new Error('down') } }) } }
+  return { agents: { list: async () => {
+    state.asked++
+    if (state.isDown) throw new Error('down')
+    return { entries: [{ agent: { id: state.id, provider: 'codex', status: 'running', pendingPermissions: state.pending } }], pageInfo: { hasMore: false } }
+  } } }
 }
 
 test('an approval a Codex chat waits on in Paseo comes from the daemon, not from its record', () => withCodex(async () => {
   configure(BASE)
-  const { watchPaseo } = await load('approvals.ts')
+  const { watchPaseo } = await load('roster.ts')
   const person = (r, s) => r.people.find(p => p.id === s.id), needsFor = (r, s) => r.needs.filter(n => n.person === s.id)
   const open = async (daemon, rows = [escalatedCall('a1')]) => {
+    watchPaseo(null)
     watchPaseo(fakeDaemon(daemon))
     const s = makeThread([...prompted('Start'), ...rows])
+    daemon.id = 'agent-' + s.id
     inPaseo(s)
     await untilCodex(r => person(r, s)?.now)
     return s
@@ -1917,7 +1923,7 @@ test('a lead who went home gets the same room back, whoever arrived meanwhile', 
 test('the count is the badge of the panel, and asks neither GitHub nor the update address', async t => {
   configure(BASE)
   const bin = path.join(HOME, 'gh-none'), log = path.join(bin, 'calls'), was = process.env.PATH, url = 'https://github.com/octo/count/pull/1'
-  write(path.join(bin, 'gh'), `#!/bin/sh\necho x >> '${log}'\nexit 1\n`)
+  write(path.join(bin, 'gh'), `#!/bin/sh\necho "$3" >> '${log}'\nexit 1\n`)
   fs.chmodSync(path.join(bin, 'gh'), 0o755)
   process.env.PATH = `${bin}:${was}`
   const fetched = t.mock.method(globalThis, 'fetch', async () => { throw new Error('offline') })
@@ -1932,11 +1938,162 @@ test('the count is the badge of the panel, and asks neither GitHub nor the updat
     const { needs } = countNeeds(), all = officeState('all')
     assert.equal(needs, all.needs.filter(n => !n.isOther && !n.isOld).length)
     assert.ok(all.needs.some(n => n.person === hidden.id && n.isOther), 'a chat that is not counted is there')
-    for (let i = 0; i < 100 && !fs.existsSync(log); i++) await sleep(20)
-    assert.ok(fs.existsSync(log), 'the panel does ask about the same pull request')
+    // Only a few are asked about at once, so it can take more than one reading
+    const isAsked = () => fs.existsSync(log) && fs.readFileSync(log, 'utf8').includes(url)
+    for (let i = 0; i < 500 && !isAsked(); i++) { officeState('all'); await sleep(20) }
+    assert.ok(isAsked(), 'the panel does ask about the same pull request')
     assert.equal(fetched.mock.callCount(), 1)
   } finally {
     process.env.PATH = was
     for (const x of [s, hidden]) fs.rmSync(path.join(process.env.CLAUDE_CONFIG_DIR, 'sessions', x.id + '.json'))
   }
 })
+
+const { watchPaseo, readRoster } = await load('roster.ts')
+const { sessionOfAgent } = await load('office.ts')
+const inRoster = (id, extra = {}) => ({ id, provider: 'opencode', status: 'idle', title: 'Demo other ' + id, cwd: '/tmp/demo-other', model: 'demo/model', createdAt: ago(20), updatedAt: ago(1), pendingPermissions: [], persistence: { sessionId: 'ses-' + id }, ...extra })
+// A Paseo that lists these agents, a page at a time when a size is given
+function listing(agents, size = agents.length || 1) {
+  const fake = { asked: 0, agents: { list: async ({ page }) => {
+    fake.asked++
+    const from = Number(page.cursor || 0), to = from + size
+    return { entries: agents.slice(from, to).map(agent => ({ agent })), pageInfo: { hasMore: to < agents.length, nextCursor: to < agents.length ? String(to) : null } }
+  } } }
+  return fake
+}
+async function withRoster(fake, want = 'all') {
+  watchPaseo(null)
+  watchPaseo(fake)
+  officeState(want)
+  await sleep(20)
+  return officeRpc.output.parse(officeState(want))
+}
+const others = r => r.people.filter(p => p.tool === 'other')
+// Every chat shown under its own name
+const OPEN_BOOK = { ...BASE, show: [], nicknames: {} }
+
+test('an agent of another provider gets one desk, and one with a log or a closed one gets none', async t => {
+  configure(OPEN_BOOK)
+  t.after(() => watchPaseo(null))
+  const logged = makeSession([asked('Start')], { status: 'busy' })
+  const fake = listing([
+    inRoster('open', { status: 'running' }), inRoster('second', { provider: 'my-agent', status: 'initializing' }),
+    inRoster('custom', { provider: 'my-claude', persistence: { sessionId: logged.id } }),
+    inRoster('runtime', { provider: 'my-claude', persistence: null, runtimeInfo: { sessionId: logged.id } }),
+    inRoster('plain', { provider: 'claude' }), inRoster('cdx', { provider: 'codex' }),
+    inRoster('shut', { status: 'closed' }), inRoster('gone', { archivedAt: ago(1) }),
+  ], 3)
+  const r = await withRoster(fake)
+  assert.deepEqual(others(r).map(p => [p.id, p.provider, p.status, p.session, p.agentId, p.task]).sort(), [
+    ['paseo:open', 'OpenCode', 'working', 'paseo:open', 'open', 'Demo other open'],
+    ['paseo:second', 'My agent', 'working', 'paseo:second', 'second', 'Demo other second'],
+  ])
+  assert.equal(fake.asked, 3, 'every page is read')
+  assert.match(others(r)[0].name, /^Lead \d+ · /)
+  assert.equal(r.people.filter(p => p.id === logged.id).length, 1)
+  assert.ok(r.sessions.some(s => s.id === 'paseo:open' && s.project === 'demo-other'))
+  assert.deepEqual(officeState('paseo:open').people.map(p => p.id), ['paseo:open'])
+})
+
+test('a request of another agent is a need that only opens the chat, and an error keeps its words to itself', async t => {
+  configure(OPEN_BOOK)
+  t.after(() => watchPaseo(null))
+  const secret = 'ghp_abcdefghijklmnopqrstuvwxyz012345'
+  const fake = listing([
+    inRoster('held', { status: 'running', title: `Use ${secret}`, pendingPermissions: [{ id: 'r1', kind: 'tool', description: `Run it with ${secret}`, input: { command: `echo ${secret}` } }] }),
+    inRoster('broke', { status: 'error', lastError: 'quota exceeded for the demo account' }),
+  ])
+  const r = await withRoster(fake)
+  const [need] = r.needs.filter(n => n.person === 'paseo:held')
+  assert.deepEqual([need.id, need.tool, need.provider, need.kind, need.answer, need.agentId, need.isOther, need.canDismiss], ['paseo:held:r1', 'other', 'OpenCode', 'permission', 'none', 'held', false, false])
+  assert.match(need.text, /^Run it with/)
+  const [held, broke] = ['paseo:held', 'paseo:broke'].map(id => r.people.find(p => p.id === id))
+  assert.deepEqual([held.status, held.blocker.kind], ['waiting', 'you'])
+  assert.deepEqual([broke.status, broke.lastAction.text, broke.task], ['idle', 'Stopped with an error', 'Stopped with an error: Demo other broke'])
+  assert.doesNotMatch(JSON.stringify(r), /ghp_abc|quota exceeded/)
+  const { paseo, sent } = fakePaseo()
+  assert.equal((await answer({ needId: need.id, option: 0 }, paseo)).status, 'refused')
+  assert.equal(sent.length, 0)
+})
+
+test('another agent goes home after three idle minutes, and one the settings hide only says it waits', async t => {
+  configure(BASE)
+  t.after(() => watchPaseo(null))
+  const fake = listing([
+    inRoster('quiet', { updatedAt: ago(4) }), inRoster('fresh', { updatedAt: ago(2) }),
+    inRoster('failed', { status: 'error', updatedAt: ago(60) }), inRoster('long', { status: 'error', updatedAt: ago(25 * 60) }),
+    inRoster('private', { title: 'a private one', pendingPermissions: [{ id: 'r2', kind: 'question', title: 'Which one?' }] }),
+  ])
+  const r = await withRoster(fake)
+  assert.deepEqual(others(r).map(p => p.id).sort(), ['paseo:failed', 'paseo:fresh'])
+  assert.deepEqual(r.home.filter(h => h.id.startsWith('paseo:')).map(h => [h.id, h.agentId]).sort(), [['paseo:long', 'long'], ['paseo:quiet', 'quiet']])
+  assert.deepEqual(r.needs.filter(n => n.person === 'paseo:private').map(n => [n.isOther, n.kind]), [[true, 'question']])
+  assert.ok(!r.sessions.some(s => s.id === 'paseo:private'))
+  assert.equal(others(r).some(p => p.id === 'paseo:private'), false)
+  assert.equal(officeState('paseo:private').isHidden, true)
+  assert.deepEqual(officeState('paseo:quiet').people.map(p => p.id), ['paseo:quiet'], 'the picked chat is never an empty room')
+})
+
+test('a Paseo that never answers leaves the office working, and is asked again', async t => {
+  configure(BASE)
+  t.after(() => watchPaseo(null))
+  const s = makeSession([asked('Start'), said('Should I go on?')])
+  const silent = { asked: 0, agents: { list: () => { silent.asked++; return new Promise(() => {}) } } }
+  const r = await withRoster(silent, 'paseo:soon')
+  assert.ok(r.sessions.some(x => x.id === 'paseo:soon'), 'the chat asked for does not read as ended yet')
+  assert.ok(officeState('all').people.some(p => p.id === s.id))
+  assert.equal(silent.asked, 1)
+  let clock = Date.now()
+  t.mock.method(Date, 'now', () => clock)
+  clock += 30_000
+  officeState('all')
+  assert.equal(silent.asked, 2)
+})
+
+test('one list serves every reading, more often while the office is open, and a failed one says nothing', async t => {
+  configure(BASE)
+  t.after(() => watchPaseo(null))
+  let clock = Date.now() + 10 * 24 * 3600_000
+  t.mock.method(Date, 'now', () => clock)
+  const fake = listing([inRoster('one')])
+  watchPaseo(null)
+  watchPaseo(fake)
+  const read = async seconds => { clock += seconds * 1000; const got = readRoster(clock); await sleep(5); return got }
+  await read(0)
+  await read(4)
+  assert.equal(fake.asked, 1, 'closed: every ten seconds')
+  await read(7)
+  assert.equal(fake.asked, 2)
+  github.noteWatched()
+  await read(4)
+  assert.equal(fake.asked, 3, 'open: every three')
+  fake.agents.list = async () => { throw new Error('down') }
+  await read(4)
+  assert.equal(await read(1), undefined)
+})
+
+test('a chat of a provider without logs is found by its agent', () => {
+  const record = (id, provider, sessionId) => write(path.join(process.env.PASEO_HOME, 'agents', 'demo', id + '.json'), JSON.stringify({ id, provider, persistence: { sessionId } }))
+  const logged = makeSession([asked('Start')])
+  record('rec-other', 'opencode', 'ses-x')
+  record('rec-custom', 'my-claude', logged.id)
+  record('rec-claude', 'claude', 'ses-y')
+  assert.deepEqual(['rec-other', 'rec-custom', 'rec-claude'].map(sessionOfAgent), ['paseo:rec-other', logged.id, 'ses-y'])
+})
+
+test('what Paseo said before a Codex step began says nothing about it', () => withCodex(async () => {
+  configure(BASE)
+  const daemon = { pending: [], asked: 0 }
+  watchPaseo(null)
+  watchPaseo(fakeDaemon(daemon))
+  try {
+    const s = makeThread(prompted('Start'))
+    daemon.id = 'agent-' + s.id
+    inPaseo(s)
+    const person = r => r.people.find(p => p.id === s.id)
+    await untilCodex(r => daemon.asked && person(r))
+    s.add(escalatedCall('late', -0.1))
+    assert.equal(person(await untilCodex(r => person(r)?.now)).isMaybeWaiting, true)
+    assert.equal(daemon.asked, 1)
+  } finally { watchPaseo(null) }
+}))

@@ -1,9 +1,9 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { answer, askCheck, dismiss } from "./server/answer";
-import { watchPaseo } from "./server/approvals";
 import { noteWatched } from "./server/github";
 import { stopNotify, syncNotify } from "./server/notify";
 import { countNeeds, officeState, officeSummary, sessionOfAgent } from "./server/office";
+import { watchPaseo } from "./server/roster";
 import { addWorkflow } from "./server/workflow";
 import { answerRpc, askCheckRpc, countRpc, dismissRpc, officeRpc, summaryRpc } from "./shared/office";
 

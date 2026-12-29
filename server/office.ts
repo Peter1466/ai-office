@@ -5,11 +5,12 @@ import path from 'node:path'
 import os from 'node:os'
 import { createHash } from 'node:crypto'
 import { hasAskedCheck, isDismissed } from './answer.ts'
-import { readPending } from './approvals.ts'
 import { CLAUDE, listCrew, liveSessions as claudeSessions, readJson, sessionFile } from './claude.ts'
 import { liveSessions as codexSessions } from './codex.ts'
 import { blockerOf, isHeld, needsOf, warningsOf, OLD_AFTER } from './attention.ts'
 import { isSettled, isUnreadable, prState, sameFilesOf } from './github.ts'
+import { isOtherProvider, listOthers, makeOther, OTHER, titleOf } from './others.ts'
+import { readRoster } from './roster.ts'
 import { filesOf, proofOf } from './proof.ts'
 import { placeOf } from './place.ts'
 import { isAwaiting, openedBy, tallies } from './scan.ts'
@@ -201,11 +202,13 @@ function jobNeeds(live, asking, now) {
     }))
 }
 
-// Paseo is asked only while a Codex step is unfinished; nothing back means it has not said
-function askPaseo(s, record, people) {
+// What Paseo holds matters only while a Codex step is unfinished; nothing back means it has not said
+function readRequests(s, record, people, roster) {
   if (s.tool !== 'codex' || !record) return undefined
   const started = people.flatMap(p => [...p.t.pending.values()].map(d => d.at))
-  return started.length ? readPending(record.id, Math.max(...started)) : []
+  if (!started.length) return []
+  // An answer from before the step began says nothing about it
+  return roster?.at >= Math.max(...started) ? roster.agents.find(a => a.id === record.id)?.pendingPermissions : undefined
 }
 const isEscalated = p => [...p.t.pending.values()].some(d => d.isEscalated)
 
@@ -224,15 +227,22 @@ function readOffice(want, isCounting = false) {
   // Remembered before the dismissed ones go, so a job does not bring a dismissed question back
   const unanswered = found => { found.forEach(n => asking.add(n.person)); return found.filter(n => !isDismissed(n)) }
   let isScanning = false
+  const roster = readRoster(now)
+  const others = listOthers(roster?.agents || [], live).map(agent => {
+    const raw = titleOf(agent), isListed = isShownName(raw)
+    return { agent, task: nick(raw), isListed, isHere: isListed && (want === 'all' || want === OTHER + agent.id) }
+  })
+  const seats = chosen.length + others.filter(o => o.isHere).length
+  const numberOf = i => seats > 1 ? ` ${i + 1}` : ''
   for (const s of chosen) {
     try {
       const file = logOf(s)
       if (!file) continue
       const record = records.get(s.sessionId), team = teamOf(s, file, isHeld(s, record))
-      const mine = [leadOf(s, file, chosen.length > 1 ? ` ${chosen.indexOf(s) + 1}` : ''), ...team.here]
+      const mine = [leadOf(s, file, numberOf(chosen.indexOf(s))), ...team.here]
       const room = { session: s, record, name: nick(s.name), people: mine }
       const place = record ? null : placeOf(s)
-      const requests = askPaseo(s, record, mine)
+      const requests = readRequests(s, record, mine, roster)
       const asked = unanswered(needsOf({ ...room, now, requests })).map(n => ({ ...n, place }))
       // An old reply raises no sign and keeps nobody at a desk
       const fresh = asked.filter(n => !n.isOld)
@@ -270,9 +280,20 @@ function readOffice(want, isCounting = false) {
       const file = logOf(s)
       if (!file) continue
       const record = records.get(s.sessionId), people = [leadOf(s, file, '')]
-      const found = unanswered(needsOf({ session: s, record, name: nick(s.name), people, now, requests: askPaseo(s, record, people) }))
+      const found = unanswered(needsOf({ session: s, record, name: nick(s.name), people, now, requests: readRequests(s, record, people, roster) }))
       needs.push(...found.map(n => ({ ...n, place: record ? null : placeOf(s), isOther: !isShown(s), ...(!isShown(s) && { answer: 'none' }) })))
     } catch { /* never break the office */ }
+  }
+  // Agents known only through Paseo: a desk when shown, and what they wait on either way
+  const seated = [], wentHome = []
+  for (const { agent, task, isListed, isHere } of others) {
+    const other = makeOther(agent, { number: numberOf(chosen.length + seated.length), task, now })
+    needs.push(...other.needs.map(n => ({ ...n, isOther: !isListed })))
+    if (!isHere) continue
+    // One that failed stays a day, to be seen
+    const isResting = want !== other.person.id && other.person.status === 'idle' && now - other.at > (other.isFailed ? OLD_AFTER : STAYS_AFTER_DONE)
+    if (isResting) wentHome.push(other)
+    else seated.push(other.person)
   }
   needs.push(...jobNeeds(live, asking, now).filter(n => !isDismissed(n)))
   // A count is asked all day long, so it never reaches GitHub
@@ -280,20 +301,26 @@ function readOffice(want, isCounting = false) {
   const warnings = warningsOf(people, fileOf, now)
   const flagged = new Set([...needs.filter(n => !n.isOld), ...warnings].flatMap(x => x.people || x.person))
   const gone = new Set(people.filter(p => isResting(p, { want, people, flagged, tally: fileOf(p), now })))
-  const home = [...gone].map(p => ({ id: p.id, name: p.name, task: p.task, agentId: p.agentId, at: p.t.mtime, last: p.lastAction?.text || '', place: p.place }))
+  const homeOf = (p, at) => ({ id: p.id, name: p.name, task: p.task, agentId: p.agentId, at, last: p.lastAction?.text || '', place: p.place })
+  const home = [...[...gone].map(p => homeOf(p, p.t.mtime)), ...wentHome.map(o => homeOf(o.person, o.at))]
+  const listed = others.filter(o => o.isListed)
   const isOwn = n => n.person === want || n.person.startsWith(want + ':')
   const state = {
     now, selected: want, left: home.length, home,
     // Alive but left out by the "show" setting, which must not read as ended
-    isHidden: want === 'all' ? !sessions.length && live.length > 0 : !chosen.length && live.some(s => s.sessionId === want), prs, update: isCounting ? null : newVersion(),
+    isHidden: want === 'all' ? !sessions.length && !listed.length && live.length + others.length > 0
+      : !chosen.length && (live.some(s => s.sessionId === want) || others.some(o => !o.isListed && OTHER + o.agent.id === want)), prs, update: isCounting ? null : newVersion(),
     // The chat being looked at comes first. Longest stuck first among those holding a chat, newest first among the rest
     needs: needs.sort((a, b) => !!a.isOther - !!b.isOther || !!a.isOld - !!b.isOld || isOwn(b) - isOwn(a) || rankOf(a) - rankOf(b) || (rankOf(a) ? b.at - a.at : a.at - b.at)), warnings: warnings.sort((a, b) => b.at - a.at),
     // Somebody waiting on the person is shown as that and nothing else, with the question as the step
-    people: people.filter(p => !gone.has(p)).map(({ t, isShellOver, ...p }) => {
+    people: [...people.filter(p => !gone.has(p)), ...seated].map(({ t, isShellOver, ...p }) => {
       const need = p.blocker?.kind === 'you' && needs.find(n => n.person === p.id)
       return need ? { ...p, status: 'waiting', now: p.now || { kind: 'ask', text: need.text, at: need.at } } : p
     }),
-    sessions: sessions.map(s => ({ id: s.sessionId, name: nick(s.name), project: s.cwd ? base(s.cwd) : '', status: s.status })),
+    sessions: [...sessions.map(s => ({ id: s.sessionId, name: nick(s.name), project: s.cwd ? base(s.cwd) : '', status: s.status })),
+      ...listed.map(o => ({ id: OTHER + o.agent.id, name: o.task, project: o.agent.cwd ? base(o.agent.cwd) : '' })),
+      // Until Paseo has answered, the chat asked for must not read as ended
+      ...(!roster && want.startsWith(OTHER) ? [{ id: want, name: 'Chat', project: '' }] : [])],
   }
   return { state, isScanning, isReading: isScanning || isReading, isUnread }
 }
@@ -308,14 +335,16 @@ export const officeSummary = session => {
   return { text: writeSummary(state, { isReading, isUnread }) }
 }
 
-// Paseo stores the Claude session behind each of its agents in the agent's own record.
+// Paseo stores the session behind each of its agents in the agent's own record; one with no log here goes by its agent
 export function sessionOfAgent(agentId) {
   if (!/^[\w-]+$/.test(agentId)) return ''
   const root = path.join(PASEO, 'agents')
   try {
     for (const p of fs.readdirSync(root)) {
       const f = path.join(root, p, agentId + '.json')
-      if (fs.existsSync(f)) return JSON.parse(fs.readFileSync(f, 'utf8')).persistence?.sessionId || ''
+      if (!fs.existsSync(f)) continue
+      const { provider, persistence } = JSON.parse(fs.readFileSync(f, 'utf8')), id = persistence?.sessionId || ''
+      return !isOtherProvider(provider) || liveSessions().some(s => s.sessionId === id) ? id : OTHER + agentId
     }
   } catch { /* record is being rewritten */ }
   return ''
