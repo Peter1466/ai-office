@@ -4,6 +4,10 @@ To update: `paseo plugin update ai-office`
 
 **From 0.1.0:** run `paseo plugin update agent-office`. Your copy keeps the id `agent-office`, shows the new name, and keeps your settings. Only if you want the new id too: `paseo plugin remove agent-office`, then `paseo plugin install git:Peter1466/ai-office`.
 
+## 0.3.0
+
+- In progress.
+
 ## 0.2.0
 
 - **New name:** the office is now AI Office, plugin id `ai-office`. Your settings stay where they are. It shows Claude Code agents today.
