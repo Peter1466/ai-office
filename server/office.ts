@@ -4,11 +4,11 @@ import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import { createHash } from 'node:crypto'
-import { hasAskedCheck, isDismissed } from './answer.ts'
+import { hasAskedCheck, hasAskedFix, isDismissed } from './answer.ts'
 import { CLAUDE, listCrew, liveSessions as claudeSessions, readJson, sessionFile } from './claude.ts'
 import { liveSessions as codexSessions } from './codex.ts'
 import { blockerOf, isHeld, needsOf, warningsOf, OLD_AFTER } from './attention.ts'
-import { isSettled, isUnreadable, prState, sameFilesOf } from './github.ts'
+import { fixOf, isSettled, isUnreadable, prState, sameFilesOf } from './github.ts'
 import { isOtherProvider, listOthers, makeOther, OTHER, titleOf } from './others.ts'
 import { readRoster } from './roster.ts'
 import { filesOf, proofOf } from './proof.ts'
@@ -160,15 +160,25 @@ function paseoRecords() {
   return bySession
 }
 
+// Offered only when a click could work: an idle Claude chat in Paseo, not yet asked about this commit
+function offerFix(pr, opener, records) {
+  const fix = fixOf(pr)
+  const isAskable = fix && pr.head && opener.tool !== 'codex' && opener.status === 'idle' && records.has(opener.sessionId) && !hasAskedFix(pr, fix)
+  return isAskable ? { fix, fixPerson: opener.sessionId } : { fix: null, fixPerson: '' }
+}
+
 // Newest first
-function pullRequests(sessions) {
+function pullRequests(sessions, records) {
   const urls = new Map()
   for (const s of sessions) {
-    try { const file = logOf(s); if (file) for (const [url, at] of openedBy(s.sessionId, file, crewFiles(s)).urls) urls.set(url, at) } catch { /* never break the office */ }
+    try { const file = logOf(s); if (file) for (const [url, at] of openedBy(s.sessionId, file, crewFiles(s)).urls) urls.set(url, { at, opener: s }) } catch { /* never break the office */ }
   }
-  const listed = [...urls].sort((a, b) => b[1] - a[1]).map(([url]) => url)
+  const listed = [...urls].sort((a, b) => b[1].at - a[1].at).map(([url]) => url)
   const prs = listed.map(prState).filter(Boolean)
-  return { prs: prs.map(({ paths, ...pr }) => ({ ...pr, sameFiles: sameFilesOf({ ...pr, paths }, prs) })), isReading: !listed.every(isSettled), isUnread: listed.some(isUnreadable) }
+  return {
+    prs: prs.map(({ paths, head, isConflicting, ...pr }) => ({ ...pr, sameFiles: sameFilesOf({ ...pr, paths }, prs), ...offerFix({ ...pr, head, isConflicting }, urls.get(pr.url).opener, records) })),
+    isReading: !listed.every(isSettled), isUnread: listed.some(isUnreadable),
+  }
 }
 
 // Background jobs blocked on the person. The id follows the question, as Claude rewrites the time without asking anew
@@ -297,7 +307,7 @@ function readOffice(want, isCounting = false) {
   }
   needs.push(...jobNeeds(live, asking, now).filter(n => !isDismissed(n)))
   // A count is asked all day long, so it never reaches GitHub
-  const { prs, isReading, isUnread } = isCounting ? { prs: [], isReading: false, isUnread: false } : pullRequests(chosen)
+  const { prs, isReading, isUnread } = isCounting ? { prs: [], isReading: false, isUnread: false } : pullRequests(chosen, records)
   const warnings = warningsOf(people, fileOf, now)
   const flagged = new Set([...needs.filter(n => !n.isOld), ...warnings].flatMap(x => x.people || x.person))
   const gone = new Set(people.filter(p => isResting(p, { want, people, flagged, tally: fileOf(p), now })))
