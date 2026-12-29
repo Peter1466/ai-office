@@ -49,8 +49,12 @@ export function showcase(at) {
   Object.assign(others[2], { kind: 'background', who: 'Background job', session: 'Nightly link check', context: 'claude attach 7f3a', answer: 'none', options: [], canDismiss: true, place: { app: '', folder: 'docs-site' } })
   Object.assign(others.at(-1), { isOld: true, canDismiss: true, at: demo.now - 31 * 3600000 })
   Object.assign(demo.people[10], { isShellRunning: true, status: 'idle', now: null, blocker: null })
-  Object.assign(demo.people[3], { agentId: '', place: { app: 'GoLand', folder: 'shop' } })
-  demo.needs.find(n => n.person === 'p3').place = { app: 'GoLand', folder: 'shop' }
+  // The question can be answered here, so its chat is in Paseo; the plan's chat is not
+  for (const [i, agentId, place] of [[3, 'agent-3', null], [4, '', { app: 'GoLand', folder: 'shop' }]]) for (const x of [demo.people[i], demo.needs.find(n => n.person === 'p' + i)]) Object.assign(x, { agentId, place })
+  // The builder runs its tests, so its card shows a real step
+  const builder = demo.people[1], step = (kind, text, peek) => ({ ...builder.now, kind, text, state: 'ok', peek })
+  const test = { ...step('terminal', 'Running npm test -- src/cart', { title: 'npm test -- src/cart', lines: ['npm test -- src/cart'], out: ['PASS src/cart/total.test.js', 'PASS src/cart/coupon.test.js', 'Tests: 18 passed, 18 total'] }), state: 'running', at: demo.now - 42000 }
+  Object.assign(builder, { now: test, lastAction: test, canAskCheck: false, log: [step('read', 'Reading src/cart/total.js'), step('code', 'Editing src/cart/items.js'), step('code', 'Editing src/cart/total.js'), test] })
   demo.people[2].proof = { state: 'unknown', command: '', checkedAt: 0, editedAt: demo.now }
   for (const p of demo.prs) if (p.state === 'open' || p.state === 'draft') Object.assign(p, { additions: 24 * (p.number - 100), deletions: 4 * (p.number - 100), changedFiles: p.number - 99 })
   for (const [i, other] of [[0, 103], [2, 101]]) demo.prs[i].sameFiles = [{ number: other, files: ['src/cart/total.js', 'src/cart/coupon.js'], total: 2 }]

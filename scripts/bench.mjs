@@ -421,12 +421,23 @@ if (mode === 'smoke') {
   const old = office(12); delete old.needs; delete old.warnings; delete old.canOpen; for (const p of old.prs) { delete p.next; delete p.turn; delete p.updatedAt }
   await post(old); await run('__step(10)'); await openTab('prs'); check('old data still draws', await run(`document.querySelectorAll('#items .item').length`) === 7)
 } else if (mode === 'readme') {
-  // The picture for the README, from made-up data only
-  const demo = showcase()
+  // The pictures for the README and Paseo's plugin list, from made-up data only
   await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false })
-  await open('#virtual'); await run('__step(2)'); await post(demo); await run('__step(900)'); await sleep(400)
-  const file = path.join(here, 'docs/office.png'); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64'))
-  console.log(`${file}: ${Math.round(fs.statSync(file).size / 1024)} KB`)
+  await open('#virtual'); await run('__step(2)')
+  // The page has its own clock here, so the made-up times are counted from it
+  const clock = () => run('Date.now()'), demo = showcase(await clock() - 14 * 60000)
+  await post(demo); await run('__step(900)')
+  const picture = async name => {
+    await sleep(400); const file = path.join(here, 'docs', name + '.png')
+    fs.writeFileSync(file, Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64')); console.log(`${file}: ${Math.round(fs.statSync(file).size / 1024)} KB`)
+  }
+  const click = (sel, steps) => run(`document.querySelector(${JSON.stringify(sel)}).click(); __step(${steps})`)
+  await picture('office')
+  await click('#tabs [data-tab=prs]', 10); await picture('pull-requests')
+  await click('#tabs [data-tab=team]', 10); await click('#list [data-id=p1]', 120); await post({ ...demo, now: await clock() }); await run('__step(2)'); await picture('card')
+  await click('#card .close', 10); await click('#fit', 120); await click('#tabs [data-tab=needs]', 10)
+  for (let i = 0; i < 9; i++) { await send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 690, y: 480, deltaX: 0, deltaY: -120 }); await run('__step(8)') }
+  await run('__step(60)'); await picture('needs-you')
 } else if (mode === 'shots') {
   // Colour transitions run on the real clock, so they get a moment to finish
   const shot = async name => (await sleep(300), fs.writeFileSync(path.join(out, name + '.png'), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64')))
