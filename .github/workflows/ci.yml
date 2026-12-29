@@ -36,7 +36,7 @@ jobs:
             exit 1
           fi
       - run: npx tsc --noEmit
-      - run: node --test scripts/server.test.mjs
+      - run: node --test scripts/server.test.mjs scripts/loop.test.mjs
       - name: The office state matches its contract with no Claude data
         run: node scripts/check.mjs
       - run: node scripts/walls.mjs

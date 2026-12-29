@@ -8,6 +8,7 @@ import { createServer } from 'node:http'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 import { office, showcase } from '../game/demo.mjs'
+import { seatPeople } from '../game/seats.mjs'
 
 const here = fileURLToPath(new URL('..', import.meta.url))
 const [mode = 'perf', root = here, out = path.join(os.tmpdir(), 'ai-office-bench')] = process.argv.slice(2)
@@ -22,8 +23,9 @@ const game = bundle.outputFiles[0].text
 // Fixed randomness, draw call counting and, for screenshots, a clock that only moves when told to
 const harness = `(() => {
   let seed = 5; Math.random = () => (seed = (seed * 16807) % 2147483647) / 2147483647
-  const n = window.__n = { draws: 0, frames: 0, uploads: 0, tris: 0 }; let inFrame = false
+  const n = window.__n = { draws: 0, frames: 0, uploads: 0, tris: 0, live: 0 }; let inFrame = false
   const G = WebGL2RenderingContext.prototype
+  for (const [k, d] of [['createBuffer', 1], ['deleteBuffer', -1]]) { const f = G[k]; G[k] = function (...a) { if (d > 0 || a[0]) n.live += d; return f.apply(this, a) } }
   for (const k of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced']) { const f = G[k]; G[k] = function (...a) { n.draws++; inFrame = true; return f.apply(this, a) } }
   for (const k of ['texImage2D', 'texSubImage2D']) { const f = G[k]; G[k] = function (...a) { n.uploads++; return f.apply(this, a) } }
   const raf = window.requestAnimationFrame.bind(window)
@@ -39,6 +41,12 @@ fs.writeFileSync(path.join(out, 'bench.html'), html)
 // Sandboxed the way the panel's frame is, which blocks forms and storage
 const server = createServer((request, response) => response.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': 'sandbox allow-scripts' }).end(html))
 await new Promise(r => server.listen(0, '127.0.0.1', r))
+// The same page with its insides on window, for checks the screen alone cannot make
+const hooked = async () => {
+  const contents = "import './main.js'; import { nabil } from './nabil.js'; import { office, workers } from './state.js'; import { player } from './player.js'; window.__office = { nabil, office, workers, player }"
+  const code = (await build({ stdin: { contents, resolveDir: path.join(root, 'game') }, bundle: true, minify: true, format: 'iife', write: false, legalComments: 'none', nodePaths: [path.join(here, 'node_modules')] })).outputFiles[0].text
+  const page = path.join(out, 'hooked.html'); fs.writeFileSync(page, html.replace(game.replace(/<\/script/gi, '<\\/script'), () => code.replace(/<\/script/gi, '<\\/script'))); return page
+}
 
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'ao-chrome-'))
 const chrome = spawn(CHROME, ['--headless=new', ...process.platform === 'darwin' ? ['--use-angle=metal'] : [], '--enable-gpu', '--hide-scrollbars', '--window-size=1400,900', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', 'about:blank'], { stdio: 'ignore' })
@@ -53,6 +61,14 @@ ws.onmessage = e => { const m = JSON.parse(e.data); if (m.id) { waiting.get(m.id
 const send = (method, params = {}) => new Promise((ok, no) => { waiting.set(++id, m => m.error ? no(new Error(method + ': ' + m.error.message)) : ok(m.result)); ws.send(JSON.stringify({ id, method, params })) })
 const run = async expression => (await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })).result.value
 
+// Several sessions at once: each entry is a lead's id and how many teammates it has
+const sessions = (spec, away = []) => {
+  const data = office(spec.reduce((n, [, size]) => n + 1 + size, 0)); let i = 0
+  for (const [id, size] of spec) for (let k = 0; k <= size; k++) Object.assign(data.people[i++], { id: k ? id + k : id, lead: !k, session: id, name: k ? `${id} mate ${k}` : `${id} lead`, task: 'Session ' + id, blocker: null, status: 'working' })
+  data.sessions = spec.map(([id]) => ({ id, name: 'Session ' + id, project: 'demo' })); data.needs = []; data.warnings = []
+  data.people = data.people.filter(p => !away.includes(p.id))
+  return data
+}
 const post = data => run(`postMessage(${JSON.stringify(data)}, '*')`), feed = (count, isEmpty) => post(office(count, isEmpty))
 const open = async hash => { await send('Page.navigate', { url: `http://127.0.0.1:${server.address().port}/?${Math.random()}${hash}` }); await sleep(1500) }
 
@@ -119,9 +135,68 @@ if (mode === 'smoke') {
   const desks = await run(`[...document.querySelectorAll('button.tag:not(.you):not(.nabil)')].map(t => t.style.transform)`)
   check('after much coming and going everyone has their own desk', desks.length === 12 && new Set(desks).size === 12)
   await feed(12); await run('__step(900)')
+  // Leads with and without teams: who gets a glass room, and what happens to it while its lead is away
+  const spec = [['Ada', 4], ['Ben', 0], ['Cy', 2]]
+  let plan = [], chairs = new Map()
+  const assign = (teams, away = []) => { const data = sessions(teams, away); ({ plan, chairs } = seatPeople(plan, new Map([...chairs].filter(([id]) => data.people.some(p => p.id === id))), data.people, data.sessions.map(s => s.id))) }
+  const where = id => { const c = chairs.get(id); return `${plan.indexOf(c.row)}.${c.col}` }, rooms = () => plan.filter(r => r.isRoom).map(r => r.lead).join()
+  assign(spec); check('a lead with a team gets a room, a lone chat does not', rooms() === 'Ada,Cy' && where('Ada') === '0.0' && !chairs.get('Ben').row.isRoom && new Set([...chairs.keys()].map(where)).size === 9)
+  const mates = () => ['Ada1', 'Ada2', 'Ada3', 'Ada4', 'Cy', 'Cy1', 'Ben'].map(where).join(), placed = mates()
+  assign(spec, ['Ada']); check('a lead going home moves nobody else', rooms() === 'Ada,Cy' && mates() === placed)
+  assign(spec); check('and gets the same room back', where('Ada') === '0.0' && mates() === placed)
+  assign(spec, ['Ada', 'Ada1', 'Ada2', 'Ada3', 'Ada4']); check('the room stands while nobody needs it', rooms() === 'Ada,Cy')
+  assign([['Ada', 4], ['Ben', 1], ['Cy', 2]], ['Ada', 'Ada1', 'Ada2', 'Ada3', 'Ada4']); check('a new team takes it before the office grows', rooms() === 'Ben,Cy' && where('Ben') === '0.0')
+  plan = []; chairs = new Map(); assign([['Ada', 0]]); check('a chat alone in the office has a room', rooms() === 'Ada')
+  // The same on the screen
+  const names = () => run(`[...document.querySelectorAll('button.tag')].map(t => t.firstChild.textContent).sort().join()`)
+  await post(sessions(spec)); await run('__step(900)')
+  check('three sessions are all at their desks', (await names()).split(',').length === 9 && await run(`new Set([...document.querySelectorAll('button.tag:not(.you):not(.nabil)')].map(t => t.style.transform)).size`) === 9)
+  const near = (a, b) => { const [p, q] = [a, b].map(t => t.match(/[\d.]+/g)?.map(Number)); return !!p && !!q && Math.abs(p[0] - q[0]) < 2 && Math.abs(p[1] - q[1]) < 2 }
+  const tag = () => run(`[...document.querySelectorAll('button.tag')].find(t => t.firstChild.textContent === 'Ada lead')?.style.transform || ''`), home = await tag()
+  await run(`document.querySelector('#list [data-id=Ada]').click(); __step(60)`); check('clicking a lead opens their card', await run(`document.querySelector('#card h2').textContent === 'Ada lead'`))
+  await post(sessions(spec, ['Ada'])); await run('__step(12)'); check('a lead leaving walks out', !!await tag() && await tag() !== home && await run(`document.querySelector('#card').hidden`))
+  await run('__step(900)'); check('and is gone, with the team still there', !await tag() && (await names()).split(',').length === 8)
+  await run(`document.querySelector('#fit').click(); __step(90)`); await post(sessions(spec)); await run('__step(900)'); await run(`document.querySelector('#fit').click(); __step(90)`)
+  check('and walks back to the same desk', near(await tag(), home))
+  // Into a lead's room: Nabil with the coffee, then you with a cup, both through the door and never the glass
+  await send('Page.navigate', { url: 'file://' + await hooked() + '#virtual' }); await sleep(1500); await run('__step(2)')
+  const onlyLead = sessions(spec); for (const p of onlyLead.people) p.status = p.id === 'Ada' ? 'working' : 'idle'
+  await post(onlyLead)
+  // Steps in small ticks and notes every time the walker passes from one side of a room's walls to the other
+  await run(`window.__follow = (who, done) => {
+    const { office } = __office, inside = (r, p) => p.x > r.x0 && p.x < r.x1 && p.z > r.z0 && p.z < r.z1, crossings = []
+    let last = who.pos.clone()
+    for (let i = 0; i < 1500 && !done(); i++) {
+      __step(1); const now = who.pos
+      for (const r of office.room.rooms) if (inside(r, last) !== inside(r, now)) crossings.push(Math.abs(now.z - r.z1) < .3 && now.x > r.door[0] && now.x < r.door[1])
+      last = now.clone()
+    }
+    return { isDone: done(), crossings }
+  }`)
+  const byDoor = trip => trip.isDone && trip.crossings.length > 0 && trip.crossings.every(Boolean)
+  const coffee = await run(`__follow(__office.nabil.body, () => __office.nabil.cups.has('Ada'))`)
+  check('Nabil brings a lead coffee through the door of their room', byDoor(coffee))
+  const leadTag = `[...document.querySelectorAll('button.tag')].find(t => t.firstChild.textContent === 'Ada lead')`
+  await run(`(() => { const { player, workers } = __office, lead = workers.get('Ada'); player.carry('cup'); player.pos.set(lead.desk.seat.x - 1.5, 0, lead.desk.seat.z) })()`)
+  await press('e'); check('nothing is handed over through the glass', await run(`__office.player.carrying === 'cup'`))
+  await run(`(() => { const { player, office } = __office; player.pos.copy(office.room.home); ${leadTag}.click() })()`)
+  const handed = await run(`__follow(__office.player, () => __office.player.carrying !== 'cup')`)
+  check('a coffee is handed over at the lead\'s desk, going in by the door', byDoor(handed) && await run(`document.querySelector('#score').textContent === '☕ 1 delivered'`))
+  await open('#virtual'); await run('__step(2)')
+  await feed(12); await run('__step(900)')
   const hide = hidden => run(`Object.defineProperty(document, 'hidden', { configurable: true, get: () => ${hidden} }); document.dispatchEvent(new Event('visibilitychange'))`)
   await hide(true); await run('__n.draws = 0; __step(30)'); check('nothing is drawn while hidden', await run('__n.draws') === 0)
   await hide(false); await run('__step(30)'); check('drawing resumes when shown', await run('__n.draws') > 0)
+  // Arrivals and departures must free what they put on the graphics card
+  const round = async () => { await feed(12); await run('__step(900)'); await feed(0); await run('__step(900)') }
+  await round(); const held = await run('__n.live')
+  for (let i = 0; i < 3; i++) await round()
+  const left = await run('__n.live'); check(`people leaving free their buffers (${held} then ${left})`, left <= held)
+  // Ten seconds of an office where everyone stands and waits takes fewer than 30 frames a second
+  const still = office(12); for (const p of still.people) Object.assign(p, { status: 'waiting', blocker: null })
+  await open('#virtual'); await run('__step(2)'); await post(still); await run('__step(900)')
+  const frames = await run('(() => { let n = 0; for (let i = 0; i < 600; i++) { const d = __n.draws; __step(1, 1000 / 60); n += __n.draws > d } return n })()')
+  check(`a calm office draws less often (${frames} frames in 10 s)`, frames > 0 && frames < 280)
   await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
   await open('#virtual'); await run('__step(2)'); await feed(12); await run('__n.draws = 0; __step(90)'); check('reduced motion draws, but seldom', await run('__n.draws') > 0)
 } else if (mode === 'panel') {
@@ -242,6 +317,15 @@ if (mode === 'smoke') {
   check(`no name tag is under the header on a small window (${under})`, under === 0)
   await size(1400, 900); await run('dispatchEvent(new Event("resize")); document.querySelector("#fit").click(); __step(300)')
   await fresh(); await run('__step(10)'); await openTab('team')
+  const covered = () => run(`(() => { const panels = [...document.querySelectorAll('#side, #card')].map(e => e.getBoundingClientRect()).filter(r => r.width); return [...document.querySelectorAll('.tag')].filter(t => { const a = t.getBoundingClientRect(); return t.style.visibility !== 'hidden' && panels.some(r => a.right > r.left + 1 && a.left < r.right - 1 && a.bottom > r.top + 1 && a.top < r.bottom - 1) }).length })()`)
+  for (const [width, height] of [[1280, 800], [700, 600], [400, 800]]) {
+    await size(width, height); await fresh(); await run('dispatchEvent(new Event("resize")); document.querySelector("#fit").click(); __step(300)'); await openTab('team')
+    // Zooming in spreads the names across the whole window, the panel's part of it included
+    for (let i = 0; i < 4; i++) { await send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: width / 4, y: height / 3, deltaX: 0, deltaY: -120 }); await run('__step(8)') }
+    await run('__step(60)'); const n = await covered(); check(`no name shows through the panel at ${width}px (${n})`, n === 0)
+  }
+  await size(1400, 900); await run('dispatchEvent(new Event("resize")); document.querySelector("#fit").click(); __step(300)')
+  await fresh(); await run('__step(10)'); await openTab('team')
   // A lead who went home has no desk, and is still listed with the chat
   const wentHome = { id: 'gone', name: 'Lead · Opus 5.6', task: 'Old work', agentId: 'agent-gone', at: office(12).now - 600000, last: 'Ran the tests' }
   await post({ ...office(12), left: 1, home: [wentHome] }); await run('__step(10)'); await openTab('team'); await sent()
@@ -263,7 +347,7 @@ if (mode === 'smoke') {
   await post(office(0)); await run('__step(5)'); check('an empty reading leaves the demo on', await run(`!document.querySelector('#demo').hidden`))
   await click('#demo button'); await openTab('today'); check('the demo summary does not stay behind', !(await run(`document.querySelector('#items').textContent`)).includes('Merged today')); await openTab('needs'); await sent()
   await run(`document.querySelector('#items .act').click(); __step(10)`)
-  await click('#demo button'); check('Exit demo brings the empty office back', await run(`document.querySelector('#demo').hidden`)); await run('__step(600)'); check('and the made-up people leave', await run(`document.querySelectorAll('button.tag').length`) === 0)
+  await click('#demo button'); check('Exit demo brings the empty office back', await run(`document.querySelector('#demo').hidden`)); await run('__step(1500)'); check('and the made-up people leave', await run(`document.querySelectorAll('button.tag').length`) === 0)
   await openTab('needs'); await click('#items .act'); await post(office(12)); await run('__step(600)')
   check('a real session ends the demo', await run(`document.querySelector('#demo').hidden && [...document.querySelectorAll('button.tag')].some(t => t.firstChild.textContent === 'Worker 4')`))
   // A newer version is mentioned without getting in the way of the needs
@@ -281,16 +365,79 @@ if (mode === 'smoke') {
   check('a new user is told what to do', await run(`document.querySelector('#items .empty').textContent.startsWith('No Claude Code sessions yet')`))
   const many = office(12); for (let i = 0; i < 130; i++) many.prs.push({ ...many.prs[5], number: 200 + i }); await post(many); await run('__step(10)'); await openTab('prs')
   check('a long history of pull requests is cut short', await run(`document.querySelectorAll('#items .item').length`) === 15 && await run(`document.querySelector('#items .empty').textContent`) === '122 older not shown')
+  // Dismiss, offers, old questions, background commands and what a pull request touches
+  const asked = () => {
+    const d = office(12), [first, second] = d.needs.filter(n => n.isOther)
+    Object.assign(d.needs.find(n => n.id === 'n7'), { isOffer: true, canDismiss: true })
+    Object.assign(first, { kind: 'background', context: 'claude attach 7f3a', answer: 'none', options: [], canDismiss: true, place: { app: '', folder: 'docs-site' } })
+    Object.assign(d.needs.at(-1), { isOld: true, canDismiss: true })
+    Object.assign(second, { place: { app: 'Terminal', folder: 'api' }, agentId: '' })
+    d.needs.find(n => n.id === 'n3').place = { app: 'GoLand', folder: 'shop' }
+    Object.assign(d.people[3], { agentId: '', place: { app: 'GoLand', folder: 'shop' } })
+    Object.assign(d.people[10], { isShellRunning: true, status: 'idle', now: null, blocker: null })
+    Object.assign(d.prs[0], { additions: 120, deletions: 8, changedFiles: 4, sameFiles: [{ number: 103, files: ['src/a.js', 'src/b.js', 'lib/c.js'], total: 5 }] })
+    return d
+  }
+  await open('#virtual'); await run('__step(2)')
+  await run(`window.__sent = []; addEventListener('message', e => { if (!e.data.people) __sent.push(JSON.stringify(e.data)) })`)
+  await post(asked()); await run('__step(900)'); await openTab('needs'); await sent()
+  check('an offer is labelled quietly', await text('[data-id=n7] .quiet') === 'Offer' && await run(`!document.querySelector('[data-id=n3] .quiet')`))
+  const groups = () => run(`[...document.querySelectorAll('#items .group')].map(g => g.textContent + ':' + g.getAttribute('aria-expanded')).join()`)
+  check(`old questions are folded away and not counted (${await groups()})`, await groups() === 'Other chats4:false,Older1:false' && await run(`!document.querySelector('[data-id=o4]')`) && await text('#tabs [data-tab=needs] span') === '4')
+  check('a chat with no tab to open says where it runs', await text('[data-id=n3] .where') === 'GoLand · shop' && await run(`!document.querySelector('[data-id=n4] .where')`))
+  const tap = sel => run(`document.querySelector(${JSON.stringify(sel)}).dispatchEvent(new MouseEvent('click', { detail: 1, bubbles: true })); __step(1)`)
+  await run('__step(30)'); await run(`[...document.querySelectorAll('#items .group')].forEach(g => g.click()); __step(1)`)
+  check('a background job says so and how to reach it', await text('[data-id=o0] .ask, [data-id=o0] .quiet') === 'Background agent' && await text('[data-id=o0] .ctx') === 'claude attach 7f3a' && await text('[data-id=o0] .where') === 'docs-site')
+  await tap('[data-id=o0] .drop'); check('a click just after the rows moved is ignored', (await sent()) === '')
+  await run('__step(30)'); await tap('[data-id=o0] .drop'); await run(`document.querySelector('[data-id=o0] .drop').click()`)
+  check('Dismiss asks once', (await sent()) === '{"dismiss":"o0"}' && !(await isOn('[data-id=o0] .drop')) && await text('[data-id=o0] .state') === 'Sending…')
+  for (const [status, words] of [['sent', 'Dismissed'], ['gone', 'Already gone'], ['refused', 'This one cannot be dismissed']]) { await answered('dismiss:o0', status); check(`a dismissed row says ${words}`, await text('[data-id=o0] .state') === words && !(await isOn('[data-id=o0] .drop'))) }
+  await answered('dismiss:o0', 'failed'); check('a failed dismiss can be tried again', await isOn('[data-id=o0] .drop'))
+  // A question answered elsewhere pulls the next one under the pointer
+  await run('__step(30)'); const gone = asked(); gone.needs.shift(); await post(gone); await run('__step(1)'); await sent()
+  await tap('[data-id=n4] ~ [data-id=n7] .reply button'); await tap('[data-id=n7] .drop'); check('no answer or dismiss lands on rows that just moved', (await sent()) === '')
+  await run('__step(30)'); await tap('[data-id=n7] .drop'); check('and they work once the rows rest', (await sent()) === '{"dismiss":"n7"}')
+  // A background command keeps somebody at their desk
+  await post(asked()); await run('__step(600)'); await openTab('team')
+  const idle = asked().people.filter(p => p.status === 'idle').length - 1
+  check('the header does not call them on a break', await text('#chips [data-status=shell]') === '1 command still running' && await text('#chips [data-status=idle]') === `${idle} on a break` && (await text('#list [data-id=p10]')).includes('Command still running') && !(await text('#list [data-id=p10]')).includes('On a break'))
+  await click('#list [data-id=p10]'); check('nor does their card', await text('#card em') === 'Command still running')
+  await click('#card .close'); await click('#fit'); await run('__step(120)')
+  const tagOf = i => run(`(() => { const t = [...document.querySelectorAll('button.tag')].find(t => t.firstChild.textContent === 'Worker ${i}'); return [t?.style.transform, t?.dataset.blocker, t?.children[1].textContent] })()`)
+  const busy = await tagOf(10)
+  check('a background command is signed as running', busy[1] === 'shell' && busy[2] === 'Background command still running')
+  await run('__step(1800)'); const later2 = await tagOf(10), quiet = asked(); quiet.people[10].isShellRunning = false
+  await post(quiet); await run('__step(900)')
+  check('they stay at the desk until it ends', later2[0] === busy[0] && (await tagOf(10))[0] !== busy[0])
+  // Pull requests
+  await openTab('prs')
+  check('a pull request says how big it is', await text('#items .item:has(.size) .size') === '+120 -8, 4 files')
+  check('and which other one changes the same files', await text('#items .same') === 'Same files as #103: a.js, b.js, c.js and 2 more')
+  await post({ ...asked(), people: asked().people.map((p, i) => i === 3 ? { ...p, proof: { state: 'unknown', command: '', checkedAt: 0, editedAt: 1 } } : p) }); await run('__step(10)'); await openTab('team')
+  check("Can't tell is left off the team list", await run(`document.querySelector('#list [data-id=p3] small').hidden`))
+  await click('#list [data-id=p3]'); check('and said on the card, with where the chat runs', await text('#card .proof span') === "Can't tell if this was checked" && (await text('#card .role')).endsWith('GoLand · shop'))
+  await click('#card .close')
   // An older server sends none of the new fields
   const old = office(12); delete old.needs; delete old.warnings; delete old.canOpen; for (const p of old.prs) { delete p.next; delete p.turn; delete p.updatedAt }
   await post(old); await run('__step(10)'); await openTab('prs'); check('old data still draws', await run(`document.querySelectorAll('#items .item').length`) === 7)
 } else if (mode === 'readme') {
-  // The picture for the README, from made-up data only
-  const demo = showcase()
+  // The pictures for the README and Paseo's plugin list, from made-up data only
   await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false })
-  await open('#virtual'); await run('__step(2)'); await post(demo); await run('__step(900)'); await sleep(400)
-  const file = path.join(here, 'docs/office.png'); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64'))
-  console.log(`${file}: ${Math.round(fs.statSync(file).size / 1024)} KB`)
+  await open('#virtual'); await run('__step(2)')
+  // The page has its own clock here, so the made-up times are counted from it
+  const clock = () => run('Date.now()'), demo = showcase(await clock() - 14 * 60000)
+  await post(demo); await run('__step(900)')
+  const picture = async name => {
+    await sleep(400); const file = path.join(here, 'docs', name + '.png')
+    fs.writeFileSync(file, Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64')); console.log(`${file}: ${Math.round(fs.statSync(file).size / 1024)} KB`)
+  }
+  const click = (sel, steps) => run(`document.querySelector(${JSON.stringify(sel)}).click(); __step(${steps})`)
+  await picture('office')
+  await click('#tabs [data-tab=prs]', 10); await picture('pull-requests')
+  await click('#tabs [data-tab=team]', 10); await click('#list [data-id=p1]', 120); await post({ ...demo, now: await clock() }); await run('__step(2)'); await picture('card')
+  await click('#card .close', 10); await click('#fit', 120); await click('#tabs [data-tab=needs]', 10)
+  for (let i = 0; i < 9; i++) { await send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 690, y: 480, deltaX: 0, deltaY: -120 }); await run('__step(8)') }
+  await run('__step(60)'); await picture('needs-you')
 } else if (mode === 'shots') {
   // Colour transitions run on the real clock, so they get a moment to finish
   const shot = async name => (await sleep(300), fs.writeFileSync(path.join(out, name + '.png'), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64')))
@@ -315,9 +462,20 @@ if (mode === 'smoke') {
   await click('#card .close'); await openNeeds(); await click('.group')
   await click('[data-id=n3] .opts button'); await post({ answered: { key: 'need:n3', status: 'gone' } }); await run('__step(5)'); await shot('answered')
   await post({ ...office(12), update: { current: '0.2.0', latest: '0.3.0' } }); await click('#update .how'); await run('__step(10)'); await shot('update')
+  const size = (width, height) => send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: false })
+  // Glass rooms: several sessions, one with its lead away, at night and on a narrow screen
+  const many = [['Ada', 4], ['Ben', 0], ['Cy', 2], ['Dee', 3]]
+  await open('#virtual'); await run('__step(2)'); await post(sessions(many)); await run('__step(900)'); await shot('rooms')
+  await run(`document.querySelector('#list [data-id=Ada]').click(); __step(120)`); await shot('rooms-lead')
+  await run(`document.querySelector('#card .close').click(); __step(90)`)
+  await post(sessions(many, ['Cy'])); await run('__step(900)'); await shot('rooms-away')
+  await run(`(() => { const D = Date; window.Date = class extends D { getHours() { return 22 } }; })(); __timers(); __step(300)`); await shot('rooms-night')
+  await size(400, 800); await open('#virtual'); await run('__step(2)'); await post(sessions(many)); await run('__step(600)'); await shot('rooms-narrow')
+  await size(1400, 900); await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
+  await open('#virtual'); await run('__step(2)'); await post(sessions(many)); await run('__step(120)'); await shot('rooms-reduced')
+  await send('Emulation.setEmulatedMedia', { features: [] })
   await open('#virtual'); await run('__step(2)'); await feed(0); await run('__step(120)'); await shot('empty-new')
   await click('#items .act'); await run('__step(900)'); await click('#fit'); await run('__step(90)'); await shot('demo')
-  const size = (width, height) => send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: false })
   await size(400, 800); await open('#virtual'); await run('__step(2)'); await feed(12); await run('__step(300)'); await shot('narrow'); for (const name of tabs.slice(0, 4)) await tab(name, '-narrow')
   await run(`document.querySelector('#list [data-id=p0]').click(); __step(90)`); await shot('card-narrow')
   await run(`document.querySelector('#card').scrollTop = 420; __step(5)`); await shot('card-narrow-scrolled')
@@ -345,6 +503,11 @@ if (mode === 'smoke') {
   const rows = []
   await open(''); await feed(12); const feeder = setInterval(() => feed(12).catch(() => {}), 1000)
   await sleep(8000); rows.push(await measure('12 agents'))
+  // Four sessions, three of them with a team, so three glass rooms are on screen
+  const several = () => post(sessions([['Ada', 4], ['Ben', 0], ['Cy', 2], ['Dee', 3]]))
+  await open(''); await several(); const again = setInterval(() => several().catch(() => {}), 1000)
+  await sleep(8000); rows.push(await measure('4 sessions')); clearInterval(again)
+  await open(''); await feed(12)
   await run(`Object.defineProperty(document, 'hidden', { configurable: true, get: () => true }); document.dispatchEvent(new Event('visibilitychange'))`); await sleep(1000); rows.push(await measure('view hidden'))
   clearInterval(feeder)
   await open(''); await feed(0); await sleep(4000); rows.push(await measure('no agents'))

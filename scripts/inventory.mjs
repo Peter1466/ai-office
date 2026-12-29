@@ -49,13 +49,14 @@ function fingerprint(scene) {
 }
 
 const result = {}
-for (const [rows, parked, isNight] of [[1, 4, false], [3, 12, true], [6, 24, false]]) {
+const lead = { isRoom: true, lead: 'p', name: 'A session' }, open = { isRoom: false }
+for (const [rows, parked, isNight] of [[1, 4, false], [3, 12, true], [6, 24, false], [[lead, open, lead], 8, false]]) {
   seed = 5
   const scene = new THREE.Scene(), room = buildRoom(rows); scene.add(room.g)
   room.outside.park(parked); room.outside.night(isNight); room.night(isNight)
   const people = ['you', 'lead', 'p1', 'p2', 'p3', 'p4', 'p5', 'p6'].map((id, i) => { const p = new Person(id, { isShortHair: i === 1 }); p.pos.set(i - 4, 0, 3); p.carry([null, 'cup', 'paddle', 'shelf', 'web', 'team', 'prod', 'staging'][i]); scene.add(p.g); return p })
   const cat = new Cat(); cat.g.position.set(0, 0, 9); scene.add(cat.g)
-  result[`${rows} rows, ${parked} parked, ${isNight ? 'night' : 'day'}`] = fingerprint(scene)
+  result[`${Array.isArray(rows) ? 'glass rooms in ' + rows.length : rows} rows, ${parked} parked, ${isNight ? 'night' : 'day'}`] = fingerprint(scene)
 }
 
 if (isWrite) { fs.writeFileSync(golden, JSON.stringify(result)); console.log('baseline saved') }

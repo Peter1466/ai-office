@@ -12,14 +12,20 @@ const action = z.object({
 // Why somebody is not moving: held up by you, by another agent, or by a step that takes far too long
 const blocker = z.object({ kind: z.enum(["you", "agent", "stuck"]), text: z.string(), since: z.number(), on: z.array(z.string()).optional() });
 
+// Where a chat outside Paseo runs; app is empty when it can't be told
+const place = z.object({ app: z.string(), folder: z.string() });
+
 // Something only you can answer; agentId is the Paseo chat to open, empty when the session has none
 const need = z.object({
   id: z.string(), person: z.string(), agentId: z.string(), who: z.string(), session: z.string(),
-  kind: z.enum(["question", "plan", "permission", "reply"]),
+  kind: z.enum(["question", "plan", "permission", "reply", "background"]),
   text: z.string(), context: z.string(), options: z.array(z.string()), at: z.number(),
   descriptions: z.array(z.string()).default([]),
   // What the panel may send: one of the options, a short text, or nothing, which leaves only opening the chat
   answer: z.enum(["options", "text", "none"]).default("none"), isOther: z.boolean().default(false),
+  // An offer ("Want me to…?") counts, below real questions; an old one is folded away and not counted
+  isOffer: z.boolean().default(false), isOld: z.boolean().default(false), canDismiss: z.boolean().default(false),
+  place: place.nullable().default(null),
 });
 
 // Whether a check (test, build, lint) ran after the last edit; a fact from the log, never a judgement
@@ -39,7 +45,7 @@ export const officeRpc = defineRpc({
   output: z.object({
     now: z.number(), selected: z.string(), left: z.number(),
     // Leads who went home: no desk, still listed with their chat
-    home: z.array(z.object({ id: z.string(), name: z.string(), task: z.string(), agentId: z.string(), at: z.number(), last: z.string() })).default([]),
+    home: z.array(z.object({ id: z.string(), name: z.string(), task: z.string(), agentId: z.string(), at: z.number(), last: z.string(), place: place.nullable().default(null) })).default([]),
     // Set when a newer version is published
     update: z.object({ current: z.string(), latest: z.string() }).nullable().default(null),
     needs: z.array(need).default([]), warnings: z.array(warning).default([]),
@@ -51,11 +57,16 @@ export const officeRpc = defineRpc({
       // The one next step, and whose move it is
       next: z.string().optional(), turn: z.enum(["you", "agent", "reviewer", "ci", "nobody"]).optional(),
       reviewers: z.array(z.string()).optional(), updatedAt: z.number().optional(),
+      additions: z.number().optional(), deletions: z.number().optional(), changedFiles: z.number().optional(),
+      // Other open pull requests of the same repository that change the same files; at most 3 names each
+      sameFiles: z.array(z.object({ number: z.number(), files: z.array(z.string()), total: z.number() })).default([]),
     })),
     isHidden: z.boolean().default(false),
     sessions: z.array(z.object({ id: z.string(), name: z.string(), project: z.string() })),
     people: z.array(z.object({
       id: z.string(), lead: z.boolean(), name: z.string(), role: z.string(), task: z.string(),
+      // Whose team, so a teammate keeps their place while the lead is away
+      session: z.string().default(""),
       status: z.enum(["working", "thinking", "waiting", "idle", "done"]),
       now: action.nullable(), lastAction: action.nullable(), log: z.array(action),
       model: z.string(), tools: z.number(), startedAt: z.number(),
@@ -64,6 +75,8 @@ export const officeRpc = defineRpc({
       cost: z.string().optional(), busyMs: z.number().optional(),
       proof: proof.nullable().default(null), canAskCheck: z.boolean().default(false), context: context.nullable().default(null),
       files: z.array(file).default([]), fileCount: z.number().default(0),
+      // The turn is over, but a command it started in the background still runs
+      isShellRunning: z.boolean().default(false), place: place.nullable().default(null),
     })),
   }),
 });
@@ -87,4 +100,11 @@ export const askCheckRpc = defineRpc({
   name: "office.ask_check",
   input: z.object({ person: z.string() }),
   output: z.object({ status: z.enum(["sent", "gone", "refused", "busy", "failed", "unsure"]) }),
+});
+
+// Clears a reply or an old background job from the list, on the user's click; never something that holds a chat
+export const dismissRpc = defineRpc({
+  name: "office.dismiss",
+  input: z.object({ needId: z.string() }),
+  output: z.object({ status: z.enum(["sent", "gone", "refused", "failed"]) }),
 });

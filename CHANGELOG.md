@@ -4,6 +4,18 @@ To update: `paseo plugin update ai-office`
 
 **From 0.1.0:** run `paseo plugin update agent-office`. Your copy keeps the id `agent-office`, shows the new name, and keeps your settings. Only if you want the new id too: `paseo plugin remove agent-office`, then `paseo plugin install git:Peter1466/ai-office`.
 
+## 0.3.0
+
+- **Dismiss** a reply you don't need to answer. A new question from the same chat still shows.
+- **A calmer Needs you list.** The chat you opened the office from comes first. "Want me to…?" endings are marked **Offer** and sit below real questions. Replies older than a day fold into **Older** and raise no sign.
+- **Background jobs:** a Claude Code background agent that is blocked on you now shows, with the command to open it.
+- **Command still running:** a chat that waits for a background command says so, and no longer looks idle.
+- **Where a chat runs:** a chat outside Paseo shows its app and folder.
+- **Pull request size,** and which open pull requests change the same files.
+- **Easier to read:** larger text and clearer labels in the panel.
+- **Lighter:** less work for the graphics card, and a slow computer gets a simpler picture until it keeps up again.
+- **Glass rooms for leads.** A lead with a team sits at a bigger desk behind glass, next to that team, with the session's name on the wall.
+
 ## 0.2.0
 
 - **New name:** the office is now AI Office, plugin id `ai-office`. Your settings stay where they are. It shows Claude Code agents today.

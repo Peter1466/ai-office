@@ -1,7 +1,7 @@
 // @ts-nocheck
 // The only things the panel may send to an agent, each on a click and each checked again against Paseo first.
 import { loadKept, saveKept } from './keep.ts'
-import { officeState } from './office.ts'
+import { jobNeedsOf, officeState } from './office.ts'
 import { clip, mask, plainWords } from './text.ts'
 
 const RUN_CHECKS = "Run this project's checks on the final version and show the output. Don't change anything else."
@@ -9,8 +9,9 @@ const RUN_CHECKS = "Run this project's checks on the final version and show the 
 const QUEUED = { activeTurnBehavior: 'queue' }
 // What was sent is remembered this long, far beyond the life of any question or edit
 const KEPT = 7 * 24 * 60 * 60_000
-function pruneOld(map, now) {
-  for (const [key, at] of map) if (now - at > KEPT) map.delete(key)
+const DISMISSED_KEPT = 365 * 24 * 60 * 60_000
+function pruneOld(map, now, kept = KEPT) {
+  for (const [key, at] of map) if (now - at > kept) map.delete(key)
   return map
 }
 const going = new Set(), answered = new Map()
@@ -20,6 +21,9 @@ async function deliver(send) {
   try { await send(); return 'sent' } catch { return 'unsure' }
 }
 const asked = pruneOld(loadKept('asked'), Date.now())
+
+const dismissed = pruneOld(loadKept('dismissed'), Date.now(), DISMISSED_KEPT)
+export const isDismissed = need => dismissed.has(need.id)
 
 const editKey = p => `${p.id}:${p.proof?.editedAt}`
 export const hasAskedCheck = p => asked.has(editKey(p))
@@ -87,4 +91,17 @@ export async function askCheck({ person }, paseo) {
     if (isSpent(status)) { pruneOld(asked, Date.now()).set(editKey(p), Date.now()); saveKept('asked', asked) }
     return status
   })
+}
+
+// Clears a need from the list; a newer question has its own id, so it shows again
+export function dismiss({ needId }: { needId: string }): { status: "sent" | "gone" | "refused" } {
+  const need = officeState('all').needs.find(n => n.id === needId)
+  if (!need) return { status: 'gone' }
+  if (!need.canDismiss) return { status: 'refused' }
+  const now = Date.now()
+  pruneOld(dismissed, now, DISMISSED_KEPT)
+  // Its chat may be a background job, which asks the same once the chat has ended
+  for (const id of [needId, ...jobNeedsOf(need.person)]) dismissed.set(id, now)
+  saveKept('dismissed', dismissed)
+  return { status: 'sent' }
 }

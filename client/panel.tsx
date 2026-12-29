@@ -3,7 +3,7 @@ import { HtmlFrame, type HtmlFrameHandle } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { View } from "react-native";
-import { answerRpc, askCheckRpc, officeRpc, summaryRpc } from "../shared/office";
+import { answerRpc, askCheckRpc, dismissRpc, officeRpc, summaryRpc } from "../shared/office";
 import { page } from "./page";
 
 export function OfficePanel({ params, theme, navigation }: PluginAgentPanelProps) {
@@ -14,6 +14,7 @@ export function OfficePanel({ params, theme, navigation }: PluginAgentPanelProps
   const readSummary = useRpc(summaryRpc);
   const sendAnswer = useRpc(answerRpc);
   const sendAskCheck = useRpc(askCheckRpc);
+  const sendDismiss = useRpc(dismissRpc);
   // What is on its way, so one click is never sent twice
   const sending = useRef(new Set<string>());
   const { data, error } = useQuery({
@@ -73,6 +74,14 @@ export function OfficePanel({ params, theme, navigation }: PluginAgentPanelProps
     deliver(key, () => sendAskCheck({ person }));
   };
 
+  const dismiss = (id: string) => {
+    const key = `dismiss:${id}`;
+    const need = data?.needs.find((n) => n.id === id);
+    if (!need) return reply(key, data ? "gone" : "failed");
+    if (!need.canDismiss) return reply(key, "refused");
+    deliver(key, () => sendDismiss({ needId: id }));
+  };
+
   return (
     <View style={{ flex: 1, backgroundColor: theme.colors.surface0 }}>
       <HtmlFrame
@@ -89,6 +98,7 @@ export function OfficePanel({ params, theme, navigation }: PluginAgentPanelProps
           if ("summary" in message) sendSummary();
           if ("answer" in message && typeof message.answer === "object" && message.answer !== null) answer(message.answer);
           if ("askCheck" in message && typeof message.askCheck === "string") askCheck(message.askCheck);
+          if ("dismiss" in message && typeof message.dismiss === "string") dismiss(message.dismiss);
         }}
       />
     </View>

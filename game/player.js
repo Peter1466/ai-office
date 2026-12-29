@@ -12,6 +12,8 @@ export const player = new Person('you', { shirt: '#22282b', skin: '#e2ab80', cap
 export const youTag = document.createElement('div'); youTag.className = 'tag you'; youTag.textContent = 'You'; $('#tags').append(youTag)
 export const keys = new Set(); let errand = null, sayUntil = 0, hintAt = 0, coffees = 0
 const flat = (a, b) => Math.hypot(a.x - b.x, a.z - b.z)
+// Close enough to hand something over, and not on the other side of glass
+const isReach = (w, d) => flat(player.pos, w.body.pos) < d && office.room.roomAt(player.pos) === office.room.roomAt(w.body.pos)
 const say = text => { set($('#hint'), text); sayUntil = office.now + 2.6 }
 function grabCoffee() { player.carry('cup'); say('Coffee in hand. Take it to someone who is working hard.') }
 function giveCoffee(w) {
@@ -37,7 +39,7 @@ function nearby() {
   if (couchSpot) return { up: true }
   if (flat(player.pos, office.room.coffee) < 1.6 && player.carrying !== 'cup') return { coffee: true }
   const seat = freeSeat(player.pos); if (seat && flat(player.pos, seat.at) < .9) return { seat }
-  let best = null, d = 1.7; for (const w of workers.values()) { const n = flat(player.pos, w.body.pos); if (n < d && !w.isLeaving) { d = n; best = w } }
+  let best = null, d = 1.7; for (const w of workers.values()) { const n = flat(player.pos, w.body.pos); if (n < d && !w.isLeaving && isReach(w, d)) { d = n; best = w } }
   return best && { w: best }
 }
 function use() { const n = nearby(); if (n?.up) { standUp(); say('Back on your feet.') } else if (n?.seat) sitDown(n.seat); else if (n?.coffee) grabCoffee(); else if (n) interact(n.w) }
@@ -52,8 +54,8 @@ export function movePlayer(t, dt) {
     p.z += dz; if (!room.isFree(p)) p.z = old.z
     const m = p.clone().sub(old).multiplyScalar(.35); orbit.target.add(m); camera.position.add(m)
   } else if (player.isWalking) {
-    if (errand?.body && flat(player.pos, errand.body.pos) < 1.3) player.path = []; else player.step(dt, 4.2)
-    if (!player.isWalking && errand) { const e = errand; errand = null; if (e === 'coffee') grabCoffee(); else if (e.seat) sitDown(e); else if (workers.has(e.id)) flat(player.pos, e.body.pos) < 1.8 ? interact(e) : sendPlayer(e.body.pos, e) }
+    if (errand?.body && isReach(errand, 1.3)) player.path = []; else player.step(dt, 4.2)
+    if (!player.isWalking && errand) { const e = errand; errand = null; if (e === 'coffee') grabCoffee(); else if (e.seat) sitDown(e); else if (workers.has(e.id)) isReach(e, 1.8) ? interact(e) : sendPlayer(e.body.pos, e) }
   }
   player.anim = x || z || player.isWalking ? 'walk' : couchSpot ? 'relax' : 'stand'; player.animate(t, dt)
   // The hint is for reading, so ten looks a second are plenty

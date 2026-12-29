@@ -16,10 +16,11 @@ button,select{font:inherit;color:inherit}
 [data-status=thinking] b:before,.tag[data-status=waiting] b:before{animation:pulse 1s infinite alternate}
 .tag[data-status=waiting]{background:#b3341f;color:#fff}.tag[data-status=waiting] b:before{background:#fff}
 .tag:hover{z-index:999999!important}
+.tag.tiny:not(:hover,:focus-visible){padding:5px}.tag.tiny:not(:hover,:focus-visible) b{font-size:0;gap:0}.tag.tiny:not(:hover,:focus-visible) b:before{width:10px;height:10px}.tag.tiny:not(:hover,:focus-visible) small{display:none}
 .tag.nabil{--s:#8a5a34}.tag small{display:block;font-size:11.5px;font-weight:600;color:var(--muted)}.tag:has(small:not([hidden])){border-radius:12px}
 .tag[data-status=waiting] small{color:#fff}.tag[data-blocker=stuck] small{color:#8f5b00}.tag[data-blocker=agent] small{color:#2c5f9e}
 .tag.you{background:var(--accent);color:#ffd66b;font-weight:700;font-size:12px;padding:2px 9px;pointer-events:none}
-[data-status=working]{--s:#187a48}[data-status=thinking]{--s:#8f5b00}[data-status=waiting]{--s:#b3341f}[data-status=idle]{--s:#64716f}[data-status=done]{--s:#2c5f9e}
+[data-status=working]{--s:#187a48}[data-status=thinking]{--s:#8f5b00}[data-status=waiting]{--s:#b3341f}[data-status=idle]{--s:#64716f}[data-status=done]{--s:#2c5f9e}[data-status=shell]{--s:#187a48}
 [data-kind]{--k:#64716f}[data-kind=terminal]{--k:#187a48}[data-kind=code]{--k:#6a55a5}[data-kind=read]{--k:#c07a12}[data-kind=web]{--k:#2b7fb5}[data-kind=prod]{--k:#c23a2b}[data-kind=staging]{--k:#2b8f5e}[data-kind=team]{--k:#c44d7d}[data-kind=ask]{--k:#b3341f}
 .panel{position:fixed;background:var(--card);border-radius:14px;box-shadow:0 6px 22px #1f2d2c2e;z-index:2}
 #head{left:12px;top:12px;padding:12px 14px;width:min(290px,calc(100vw - 24px))}
@@ -32,7 +33,6 @@ button,select{font:inherit;color:inherit}
 .row button,.close{border:0;background:#efe7d6;border-radius:8px;padding:4px 11px;cursor:pointer;font-weight:600;font-size:12px}
 .row button:hover,.close:hover{background:#e3d7be}.row button[aria-expanded=true]{background:var(--accent);color:#fff}
 #score{margin-left:auto;font-weight:700;font-size:12px}
-#side{backdrop-filter:none!important}
 #side,#card{right:12px;top:12px;width:360px;max-height:calc(100% - 64px);overflow:hidden;display:flex;flex-direction:column}
 .carded #side{display:none}
 #tabs{display:flex;justify-content:space-between;gap:2px;padding:6px}
@@ -52,6 +52,10 @@ button.item{cursor:pointer}button.item:hover{background:#f7f0e0}button.item:focu
 .opts button:hover:enabled,.reply button:hover:enabled,.check:hover:enabled{background:#2c5f9e;color:#fff}.opts button:disabled,.reply button:disabled,.check:disabled{border-color:var(--line);color:var(--muted);cursor:default}
 .reply{display:flex;gap:6px;margin:7px 0 0}.reply input{flex:1;min-width:0;border:1px solid #cfc6b0;border-radius:99px;padding:4px 12px;background:#fff;font:inherit;font-size:12.5px;color:var(--ink)}.reply input:disabled{opacity:.6}
 .choices,.state{display:block;margin-top:5px;font-size:12px;color:var(--muted)}.state{font-weight:700;color:var(--ink)}button.go{border:0;background:none;padding:0;cursor:pointer}
+/* Dismiss, where a chat runs, and what a pull request touches */
+.actions{display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px;margin-top:5px}.actions:empty{display:none}.actions .go,.actions .state{margin:0}.drop{border:0;background:none;padding:0;cursor:pointer;font-weight:700;font-size:12px;color:var(--muted)}.drop:hover:enabled{text-decoration:underline}.drop:disabled{cursor:default;opacity:.6}.actions .drop{margin-left:auto}
+.where,.size,.same{display:block;margin-top:2px;font-size:12px;color:var(--muted)}.same{color:#8f5b00;font-weight:600}.meta .quiet{flex:none}
+.tag[data-blocker=shell] small{color:#187a48}
 [data-state=passed]{--p:#187a48}[data-state=failed]{--p:#b3341f}[data-state=stale]{--p:#8f5b00}[data-state=none],[data-state=unknown]{--p:#64716f}
 .proof{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;color:var(--p,var(--ink));font-weight:600}.top .proof{margin-top:8px}.check{margin-left:auto}
 .context{color:var(--muted);font-size:12px}.tag[data-blocker=check] small{color:#b3341f}.tag[data-status=waiting][data-blocker=check] small{color:#fff}
@@ -66,7 +70,7 @@ button.item{cursor:pointer}button.item:hover{background:#f7f0e0}button.item:focu
 #items pre{margin:0;padding:10px 14px 14px;font:inherit;white-space:pre-wrap;overflow-wrap:anywhere}
 #list button small{display:block;color:var(--p);font-weight:600}
 #list button{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);background:none;padding:10px 14px;cursor:pointer;overflow-wrap:anywhere}
-#list button:last-child{border:0!important}#list button:hover:enabled{background:#f7f0e0}#list button:disabled{cursor:default;color:inherit}[data-state=chat]{--p:#2c5f9e}#list b{font-size:14px;margin-right:6px}#list em{font-style:normal;color:var(--s);font-weight:600}#list span{color:var(--muted);display:block}
+#list button:last-child{border:0!important}#list button{box-shadow:inset 3px 0 var(--s)}#list h4{margin:0;padding:7px 14px;background:#f4ecdb;border-bottom:1px solid var(--line);font-size:12px;color:var(--muted)}#list button:hover:enabled{background:#f7f0e0}#list button:disabled{cursor:default;color:inherit}[data-state=chat]{--p:#2c5f9e}#list b{font-size:14px;margin-right:6px}#list em{font-style:normal;color:var(--s);font-weight:600}#list span{color:var(--muted);display:block}
 #card{width:min(440px,calc(100% - 24px));display:block;overflow:auto}
 .top .line{position:sticky;top:0;z-index:1;background:var(--card);margin:-14px -16px 0;padding:14px 16px 4px}
 .top{padding:14px 16px 12px;border-bottom:1px solid var(--line)}
@@ -89,19 +93,22 @@ button.item{cursor:pointer}button.item:hover{background:#f7f0e0}button.item:focu
 .what,.ctx,.choices,.top .task,.top .doing,#list div,#list span,.tag b,.tag small,#card h2,#card ol li span,#items pre{unicode-bidi:plaintext}
 .tag b,#card h2{overflow-wrap:anywhere}#card h2{min-width:0}#counts{overflow-wrap:anywhere}#hint:empty{display:none}
 /* Panels */
-.panel{background:#fffdf8f2;border:1px solid #ffffffb3;box-shadow:0 10px 30px #14222240,0 1px 3px #14222226;backdrop-filter:blur(10px)}
+.panel{background:#fffdf8f2;border:1px solid #ffffffb3;box-shadow:0 10px 30px #14222240,0 1px 3px #14222226}
 #head{padding:13px 15px;border-radius:16px}#pick{font-size:15.5px;letter-spacing:-.01em}
 #chips{gap:5px}.chip{background:color-mix(in srgb,var(--s) 12%,#fff);border-radius:99px;padding:2px 9px 2px 8px}
 .row button,.close{border-radius:99px;padding:5px 13px;background:#ece5d6}.row #fit{background:var(--accent);color:#fff}.row #fit:hover{background:#31605b}
 .tag{border-radius:99px;padding:3px 11px 3px 9px;box-shadow:0 2px 8px #14222240;transition:background .2s}.tag:hover{background:#fff3cf}.tag[data-status=waiting]:hover{background:#8f2816}
 #hint{border-radius:99px;padding:7px 16px;background:#1c3634e6;box-shadow:0 4px 14px #14222240}
 .top h2{font-size:20px}#card,#list{border-radius:18px}
-@media(max-width:640px){.tag{max-width:150px}#side,#card{left:12px;width:auto;top:auto;bottom:12px;max-height:46%}#tabs button{padding:5px 6px}#bottom{display:none}#head{right:12px;width:auto;padding:9px 12px}#chips{margin-top:4px}.chip[data-status=idle],.chip[data-status=done]{display:none}.row{margin-top:6px}}
+/* The panel is a sheet along the bottom on a phone, and on a narrow window that is tall enough for one */
+@media(max-width:640px),(max-width:900px) and (min-height:600px){.tag{max-width:150px}#side,#card{left:12px;width:auto;top:auto;bottom:12px;max-height:40%}#card{max-height:52%}#tabs button{padding:5px 6px}#bottom{display:none}#head{padding:9px 12px}#chips{margin-top:4px}.chip[data-status=idle],.chip[data-status=done]{display:none}.row{margin-top:6px}}
+@media(max-width:640px){#head{right:12px;width:auto}}
+@media(min-width:641px) and (max-width:900px) and (max-height:599px){#side,#card{width:300px}#head{width:220px}#tabs{padding:4px}#tabs button{padding:4px 3px;font-size:11px}#tabs span{margin-left:2px;min-width:14px;padding:0 3px}}
 </style></head><body>
 <canvas id="view" aria-label="3D office. The Team tab has the same information as text."></canvas>
 <section class="panel" id="head"><h1 id="title">AI Office</h1>
 <select id="pick" aria-label="Which session to watch"><option>Opening the office…</option></select>
-<div id="chips"><span class="chip" data-status="working" hidden></span><span class="chip" data-status="thinking" hidden></span><span class="chip" data-status="waiting" hidden></span><span class="chip" data-status="idle" hidden></span><span class="chip" data-status="done" hidden></span></div>
+<div id="chips"><span class="chip" data-status="working" hidden></span><span class="chip" data-status="thinking" hidden></span><span class="chip" data-status="waiting" hidden></span><span class="chip" data-status="shell" hidden></span><span class="chip" data-status="idle" hidden></span><span class="chip" data-status="done" hidden></span></div>
 <p id="counts" role="status"></p>
 <p id="demo" hidden><b>Demo</b><span role="status"></span><button>Exit demo</button></p>
 <div id="update" hidden><p><span role="status"></span><button class="how" aria-expanded="false">How to update</button><button class="later">Not now</button></p><p class="cmd" hidden><code>paseo plugin update ai-office || paseo plugin update agent-office</code><button class="take">Copy</button></p></div>

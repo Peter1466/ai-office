@@ -1,6 +1,6 @@
 // The room: furniture, walkable grid and the places people go to.
 import * as THREE from 'three'
-import { makeDesk } from './desk.js'
+import { makeDesk, RETURN } from './desk.js'
 import { makeRack } from './rack.js'
 import { makeOutside } from './outside.js'
 import { makeLounge } from './lounge.js'
@@ -8,9 +8,13 @@ import { makeCooler, makeCoffeeBar } from './props.js'
 import { bake } from './bake.js'
 import { makeGlows, makePatches } from './glow.js'
 import { CHRISTMAS, decorate } from './christmas.js'
+import { ROOM, makeGlassRooms, setRoom } from './glass.js'
+import { COLS } from './seats.mjs'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
 
-export const COLS = 4, W = 20, ROW = 3.4, FIRST = 6
+export const W = 20, ROW = 3.4, FIRST = 6
+// A row with a glass room is deeper, so there is still a way past it
+const ROOMY = 4.6
 const CELL = 0.5
 export const LEFT = -W / 2 - 8.5
 const mats = new Map()
@@ -30,8 +34,13 @@ export function box(parent, w, h, d, color, x, y, z, r = 0) {
   m.position.set(x, y, z); m.castShadow = m.receiveShadow = true; parent.add(m)
   return m
 }
+const tubeGeo = (r1, r2, h, seg) => {
+  const key = ['tube', r1, r2, h, seg].join()
+  if (!geos.has(key)) geos.set(key, new THREE.CylinderGeometry(r1, r2, h, seg))
+  return geos.get(key)
+}
 export function tube(parent, r1, r2, h, color, x, y, z, seg = 16) {
-  const m = new THREE.Mesh(new THREE.CylinderGeometry(r1, r2, h, seg), typeof color === 'string' ? mat(color) : color)
+  const m = new THREE.Mesh(tubeGeo(r1, r2, h, seg), typeof color === 'string' ? mat(color) : color)
   m.position.set(x, y, z); m.castShadow = m.receiveShadow = true; parent.add(m)
   return m
 }
@@ -57,8 +66,13 @@ function plant(g, x, z) {
   }
 }
 
-export function buildRoom(rows) {
-  const g = new THREE.Group(), D = FIRST + rows * ROW + 4.2, blocks = []
+// plan: a number of open rows, or the rows from seatPeople
+export function buildRoom(plan) {
+  const list = typeof plan === 'number' ? Array.from({ length: plan }, () => ({ isRoom: false })) : plan, rows = list.length
+  const deep = list.map(r => r.isRoom ? ROOMY : ROW), deepest = deep.reduce((a, b) => a + b, 0)
+  const rowZ = deep.map((d, i) => FIRST - ROW / 2 + deep.slice(0, i).reduce((a, b) => a + b, 0) + d / 2)
+  const places = list.flatMap((r, i) => Array.from({ length: COLS }, (_, k) => { const isLead = r.isRoom && !k; return { x: isLead ? ROOM.desk : -7 + k * 4.5, z: rowZ[i], isLead } }))
+  const g = new THREE.Group(), D = FIRST + deepest + 4.2, blocks = []
   const block = (x, z, w, d) => blocks.push([x - w / 2, z - d / 2, x + w / 2, z + d / 2])
   const nx = Math.round((W / 2 - LEFT) / CELL), nz = Math.round(D / CELL)
 
@@ -78,7 +92,7 @@ export function buildRoom(rows) {
   // Door mat
   box(g, 1.4, .03, 1.8, '#7a3b2c', W / 2 - 1, .02, D - 2.9)
   // Rug under the desks
-  box(g, W - 2.2, .02, rows * ROW + .2, '#5f8f8b', -.3, .012, FIRST + (rows - 1) * ROW / 2)
+  box(g, W - 2.2, .02, deepest + .2, '#5f8f8b', -.3, .012, FIRST - ROW / 2 + deepest / 2)
 
   // Library: files are fetched here
   for (const x of [-8.3, -6.3, -4.3]) {
@@ -140,18 +154,17 @@ export function buildRoom(rows) {
   plant(g, -9.3, 2.6); plant(g, 9.3, .6); plant(g, 5.6, D - .7); block(-9.3, 2.6, .6, .6); block(9.3, .6, .6, .6); block(5.6, D - .7, .6, .6)
 
   // Desks
-  const desks = []
-  for (let r = 0; r < rows; r++) for (let k = 0; k < COLS; k++) {
-    const x = -7 + k * 4.5, z = FIRST + r * ROW
-    const desk = makeDesk(g, x, z, r * COLS + k)
-    block(x + .6, z, 1.1, 2.16)
-    desks.push({ seat: new THREE.Vector3(x - .3, 0, z), side: new THREE.Vector3(x - .55, 0, z + 1.1), face: Math.PI / 2, serve: new THREE.Vector3(x + .25, 0, z + 1.45), ...desk })
-  }
+  const desks = places.map(({ x, z, isLead }, n) => {
+    const desk = makeDesk(g, x, z, n, isLead)
+    if (isLead) { block(x + .7, z, 1.34, 2.6); block(x + RETURN.x, z + RETURN.z, RETURN.wide, RETURN.deep) } else block(x + .6, z, 1.1, 2.16)
+    return { seat: new THREE.Vector3(x - .3, 0, z), side: new THREE.Vector3(x - .55, 0, z + 1.1), face: Math.PI / 2, serve: isLead ? new THREE.Vector3(x - .5, 0, z + 1.05) : new THREE.Vector3(x + .25, 0, z + 1.45), ...desk }
+  })
+  const roomRows = list.flatMap((r, i) => r.isRoom ? [i] : []), rooms = makeGlassRooms(g, roomRows.map(i => rowZ[i]), block)
 
   // Warm light over each desk row, a wall clock and a soft shadow under the room
   const lamps = []
   for (let r = 0; r < rows; r++) for (const x of [-4.6, 4.4]) {
-    const z = FIRST + r * ROW
+    const z = rowZ[r]
     const light = new THREE.PointLight('#ffc67a', 0, 9, 1.6); light.position.set(x, 2.9, z); g.add(light); lamps.push(light)
   }
   const face = tube(g, .42, .42, .06, '#fffdf6', 4.12, 2.45, .05, 32); face.rotation.x = Math.PI / 2
@@ -161,7 +174,7 @@ export function buildRoom(rows) {
   // Water cooler
   const runCooler = makeCooler(g, 9.5, D - 5.2); block(9.5, D - 5.2, .7, .8)
 
-  const xmas = CHRISTMAS ? decorate(g, D, block, desks.map((_, i) => [-7 + i % COLS * 4.5, FIRST + Math.floor(i / COLS) * ROW])) : null
+  const xmas = CHRISTMAS ? decorate(g, D, block, places.map(p => [p.x, p.z])) : null
 
   // Merge what never moves; what moves or is clicked on its own is merged by itself
   const own = [...hands, ...globes, couch, racks.prod.g, racks.staging.g, outside.g, lounge.g, ...desks.flatMap(d => d.screens)]
@@ -173,8 +186,8 @@ export function buildRoom(rows) {
   const sills = []; for (let z = 6.9; z < D - 4.2; z += 3.6) sills.push(z)
   const daylit = makePatches(g, sills.map(z => [W / 2 - 1.5, z, 3.4, 2.7]), .03, '#ffe2a8', .2)
   const lit = [
-    makeGlows(g, desks.map((_, i) => [-7 + i % COLS * 4.5 + .77, 1.19, FIRST + Math.floor(i / COLS) * ROW + .92]), '#ffc766', 1.6, .9),
-    makePatches(g, desks.map((_, i) => [-7 + i % COLS * 4.5 + .55, FIRST + Math.floor(i / COLS) * ROW + .5, 2.6, 3]), .03, '#ff9d3c', .22),
+    makeGlows(g, places.map(p => [p.x + .77, 1.19, p.z + .92]), '#ffc766', 1.6, .9),
+    makePatches(g, places.map(p => [p.x + .55, p.z + .5, 2.6, 3]), .03, '#ff9d3c', .22),
     makePatches(g, [[-4, D + 1, 20, 2.6], [-14.2, D + 1, 9, 2.6], ...sills.map(z => [W / 2 + 1.9, z, 3.2, 2.6])], -.4, '#ffbe6a', .3),
     makeGlows(g, sills.map(z => [W / 2 - .12, 1.95, z]), '#ffb45c', 2.6, .3),
     // The game room has its own warm light over each corner, and the arcade machines colour the floor
@@ -236,5 +249,8 @@ export function buildRoom(rows) {
     pong: lounge.spots.pong, foosball: lounge.spots.foosball, arcade: lounge.spots.arcade,
     bell: [V(1, D - 1.9, 0), V(.1, D - 2.1, 0), V(1.9, D - 2.1, 0), V(2.8, D - 2.2, -.3)],
   }
-  return { g, D, night, lamps, hands, desks, spots, seats, couch, racks, outside, lounge, runProps(t) { runCoffee(t); runCooler(t); xmas?.frame(t) }, path, isFree, board, globes, glass, coffee, floor, machine, barista: new THREE.Vector3(barX - 1, 0, cz - 1.5), door: new THREE.Vector3(W / 2 - .6, 0, D - 2.9), home: new THREE.Vector3(3.6, 0, D - 2.6) }
+  // Which glass room a spot is in, or -1: nobody hands anything over through glass
+  const roomAt = p => rooms.findIndex(r => p.x > r.x0 && p.x < r.x1 && p.z > r.z0 && p.z < r.z1)
+  const dress = (row, name, isAway) => { const room = rooms[roomRows.indexOf(row)]; if (room) setRoom(room, name, isAway) }
+  return { g, D, rooms, roomAt, dress, night, lamps, hands, desks, spots, seats, couch, racks, outside, lounge, runProps(t) { runCoffee(t); runCooler(t); xmas?.frame(t) }, path, isFree, board, globes, glass, coffee, floor, machine, barista: new THREE.Vector3(barX - 1, 0, cz - 1.5), door: new THREE.Vector3(W / 2 - .6, 0, D - 2.9), home: new THREE.Vector3(3.6, 0, D - 2.6) }
 }

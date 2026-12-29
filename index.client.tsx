@@ -14,7 +14,7 @@ export default function contribute(client: PluginClientContext) {
       let isGone = false;
       const count = () => {
         latest.current({ agentId, session: "all" }).then(
-          (office) => { if (!isGone) setNeeds(office.needs.filter((need) => !need.isOther).length); },
+          (office) => { if (!isGone) setNeeds(office.needs.filter((need) => !need.isOther && !need.isOld).length); },
           () => { if (!isGone) setNeeds(0); },
         );
       };

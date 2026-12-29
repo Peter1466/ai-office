@@ -1,13 +1,34 @@
 // Draws only as often as there is something worth seeing, and not at all while the view is out of sight.
-export function startLoop(renderer, canvas, frame, rate) {
-  let drawnAt = -Infinity, isOnScreen = true, isRunning = false, isOdd = false
+const WINDOW = 60, SLOW_WINDOWS = 3, FINE_WINDOWS = 10
+
+// Says whether to draw lighter: after frames stay behind, until they have kept up for a while again
+function watchPace() {
+  let taken = 0, wanted = 0, frames = 0, slow = 0, fine = 0, isLight = false, needed = FINE_WINDOWS
+  return (gap, ask) => {
+    // A long gap is a hidden view or a sleeping machine, not a slow one
+    if (gap > 1000) return isLight
+    taken += gap; wanted += ask
+    if (++frames < WINDOW) return isLight
+    slow = taken > wanted * 1.4 ? slow + 1 : 0; fine = taken <= wanted * 1.35 ? fine + 1 : 0; taken = wanted = frames = 0
+    if (!isLight && slow >= SLOW_WINDOWS) { isLight = true; fine = 0 }
+    // Each return to sharp makes the next one wait twice as long, so a weak machine does not keep switching
+    else if (isLight && fine >= needed) { isLight = false; slow = 0; needed *= 2 }
+    return isLight
+  }
+}
+
+export function startLoop(renderer, canvas, frame, rate, setLighter) {
+  let drawnAt = -Infinity, shadowAt = -Infinity, isOnScreen = true, isRunning = false, isLight = false
+  const pace = watchPace()
   function tick(ms) {
-    const fps = rate(ms)
+    const fps = isLight ? Math.min(30, rate(ms)) : rate(ms), gap = ms - drawnAt
     // A little early still counts, so a 60 Hz display gives an even 30
-    if (ms - drawnAt < 1000 / fps - 4 || !innerWidth || !innerHeight) return
-    drawnAt = ms; isOdd = !isOdd
-    // Shadows are never drawn more than about 30 times a second
-    if (fps <= 30 || isOdd) renderer.shadowMap.needsUpdate = true
+    if (gap < 1000 / fps - 4 || !innerWidth || !innerHeight) return
+    drawnAt = ms
+    // Shadows are never drawn more than about 30 times a second, 10 on a slow machine
+    if (ms - shadowAt >= (isLight ? 100 : 1000 / 30) - 4) { shadowAt = ms; renderer.shadowMap.needsUpdate = true }
+    // Full speed is only asked for short spells, so it says nothing about the machine
+    if (fps <= 30 && pace(gap, 1000 / fps) !== isLight) setLighter(isLight = !isLight)
     frame(ms)
   }
   function check() {

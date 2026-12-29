@@ -3,16 +3,18 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
-import { hasAskedCheck } from './answer.ts'
-import { blockerOf, isHeld, needsOf, warningsOf } from './attention.ts'
-import { isSettled, isUnreadable, prState } from './github.ts'
+import { createHash } from 'node:crypto'
+import { hasAskedCheck, isDismissed } from './answer.ts'
+import { blockerOf, isHeld, needsOf, warningsOf, OLD_AFTER } from './attention.ts'
+import { isSettled, isUnreadable, prState, sameFilesOf } from './github.ts'
 import { filesOf, proofOf } from './proof.ts'
+import { placeOf } from './place.ts'
 import { isAwaiting, openedBy, tallies } from './scan.ts'
 import { isShownName, isStandingTeam, nicknameOf } from './settings.ts'
 import { writeSummary } from './summary.ts'
 import { newVersion } from './update.ts'
 import { follow } from './transcript.ts'
-import { base, mask } from './text.ts'
+import { base, clip, mask } from './text.ts'
 
 export { describeTool } from './describe.ts'
 export { readPr } from './github.ts'
@@ -27,6 +29,10 @@ const CALL_IS_LOST = 3 * 60 * 60_000
 // The roles this repo ships in .claude/agents
 const TEAM_ROLES = new Set(['architect', 'executor', 'designer', 'test-engineer', 'code-reviewer', 'security-reviewer'])
 const LOG_SIZE = 40
+// A background command left running this long no longer keeps its lead at a desk
+const SHELL_HOLDS = 24 * 60 * 60_000
+// Questions that hold a chat come first, then replies, then offers, then the old ones
+const rankOf = n => n.isOld ? 3 : !n.canDismiss ? 0 : n.isOffer ? 2 : 1
 // A standing team keeps the desks of its oh-my-claudecode and shipped roles between tasks
 const isStandingMember = (session, meta) => isStandingTeam(session) && (/^oh-my-claudecode:/.test(meta.agentType || '') || TEAM_ROLES.has(meta.agentType))
 
@@ -93,20 +99,23 @@ const person = (t, extra) => ({
 
 // A lead with nothing running and nothing to show goes home, like anybody else
 function isResting(p, { want, people, flagged, tally, now }) {
-  if (!p.lead || p.session === want || p.status !== 'idle' || p.t.current()) return false
+  if (!p.lead || p.session === want || p.status !== 'idle' || p.isShellRunning || p.t.current()) return false
   // Until its log is read, whether its last check failed is not known
   // A failed check, like a production write, is a warning and so is flagged
-  if (!tally?.isRead || isAwaiting(tally, p.startedAt) || p.blocker || flagged.has(p.id)) return false
+  if (!tally?.isRead || p.blocker || flagged.has(p.id)) return false
   return now - p.t.mtime > STAYS_AFTER_DONE && !people.some(m => !m.lead && m.session === p.session && /^(working|thinking|waiting)$/.test(m.status))
 }
 
 function leadOf(s, file, number) {
   const t = follow(file, false), now = t.current()
+  // "shell": the turn is over, but a command it started in the background still runs
+  const isShell = s.status === 'shell', isShellOver = isShell && Date.now() - (s.statusUpdatedAt || t.mtime) > SHELL_HOLDS
   const status = now?.asks || /wait|input|permission/i.test(s.status || '') ? 'waiting'
     : s.status === 'busy' ? (now ? 'working' : 'thinking') : 'idle'
   return person(t, {
     id: s.sessionId, session: s.sessionId, lead: true, name: ['Lead' + number, modelName(t.model)].filter(Boolean).join(' · '), role: 'Team lead',
     task: nick(s.name), status, startedAt: s.startedAt || t.born || 0, project: s.cwd ? base(s.cwd) : '',
+    isShellRunning: isShell && !isShellOver, isShellOver,
   })
 }
 
@@ -183,7 +192,38 @@ function pullRequests(sessions) {
   }
   const listed = [...urls].sort((a, b) => b[1] - a[1]).map(([url]) => url)
   const prs = listed.map(prState).filter(Boolean)
-  return { prs, isReading: !listed.every(isSettled), isUnread: listed.some(isUnreadable) }
+  return { prs: prs.map(({ paths, ...pr }) => ({ ...pr, sameFiles: sameFilesOf({ ...pr, paths }, prs) })), isReading: !listed.every(isSettled), isUnread: listed.some(isUnreadable) }
+}
+
+// Background jobs blocked on the person. The id follows the question, as Claude rewrites the time without asking anew
+function blockedJobs() {
+  const dir = path.join(CLAUDE, 'jobs')
+  let ids = []
+  try { ids = fs.readdirSync(dir) } catch { /* none yet */ }
+  return ids.flatMap(id => {
+    try {
+      const file = path.join(dir, id, 'state.json'), stat = fs.lstatSync(file)
+      // The name becomes part of a command, and a link, pipe or huge file is none of Claude's
+      if (!/^[\w-]+$/.test(id) || !stat.isFile() || stat.size > 1024 * 1024) return []
+      const job = readJson(file), at = Date.parse(job.updatedAt)
+      if (job.state !== 'blocked' || !at) return []
+      const text = clip(mask(String(job.needs || 'Is waiting for you')), 300)
+      return [{ key: `job:${id}`, needId: `job:${id}:${createHash('sha256').update(text).digest('hex').slice(0, 12)}`, attach: `claude attach ${id}`, text, at, job }]
+    } catch { return [] }
+  })
+}
+const isJobOf = (job, session) => job.sessionId === session || job.resumeSessionId === session
+export const jobNeedsOf = session => blockedJobs().filter(b => isJobOf(b.job, session)).map(b => b.needId)
+
+// A job in a live chat is left out while the chat works or shows the question itself
+function jobNeeds(live, asking, now) {
+  return blockedJobs()
+    .filter(({ job }) => !live.some(s => isJobOf(job, s.sessionId) && (asking.has(s.sessionId) || !/^(idle|shell)$/.test(s.status))))
+    .map(({ key, needId, attach, text, at, job }) => ({
+      id: needId, person: key, agentId: '', who: 'Background job', session: nick(job.name), kind: 'background',
+      text, context: attach, options: [], descriptions: [], at, answer: 'none',
+      isOther: true, isOffer: false, isOld: now - at > OLD_AFTER, canDismiss: true, place: job.cwd ? { app: '', folder: mask(path.basename(job.cwd)) } : null,
+    }))
 }
 
 const fileOf = p => tallies.get(p.t.file)
@@ -197,7 +237,9 @@ const teamTallies = file => {
 function readOffice(want) {
   const live = liveSessions(), sessions = live.filter(isShown), now = Date.now()
   const chosen = want === 'all' ? sessions : sessions.filter(s => s.sessionId === want)
-  const records = paseoRecords(), people = [], needs = []
+  const records = paseoRecords(), people = [], needs = [], asking = new Set()
+  // Remembered before the dismissed ones go, so a job does not bring a dismissed question back
+  const unanswered = found => { found.forEach(n => asking.add(n.person)); return found.filter(n => !isDismissed(n)) }
   let isScanning = false
   for (const s of chosen) {
     try {
@@ -206,12 +248,18 @@ function readOffice(want) {
       const record = records.get(s.sessionId), team = teamOf(s, file, isHeld(s, record))
       const mine = [leadOf(s, file, chosen.length > 1 ? ` ${chosen.indexOf(s) + 1}` : ''), ...team.here]
       const room = { session: s, record, name: nick(s.name), people: mine }
-      const asked = needsOf(room)
+      const place = record ? null : placeOf(s)
+      const asked = unanswered(needsOf({ ...room, now })).map(n => ({ ...n, place }))
+      // An old reply raises no sign and keeps nobody at a desk
+      const fresh = asked.filter(n => !n.isOld)
       for (const p of mine) {
         const tally = fileOf(p)
         p.agentId = record?.id || ''
-        p.blocker = blockerOf(p, room, asked, now)
+        p.place = place
+        p.blocker = blockerOf(p, room, fresh, now)
         if (tally?.isRead) {
+          // Only a terminal chat says "shell"; for the others the log tells
+          p.isShellRunning ||= p.lead && p.status === 'idle' && !p.isShellOver && isAwaiting(tally, Math.max(p.startedAt, now - SHELL_HOLDS))
           p.tokens = { ...tally.tokens }; p.busyMs = tally.busy
           Object.assign(p, filesOf(tally, s.cwd))
           p.proof = proofOf(tally, p.lead ? teamTallies(file) : [])
@@ -231,22 +279,26 @@ function readOffice(want) {
     if (chosen.includes(s)) continue
     try {
       const file = sessionFile(s.sessionId)
-      if (file) needs.push(...needsOf({ session: s, record: records.get(s.sessionId), name: nick(s.name), people: [leadOf(s, file, '')] }).map(n => ({ ...n, isOther: !isShown(s), ...(!isShown(s) && { answer: 'none' }) })))
+      if (!file) continue
+      const record = records.get(s.sessionId), found = unanswered(needsOf({ session: s, record, name: nick(s.name), people: [leadOf(s, file, '')], now }))
+      needs.push(...found.map(n => ({ ...n, place: record ? null : placeOf(s), isOther: !isShown(s), ...(!isShown(s) && { answer: 'none' }) })))
     } catch { /* never break the office */ }
   }
+  needs.push(...jobNeeds(live, asking, now).filter(n => !isDismissed(n)))
   const { prs, isReading, isUnread } = pullRequests(chosen)
   const warnings = warningsOf(people, fileOf, now)
-  const flagged = new Set([...needs, ...warnings].flatMap(x => x.people || x.person))
+  const flagged = new Set([...needs.filter(n => !n.isOld), ...warnings].flatMap(x => x.people || x.person))
   const gone = new Set(people.filter(p => isResting(p, { want, people, flagged, tally: fileOf(p), now })))
-  const home = [...gone].map(p => ({ id: p.id, name: p.name, task: p.task, agentId: p.agentId, at: p.t.mtime, last: p.lastAction?.text || '' }))
+  const home = [...gone].map(p => ({ id: p.id, name: p.name, task: p.task, agentId: p.agentId, at: p.t.mtime, last: p.lastAction?.text || '', place: p.place }))
+  const isOwn = n => n.person === want || n.person.startsWith(want + ':')
   const state = {
     now, selected: want, left: home.length, home,
     // Alive but left out by the "show" setting, which must not read as ended
     isHidden: want === 'all' ? !sessions.length && live.length > 0 : !chosen.length && live.some(s => s.sessionId === want), prs, update: newVersion(),
-    // A chat stuck on a question comes before a reply, longest stuck first; the newest reply first
-    needs: needs.sort((a, b) => !!a.isOther - !!b.isOther || (a.kind === 'reply') - (b.kind === 'reply') || (a.kind === 'reply' ? b.at - a.at : a.at - b.at)), warnings: warnings.sort((a, b) => b.at - a.at),
+    // The chat being looked at comes first. Longest stuck first among those holding a chat, newest first among the rest
+    needs: needs.sort((a, b) => !!a.isOther - !!b.isOther || !!a.isOld - !!b.isOld || isOwn(b) - isOwn(a) || rankOf(a) - rankOf(b) || (rankOf(a) ? b.at - a.at : a.at - b.at)), warnings: warnings.sort((a, b) => b.at - a.at),
     // Somebody waiting on the person is shown as that and nothing else, with the question as the step
-    people: people.filter(p => !gone.has(p)).map(({ t, ...p }) => {
+    people: people.filter(p => !gone.has(p)).map(({ t, isShellOver, ...p }) => {
       const need = p.blocker?.kind === 'you' && needs.find(n => n.person === p.id)
       return need ? { ...p, status: 'waiting', now: p.now || { kind: 'ask', text: need.text, at: need.at } } : p
     }),

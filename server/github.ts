@@ -1,6 +1,7 @@
 // @ts-nocheck
 // Asks GitHub about pull requests through gh, read-only, and says what happens next to each.
 import { execFile } from 'node:child_process'
+import path from 'node:path'
 import { save, views } from './scan.ts'
 import { isMergedByOthers } from './settings.ts'
 import { mask } from './text.ts'
@@ -59,7 +60,9 @@ export function readPr(url, v) {
     blockers: reviews.filter(r => r.state === 'CHANGES_REQUESTED' && !requested.includes(r.name)),
     isUnanswered: !!pushed && commented.some(r => Date.parse(r.submittedAt) > pushed),
   })
-  return { ...pr, ...step, updatedAt: Date.parse(v.updatedAt) || undefined, endedAt: Date.parse(v.mergedAt || v.closedAt) || undefined }
+  // paths stay on the server, to say which other pull requests change the same files
+  const size = { additions: v.additions, deletions: v.deletions, changedFiles: v.changedFiles, paths: (v.files || []).map(f => f.path) }
+  return { ...pr, ...step, ...size, updatedAt: Date.parse(v.updatedAt) || undefined, endedAt: Date.parse(v.mergedAt || v.closedAt) || undefined }
 }
 
 function gh(args, cwd, done, bins = GH) {
@@ -68,7 +71,7 @@ function gh(args, cwd, done, bins = GH) {
     try { done(error ? null : JSON.parse(out)) } catch { done(null) }
   })
 }
-const FIELDS = 'number,title,state,isDraft,reviewDecision,statusCheckRollup,reviewRequests,latestReviews,author,updatedAt,mergedAt,closedAt,mergeable,commits'
+const FIELDS = 'number,title,state,isDraft,reviewDecision,statusCheckRollup,reviewRequests,latestReviews,author,updatedAt,mergedAt,closedAt,mergeable,commits,additions,deletions,changedFiles,files'
 const DAY = 24 * 3600_000
 // A panel asks every second and the button every ten, so this long without the panel means it is closed
 const PANEL_GONE = 15_000
@@ -79,6 +82,17 @@ export const isWatched = () => Date.now() - watchedAt < PANEL_GONE
 export function refreshAfter(pr, isSeen) {
   if (pr?.state === 'merged' || pr?.state === 'closed') return Date.now() - (pr.endedAt || 0) < DAY ? 1800_000 : pr.state === 'merged' ? Infinity : DAY / 4
   return isSeen ? 60_000 : 300_000
+}
+const isUnmerged = pr => pr.state === 'open' || pr.state === 'draft'
+const repoOf = pr => pr.url.split('/pull/')[0]
+// The other open pull requests of one repository that change a file this one changes
+export function sameFilesOf(pr, all) {
+  if (!isUnmerged(pr)) return []
+  const mine = new Set(pr.paths)
+  return all.filter(o => o.url !== pr.url && isUnmerged(o) && repoOf(o) === repoOf(pr)).flatMap(o => {
+    const shared = (o.paths || []).filter(p => mine.has(p))
+    return shared.length ? [{ number: o.number, files: shared.slice(0, 3).map(p => mask(path.basename(p))), total: shared.length }] : []
+  })
 }
 // Whether GitHub has been heard from about this one, well or badly
 export const isSettled = url => !!views.get(url)?.pr || !!views.get(url)?.isSettled
