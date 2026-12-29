@@ -13,6 +13,7 @@ const LOCKS = path.join(CODEX, 'thread-writer-locks')
 const ASK_AGAIN = 60_000, ASK_AGAIN_WHEN_NEW = 2000
 const RECENTLY_WRITTEN = 15 * 60_000
 const FIRST_LINE_MOST = 1024 * 1024
+const KNOWN_LINES = new Set(['session_meta', 'turn_context', 'event_msg', 'response_item', 'world_state', 'token_usage_record', 'inter_agent_communication_metadata', 'compacted'])
 
 export const isCodexLog = file => path.basename(file).startsWith('rollout-')
 
@@ -69,8 +70,16 @@ function readMeta(file) {
       text += chunk.toString('utf8', 0, got)
     }
     // Throws while the line is still being written, and is tried again
-    const { cwd, source, thread_source, timestamp } = JSON.parse(text.slice(0, text.indexOf('\n'))).payload
-    const meta = { cwd, startedAt: Date.parse(timestamp) || 0, isOwnThread: (!thread_source || thread_source === 'user') && !source?.subagent }
+    const first = JSON.parse(text.slice(0, text.indexOf('\n')))
+    // A chat that starts in an unknown way still shows, as one the office can't read
+    const { cwd, source, thread_source, timestamp, session_id } = first.payload || {}
+    const spawned = source?.subagent?.thread_spawn
+    const meta = {
+      cwd, startedAt: Date.parse(timestamp) || 0, isOwnThread: (!thread_source || thread_source === 'user') && !source?.subagent,
+      // A teammate names the chat it works for; reviewers Codex starts by itself have no such name and stay hidden
+      lead: spawned ? session_id || spawned.parent_thread_id : '',
+      teammate: spawned && { agentType: spawned.agent_role || 'agent', name: spawned.agent_nickname, description: path.basename(spawned.agent_path || '').replace(/_/g, ' ') },
+    }
     metas.set(file, meta)
     return meta
   } finally { fs.closeSync(fd) }
@@ -93,7 +102,8 @@ function titleOf(id) {
   return titles.byId.get(id)
 }
 
-export function liveSessions() {
+// Every open thread that has a log and a live holder
+function openThreads() {
   let ids = []
   try { ids = fs.readdirSync(LOCKS).filter(f => f.endsWith('.lock')).map(f => f.slice(0, -5)).sort() } catch { return [] }
   if (ids.length) askOwners(ids)
@@ -101,24 +111,44 @@ export function liveSessions() {
     try {
       const pid = owners.get(id), file = findLog(id)
       if (!file || (!isWithoutLsof && !(pid && isAlive(pid)))) return []
-      if (isWithoutLsof && Date.now() - fs.statSync(file).mtimeMs > RECENTLY_WRITTEN) return []
-      const meta = readMeta(file)
-      if (!meta.isOwnThread) return []
-      return [{ tool: 'codex', sessionId: id, pid, file, cwd: meta.cwd, startedAt: meta.startedAt, name: titleOf(id) || path.basename(meta.cwd || '') || 'Codex chat' }]
+      const stat = fs.statSync(file)
+      if (isWithoutLsof && Date.now() - stat.mtimeMs > RECENTLY_WRITTEN) return []
+      return [{ id, pid, file, stat, meta: readMeta(file) }]
     } catch { return [] }
   })
+}
+
+export function liveSessions() {
+  const threads = openThreads()
+  return threads.filter(t => t.meta.isOwnThread).map(({ id, pid, file, meta }) => ({
+    tool: 'codex', sessionId: id, pid, file, cwd: meta.cwd, startedAt: meta.startedAt, name: titleOf(id) || path.basename(meta.cwd || '') || 'Codex chat',
+    crew: threads.filter(t => t.meta.lead === id).sort((a, b) => a.meta.startedAt - b.meta.startedAt).map(t => ({ jsonl: t.file, meta: t.meta.teammate, stat: t.stat })),
+  }))
 }
 
 const asFolder = cwd => String(cwd || '').startsWith('file:') ? fileURLToPath(cwd) : cwd
 // A login shell wraps the command in most rows
 const commandOf = command => !Array.isArray(command) ? String(command ?? '') : command.length === 3 && /^-l?c$/.test(command[1]) ? command[2] : command.join(' ')
 const textOf = content => Array.isArray(content) ? content.map(b => b?.text || '').join('\n') : ''
+// The command a call wants to run outside the sandbox, or nothing when it does not ask
+function readEscalation(text) {
+  if (!/require_escalated/.test(text)) return null
+  const quoted = /"?\b(?:cmd|command)"?\s*:\s*("(?:\\.|[^"\\])*")/.exec(text)?.[1]
+  try { return { command: JSON.parse(quoted) } } catch { return { command: '' } }
+}
+const parse = text => { try { return JSON.parse(text) } catch { return {} } }
+// Waiting on a teammate and briefing one are not commands
+const STEPS = { spawn_agent: { name: 'Agent', kind: 'team', text: 'Briefing a teammate' }, wait_agent: { name: 'TaskOutput', kind: 'team', text: 'Waiting for the team' } }
 const diffLines = (diff, mark) => String(diff || '').split('\n').filter(l => l[0] === mark).map(l => l.slice(1)).join('\n')
 
 // One per log: it remembers the model and folder that later lines leave out
 export function createReader() {
   let model = '', folder = ''
-  return function toRows(row) {
+  const questions = new Set()
+  // Every turn this can read ends items; one that ended without any, or a line of an unknown kind, is another format
+  let hasItem = false, isStrange = false
+  function toRows(row) {
+    if (!KNOWN_LINES.has(row.type)) isStrange = true
     const p = row.payload || {}, timestamp = row.timestamp
     const said = (content, extra = {}) => ({ type: 'assistant', timestamp, cwd: folder, message: { model, content, ...extra } })
     const at = ms => ms ? new Date(ms).toISOString() : timestamp
@@ -130,12 +160,22 @@ export function createReader() {
     if (row.type === 'turn_context') { model = p.model || model; folder = asFolder(p.cwd) || folder; return [said([])] }
     if (row.type === 'response_item') {
       // Commands run inside a script or a call that is logged before they are, so it stands for them meanwhile
-      if (p.type === 'custom_tool_call' || p.type === 'function_call') return [{ type: 'step-started', timestamp, id: p.call_id, text: p.name === 'exec' ? 'Running a script' : 'Running a command' }]
-      if (p.type === 'custom_tool_call_output' || p.type === 'function_call_output') return [{ type: 'step-ended', timestamp, id: p.call_id }]
-      return []
+      if (p.type === 'function_call' && p.name === 'request_user_input') {
+        questions.add(p.call_id)
+        return [said([{ type: 'tool_use', id: p.call_id, name: 'AskUserQuestion', input: parse(p.arguments) }])]
+      }
+      if (p.type === 'custom_tool_call' || p.type === 'function_call') {
+        const escalation = readEscalation(String(p.input ?? p.arguments ?? ''))
+        const step = STEPS[p.name] || { name: 'Bash', kind: 'terminal', text: p.name === 'exec' ? 'Running a script' : 'Running a command' }
+        return [{ type: 'step-started', timestamp, id: p.call_id, ...step, ...(escalation && { isEscalated: true, command: escalation.command }) }]
+      }
+      if (p.type !== 'custom_tool_call_output' && p.type !== 'function_call_output') return []
+      if (!questions.delete(p.call_id)) return [{ type: 'step-ended', timestamp, id: p.call_id }]
+      return [{ type: 'user', timestamp, message: { content: [{ type: 'tool_result', tool_use_id: p.call_id, content: '' }] } }]
     }
     if (row.type !== 'event_msg') return []
     if (p.type === 'task_started') return [{ type: 'system', subtype: 'turn_start', timestamp }]
+    isStrange ||= p.type === 'task_complete' && !hasItem
     if (p.type === 'task_complete' || p.type === 'turn_aborted') return [{ type: 'system', subtype: 'turn_duration', timestamp }]
     if (p.type === 'token_count') {
       const last = p.info?.last_token_usage, total = p.info?.total_token_usage
@@ -146,6 +186,7 @@ export function createReader() {
     }
     const item = p.type === 'item_completed' && p.item
     if (!item) return []
+    hasItem = true
     if (item.type === 'UserMessage') return [{ type: 'user', timestamp, origin: { kind: 'human' }, message: { content: textOf(item.content) } }]
     if (item.type === 'AgentMessage') return [said([{ type: 'text', text: textOf(item.content) }], item.phase === 'final_answer' ? { stop_reason: 'end_turn' } : {})]
     if (item.type === 'CommandExecution') {
@@ -160,4 +201,6 @@ export function createReader() {
     })
     return []
   }
+  toRows.isUnreadable = () => isStrange && !hasItem
+  return toRows
 }

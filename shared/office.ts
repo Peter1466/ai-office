@@ -78,7 +78,9 @@ export const officeRpc = defineRpc({
       proof: proof.nullable().default(null), canAskCheck: z.boolean().default(false), context: context.nullable().default(null),
       files: z.array(file).default([]), fileCount: z.number().default(0),
       // The turn is over, but a command it started in the background still runs
-      isShellRunning: z.boolean().default(false), place: place.nullable().default(null),
+      isShellRunning: z.boolean().default(false),
+      // Codex only: it may be waiting for an approval, which its log never says; or its log is in a shape not read yet
+      isMaybeWaiting: z.boolean().default(false), isUnreadable: z.boolean().default(false), place: place.nullable().default(null),
     })),
   }),
 });

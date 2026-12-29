@@ -111,7 +111,7 @@ export function takeRow(tally, row) {
   }
 }
 function takeLine(tally, line, isSide, translate) {
-  if (translate ? !/"type":"(event_msg|turn_context)"/.test(line) : line.startsWith('{"type":"api-request') || !/"type":"(assistant|user|call-started|queued_command)"|"subtype":"compact_boundary"/.test(line)) return
+  if (translate ? !/"type":"(event_msg|turn_context|function_call|function_call_output)"/.test(line) : line.startsWith('{"type":"api-request') || !/"type":"(assistant|user|call-started|queued_command)"|"subtype":"compact_boundary"/.test(line)) return
   try {
     const row = JSON.parse(line)
     for (const one of translate ? translate(row) : [row]) if (!one.isSidechain || isSide) takeRow(tally, one)
@@ -179,22 +179,23 @@ export async function scanFile(file, isSide) {
   return tally
 }
 
-async function scanSession(state, file) {
+// "crew" holds teammates whose logs are not kept beside the session's own
+async function scanSession(state, file, crew) {
   const dir = path.join(file.slice(0, -6), 'subagents')
   let subs = []
   try { subs = (await fs.promises.readdir(dir, { recursive: true })).filter(f => f.endsWith('.jsonl')).map(f => path.join(dir, f)) } catch { /* no team */ }
-  for (const f of [file, ...subs]) {
+  for (const f of [file, ...subs, ...crew]) {
     try { for (const [url, at] of (await scanFile(f, f !== file)).found) state.urls.set(url, at) } catch { /* gone or being rewritten */ }
   }
   state.isRead = true
 }
 // Starts the next background reading of a session when the last one is old, and answers from what is known
-export function openedBy(id, file) {
+export function openedBy(id, file, crew = []) {
   if (!opened.has(id)) opened.set(id, { urls: new Map(), isBusy: false, isRead: false, at: 0 })
   const state = opened.get(id)
   if (!state.isBusy && Date.now() - state.at > 5000) {
     state.isBusy = true
-    scanSession(state, file).catch(() => {}).finally(() => { state.isBusy = false; state.at = Date.now() })
+    scanSession(state, file, crew).catch(() => {}).finally(() => { state.isBusy = false; state.at = Date.now() })
   }
   return state
 }

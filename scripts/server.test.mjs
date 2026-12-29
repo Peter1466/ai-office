@@ -1566,9 +1566,132 @@ test('a Codex log shows its steps once each, its files, its check, its tokens an
   const { openedBy } = await load('scan.ts')
   assert.deepEqual([...openedBy(s.id, s.file).urls.keys()], ['https://github.com/octo/demo-codex/pull/4'])
   s.add(scripted('c3', 0), ended({ type: 'AgentMessage', id: 'm', phase: 'final_answer', content: [{ type: 'Text', text: 'Should I also rename it?' }] }, 0), event('task_complete', {}, 0))
-  const after = await untilCodex(r => lead(r).status === 'idle')
-  assert.deepEqual([lead(after).status, lead(after).now, lead(after).canAskCheck], ['idle', null, false], 'nothing is sent to a Codex chat yet')
-  assert.equal(after.needs.filter(n => n.person === s.id).length, 0, 'what a Codex chat needs is not read yet')
+  const after = await untilCodex(r => lead(r).status !== 'working' && r.needs.some(n => n.person === s.id))
+  const [need] = after.needs.filter(n => n.person === s.id)
+  assert.deepEqual([need.tool, need.kind, need.text, need.answer, need.agentId], ['codex', 'reply', 'Should I also rename it?', 'none', 'agent-' + s.id])
+  assert.deepEqual([lead(after).status, lead(after).tool, lead(after).canAskCheck], ['waiting', 'codex', false])
+}))
+
+const codexCall = (name, id, input, minutes = 1) => codexRow('response_item', { type: 'function_call', name, call_id: id, arguments: JSON.stringify(input) }, minutes)
+const codexQuestion = { id: 'door', header: 'Door colour', question: 'Which colour should the door be?', options: [{ label: 'Red', description: 'Warm' }, { label: 'Green', description: 'Calm' }] }
+const asking = () => makeThread([...prompted('Start'), codexCall('request_user_input', 'call-q', { questions: [codexQuestion] })])
+const needFor = (s, check = () => true) => untilCodex(r => r.needs.some(n => n.person === s.id && check(n))).then(r => r.needs.find(n => n.person === s.id))
+
+test('a Codex team is one room, and a teammate whose turn ended reads as done', () => withCodex(async () => {
+  configure(BASE)
+  const lead = makeThread([...prompted('Start'), codexCall('spawn_agent', 'sp', { task_name: 'count_tests' }), codexRow('response_item', { type: 'function_call_output', call_id: 'sp', output: '{}' }), codexCall('wait_agent', 'wa', {})])
+  const spawn = { source: { subagent: { thread_spawn: { parent_thread_id: lead.id, agent_path: '/root/count_tests', agent_nickname: 'Ada', agent_role: null } } }, thread_source: 'subagent', session_id: lead.id }
+  const mate = makeThread([event('task_started', {}), codexRow('turn_context', { model: 'gpt-6-astra' }), codexRan('m1', 'go test ./...', 0, 'ok'), changed('m2', '/tmp/demo-codex/mate.go')], { meta: spawn })
+  const team = r => r.people.filter(p => p.session === lead.id)
+  const busy = team(await untilCodex(r => team(r).length === 2 && team(r)[1].files.length))
+  assert.deepEqual(busy.map(p => [p.lead, p.tool, p.status]), [[true, 'codex', 'working'], [false, 'codex', 'thinking']])
+  assert.deepEqual([busy[0].now.text, busy[0].now.kind, busy[0].blocker.kind], ['Waiting for the team', 'team', 'agent'])
+  assert.deepEqual([busy[1].name, busy[1].role, busy[1].task, busy[1].files.map(f => f.path)], ['GPT-6 Helper', 'agent · Ada', 'count tests', ['mate.go']])
+  assert.equal(codexRead().sessions.filter(x => [lead.id, mate.id].includes(x.id)).length, 1)
+  mate.add(event('task_complete', {}, 0))
+  assert.equal(team(await untilCodex(r => team(r)[1]?.status === 'done'))[1].status, 'done')
+}))
+
+test('a Codex question shows its options but takes no answer from the panel yet', () => withCodex(async () => {
+  configure(BASE)
+  const s = asking()
+  inPaseo(s)
+  const need = await needFor(s)
+  assert.deepEqual([need.tool, need.kind, need.text, need.context, need.options, need.answer], ['codex', 'question', codexQuestion.question, 'Door colour', ['Red', 'Green'], 'none'])
+  s.add(codexRow('response_item', { type: 'function_call_output', call_id: 'call-q', output: '{}' }, 0))
+  assert.equal((await untilCodex(r => !r.needs.some(n => n.person === s.id))).needs.filter(n => n.person === s.id).length, 0)
+}))
+
+test('a Codex answer goes by header to the exact call, or not at all', () => withCodex(async () => {
+  configure(BASE)
+  const { codexAnswers } = await load('attention.ts')
+  codexAnswers.isOn = true
+  try {
+    const run = async ({ itemId = 'call-q', header = 'Door colour' } = {}) => {
+      const s = asking()
+      inPaseo(s)
+      const need = await needFor(s), request = { id: 'p1', kind: 'question', input: { questions: [{ ...codexQuestion, header }] }, metadata: { itemId } }
+      const { paseo, sent } = fakePaseo({ pendingPermissions: [request] })
+      return { ...await answer({ needId: need.id, option: 1 }, paseo), sent }
+    }
+    const good = await run()
+    assert.equal(good.status, 'sent')
+    assert.deepEqual(good.sent[0].response.updatedInput, { answers: { 'Door colour': 'Green' } })
+    for (const wrong of [{ itemId: 'call-other' }, { itemId: undefined, header: 'Door colour ' + 'x' }, { header: 'Window colour' }]) {
+      const { status, sent } = await run(wrong)
+      assert.deepEqual([status === 'sent', sent.length], [false, 0], JSON.stringify(wrong))
+    }
+    const unnamed = asking()
+    inPaseo(unnamed)
+    const need = await needFor(unnamed), { paseo, sent } = fakePaseo({ pendingPermissions: [{ id: 'p2', kind: 'question', input: { questions: [codexQuestion] } }] })
+    assert.deepEqual([(await answer({ needId: need.id, option: 0 }, paseo)).status, sent.length], ['refused', 0], 'no call id, so no telling which question')
+  } finally { codexAnswers.isOn = false }
+}))
+
+test('a Codex call asking to leave the sandbox is only a maybe outside Paseo, and a permission inside it', () => withCodex(async () => {
+  configure(BASE)
+  const escalated = id => codexRow('response_item', { type: 'custom_tool_call', name: 'exec', call_id: id, input: 'const r = await tools.exec_command({cmd:"npm install left-pad",sandbox_permissions:"require_escalated"});' }, 1)
+  const outside = makeThread([...prompted('Start'), escalated('g1')]), inside = makeThread([...prompted('Start'), escalated('g2')])
+  const plain = makeThread([...prompted('Start'), codexRow('response_item', { type: 'custom_tool_call', name: 'exec', call_id: 'g3', input: 'tools.exec_command({cmd:"ls"})' })])
+  inPaseo(inside, { requiresAttention: true, attentionReason: 'permission' })
+  const person = (r, s) => r.people.find(p => p.id === s.id)
+  const state = await untilCodex(r => [outside, inside, plain].every(s => person(r, s)?.now))
+  assert.deepEqual([outside, inside, plain].map(s => person(state, s).isMaybeWaiting), [true, false, false])
+  assert.deepEqual([person(state, outside).status, person(state, outside).blocker], ['working', null])
+  assert.equal(person(state, outside).place.folder, 'demo-codex')
+  assert.equal(state.needs.filter(n => n.person === outside.id || n.person === plain.id).length, 0)
+  const held = state.needs.find(n => n.person === inside.id)
+  assert.deepEqual([held.text, held.context, held.isOther], ['Allow this? Running a script', 'npm install left-pad', false])
+  outside.add(codexRow('response_item', { type: 'custom_tool_call_output', call_id: 'g1', output: [] }, 0))
+  assert.equal(person(await untilCodex(r => !person(r, outside).isMaybeWaiting), outside).isMaybeWaiting, false)
+}))
+
+test('a Codex log in a shape not known yet is shown as unreadable, and stays at its desk', () => withCodex(async () => {
+  // A chat whose folder is unknown has no name the "show" setting could match
+  configure({ ...BASE, show: [] })
+  const older = makeThread([event('task_started', {}, 30), event('exec_command_end', { command: ['ls'] }, 30), event('task_complete', {}, 30)])
+  const newer = makeThread([codexRow('turn_frame', { steps: [] }, 30)])
+  const headless = makeThread([], { isLogged: false })
+  write(headless.file, lines([{ kind: 'header' }]))
+  const good = makeThread([...prompted('Start'), event('task_complete', {}, 30)]), fresh = makeThread([])
+  const all = [older, newer, headless, good, fresh], long = new Date(Date.now() - 30 * MINUTE)
+  await untilCodex(r => all.every(s => r.people.some(p => p.id === s.id) || r.home.some(h => h.id === s.id)))
+  for (const s of all) fs.utimesSync(s.file, long, long)
+  const state = await untilCodex(r => r.home.some(h => h.id === good.id))
+  const shown = s => state.people.find(p => p.id === s.id)
+  assert.deepEqual([older, newer, headless].map(s => [shown(s)?.isUnreadable, shown(s)?.now]), [[true, null], [true, null], [true, null]])
+  assert.ok(state.home.some(h => h.id === good.id) && state.home.some(h => h.id === fresh.id), 'a readable idle chat still goes home')
+}))
+
+test('a long wait on a Codex teammate is not a stuck step', () => withCodex(async () => {
+  configure(BASE)
+  const s = makeThread([...prompted('Start'), codexCall('wait_agent', 'wa', {}, 30)])
+  const person = r => r.people.find(p => p.id === s.id)
+  const state = await untilCodex(r => person(r)?.now)
+  assert.deepEqual([person(state).now.text, person(state).blocker], ['Waiting for the team', null])
+}))
+
+test('the time a Codex question waits is not counted as work', () => withCodex(async () => {
+  configure(BASE)
+  const s = makeThread([...prompted('Start'), codexCall('request_user_input', 'call-w', { questions: [codexQuestion] }, 5),
+    codexRow('response_item', { type: 'function_call_output', call_id: 'call-w', output: '{}' }, 0), spent(10, 8, 0, 2)])
+  const person = r => r.people.find(p => p.id === s.id)
+  assert.ok(person(await untilCodex(r => person(r)?.tokens?.output === 2)).busyMs < MINUTE)
+}))
+
+test('a Codex question outside Paseo is announced as Codex', () => withCodex(async () => {
+  configure({ ...BASE, notify: true })
+  const sent = [], notifications = { send: async input => (sent.push(input), { status: 'sent' }) }
+  const passes = async () => { for (let i = 0; i < 3; i++) { await sleep(150); await notifyPass(notifications) } }
+  stopNotify()
+  await passes()
+  sent.length = 0
+  const s = asking()
+  await needFor(s)
+  await passes()
+  assert.deepEqual(sent.map(n => n.body), ['A Codex chat has a question'])
+  stopNotify()
+  configure(BASE)
 }))
 
 test('a send that may have arrived is not offered again', async () => {

@@ -32,7 +32,7 @@ export class Transcript {
     // said is the latest text of this turn; ask is a question from an earlier turn that nobody answered
     this.said = null; this.ask = null; this.isEnded = false; this.lastAt = 0
     // Codex logs no busy flag, so its turns are followed here
-    this.isBusy = false
+    this.isBusy = false; this.isDone = false
     this.translate = isCodexLog(this.file) ? createReader() : null
   }
   refresh(isSidechainFile) {
@@ -70,7 +70,7 @@ export class Transcript {
   startTool(id, name, input, at) {
     if (!id || this.seen.has(id)) return
     this.seen.add(id); this.tools++
-    this.said = null; this.isEnded = false
+    this.said = null; this.isEnded = false; this.isDone = false
     const doing = { ...describeTool(name, input), at, id, state: 'running', peek: peekAt(name, input), name, input, limit: limitOf(name, input) }
     this.pending.set(id, doing); this.last = doing; this.note(doing)
   }
@@ -85,11 +85,12 @@ export class Transcript {
     const at = Date.parse(row.timestamp) || Date.now()
     // Shown as what is happening, but not a step of its own: the commands inside are counted
     if (row.type === 'step-started') {
-      this.isBusy = true; this.said = null; this.isEnded = false
-      return this.pending.set(row.id, { kind: 'terminal', text: row.text, at, id: row.id, state: 'running', name: 'Bash', input: {}, limit: SHELL_LIMIT })
+      this.isBusy = true; this.said = null; this.isEnded = false; this.isDone = false
+      const { id, kind, text, name, isEscalated, command } = row, peek = command ? peekAt('Bash', { command }) : undefined
+      return this.pending.set(id, { kind, text, at, id, state: 'running', peek, name, input: {}, limit: OPEN_ENDED.has(name) ? Infinity : SHELL_LIMIT, isEscalated })
     }
     if (row.type === 'step-ended') return this.pending.delete(row.id)
-    if (row.type === 'system' && row.subtype === 'turn_start') { this.isBusy = true; return this.pending.clear() }
+    if (row.type === 'system' && row.subtype === 'turn_start') { this.isBusy = true; this.isDone = false; return this.pending.clear() }
     if (row.type === 'call-started') return this.startTool(row.toolUseId, row.name, row.input, at)
     if (row.type === 'attachment' && row.attachment?.type === 'queued_command') return this.startTurn(isUserQueued(row.attachment))
     const content = row.message?.content
@@ -118,9 +119,10 @@ export class Transcript {
       const isFromUser = isUserRow(row)
       this.startTurn(isFromUser)
       if (isFromUser || typeof content === 'string') this.pending.clear()
-    } else if (row.type === 'system' && row.subtype === 'turn_duration') { this.isBusy = false; this.pending.clear() }
+    } else if (row.type === 'system' && row.subtype === 'turn_duration') { this.isBusy = false; this.isDone = true; this.pending.clear() }
   }
   current() { return [...this.pending.values()].at(-1) }
+  get isUnreadable() { return !!this.translate?.isUnreadable() }
 }
 
 const transcripts = new Map()

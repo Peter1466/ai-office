@@ -66,6 +66,9 @@ function liveSessions() {
   return [...claudeSessions(), ...codex].sort((a, b) => (a.startedAt || 0) - (b.startedAt || 0))
 }
 const logOf = s => s.tool === 'codex' ? s.file : sessionFile(s.sessionId)
+const crewFiles = s => (s.crew || []).map(c => c.jsonl)
+// Codex marks no teammate as finished, so its log says when its turn ended
+const crewOf = (s, file) => s.tool === 'codex' ? s.crew.map(c => ({ ...c, meta: { ...c.meta, finished: follow(c.jsonl, true).isDone } })) : listCrew(file)
 
 const bare = doing => { if (!doing) return null; const { name, input, limit, ...shown } = doing; return shown }
 const person = (t, extra) => ({
@@ -75,7 +78,8 @@ const person = (t, extra) => ({
 
 // A lead with nothing running and nothing to show goes home, like anybody else
 function isResting(p, { want, people, flagged, tally, now }) {
-  if (!p.lead || p.session === want || p.status !== 'idle' || p.isShellRunning || p.t.current()) return false
+  // Nothing is known of an unreadable chat, so it cannot be called idle
+  if (!p.lead || p.session === want || p.status !== 'idle' || p.isShellRunning || p.isUnreadable || p.t.current()) return false
   // Until its log is read, whether its last check failed is not known
   // A failed check, like a production write, is a warning and so is flagged
   if (!tally?.isRead || p.blocker || flagged.has(p.id)) return false
@@ -96,7 +100,7 @@ function leadOf(s, file, number) {
 }
 
 function teamOf(s, file, isWaiting) {
-  const crew = listCrew(file), here = []
+  const crew = crewOf(s, file), here = []
   const now = Date.now(), typeOf = meta => (meta.agentType || 'agent').split(':').at(-1), hired = new Map(), desks = new Map()
   // A call still pending means the step is running or held, so it outlasts a quiet log
   const isQuietTooLong = (quiet, isPending) => quiet > (!isPending ? QUIET_MEANS_GONE : isWaiting ? Infinity : CALL_IS_LOST)
@@ -158,7 +162,7 @@ function paseoRecords() {
 function pullRequests(sessions) {
   const urls = new Map()
   for (const s of sessions) {
-    try { const file = logOf(s); if (file) for (const [url, at] of openedBy(s.sessionId, file).urls) urls.set(url, at) } catch { /* never break the office */ }
+    try { const file = logOf(s); if (file) for (const [url, at] of openedBy(s.sessionId, file, crewFiles(s)).urls) urls.set(url, at) } catch { /* never break the office */ }
   }
   const listed = [...urls].sort((a, b) => b[1] - a[1]).map(([url]) => url)
   const prs = listed.map(prState).filter(Boolean)
@@ -198,9 +202,9 @@ function jobNeeds(live, asking, now) {
 
 const fileOf = p => tallies.get(p.t.file)
 // Every teammate the session has had, at a desk or not
-const teamTallies = file => {
-  const dir = path.join(file.slice(0, -6), 'subagents') + path.sep
-  return [...tallies].filter(([f, t]) => t.isRead && f.startsWith(dir)).map(([, t]) => t)
+const teamTallies = (s, file) => {
+  const dir = path.join(file.slice(0, -6), 'subagents') + path.sep, crew = new Set(crewFiles(s))
+  return [...tallies].filter(([f, t]) => t.isRead && (f.startsWith(dir) || crew.has(f))).map(([, t]) => t)
 }
 
 // The reading, and whether the first pass over the logs or GitHub is still under way
@@ -219,13 +223,16 @@ function readOffice(want) {
       const mine = [leadOf(s, file, chosen.length > 1 ? ` ${chosen.indexOf(s) + 1}` : ''), ...team.here]
       const room = { session: s, record, name: nick(s.name), people: mine }
       const place = record ? null : placeOf(s)
-      // What a Codex chat needs from the person, and what can be sent to it, wait for real chats to be tried
-      const asked = s.tool === 'codex' ? [] : unanswered(needsOf({ ...room, now })).map(n => ({ ...n, place }))
+      const asked = unanswered(needsOf({ ...room, now })).map(n => ({ ...n, place }))
       // An old reply raises no sign and keeps nobody at a desk
       const fresh = asked.filter(n => !n.isOld)
       for (const p of mine) {
         const tally = fileOf(p)
         p.agentId = record?.id || ''
+        p.tool = s.tool || 'claude'
+        // Codex never logs that it waits for an approval, so outside Paseo an unanswered request for one is only a hint
+        p.isMaybeWaiting = p.tool === 'codex' && !record && [...p.t.pending.values()].some(d => d.isEscalated)
+        p.isUnreadable = p.t.isUnreadable
         p.place = place
         p.blocker = blockerOf(p, room, fresh, now)
         if (tally?.isRead) {
@@ -233,7 +240,7 @@ function readOffice(want) {
           p.isShellRunning ||= p.lead && p.status === 'idle' && !p.isShellOver && isAwaiting(tally, Math.max(p.startedAt, now - SHELL_HOLDS))
           p.tokens = { ...tally.tokens }; p.busyMs = tally.busy
           Object.assign(p, filesOf(tally, s.cwd))
-          p.proof = proofOf(tally, p.lead ? teamTallies(file) : [])
+          p.proof = proofOf(tally, p.lead ? teamTallies(s, file) : [])
           p.context = tally.context.used || tally.context.compactions ? { ...tally.context } : null
         }
         p.canAskCheck = p.lead && s.tool !== 'codex' && !!record && s.status === 'idle' && /^(stale|none|failed|unknown)$/.test(p.proof?.state || '') && !hasAskedCheck(p)
@@ -241,15 +248,15 @@ function readOffice(want) {
       const cost = record?.sessionMetrics?.find(m => m.label === 'Cost')?.value
       if (cost) mine[0].cost = String(cost)
       // Its files are read in the background, for the pull requests it opened
-      isScanning ||= !openedBy(s.sessionId, file).isRead
+      isScanning ||= !openedBy(s.sessionId, file, crewFiles(s)).isRead
       people.push(...mine); needs.push(...asked.map(n => ({ ...n, isOther: false })))
     } catch { /* one unreadable session must not empty the office */ }
   }
   // Every other live chat can still be waiting on the person: its lead only, from the tail of its log
   for (const s of live) {
-    if (chosen.includes(s) || s.tool === 'codex') continue
+    if (chosen.includes(s)) continue
     try {
-      const file = sessionFile(s.sessionId)
+      const file = logOf(s)
       if (!file) continue
       const record = records.get(s.sessionId), found = unanswered(needsOf({ session: s, record, name: nick(s.name), people: [leadOf(s, file, '')], now }))
       needs.push(...found.map(n => ({ ...n, place: record ? null : placeOf(s), isOther: !isShown(s), ...(!isShown(s) && { answer: 'none' }) })))
