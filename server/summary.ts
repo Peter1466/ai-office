@@ -13,9 +13,14 @@ export function writeSummary({ now, needs, prs, people }, { isReading, isUnread 
   }
   const named = pr => `#${pr.number} ${pr.title}`
   const open = prs.filter(pr => pr.state === 'open' || pr.state === 'draft')
+  const mine = needs.filter(n => !n.isOther), said = list => list.map(n => `${n.who} in ${n.session}: ${n.text}`)
+  // Offers and old replies are listed apart, and only when there are any
+  const apart = (title, list) => list.length ? section(title, said(list)) : []
   return [
     `Today, ${new Date(now).toDateString()}`, '',
-    ...section('Waiting on you', [...needs.filter(n => !n.isOther).map(n => `${n.who} in ${n.session}: ${n.text}`), ...open.filter(pr => pr.turn === 'you').map(pr => `${named(pr)}: ${pr.next}`)], true),
+    ...section('Waiting on you', [...said(mine.filter(n => !n.isOffer && !n.isOld)), ...open.filter(pr => pr.turn === 'you').map(pr => `${named(pr)}: ${pr.next}`)], true),
+    ...apart('Offers', mine.filter(n => n.isOffer && !n.isOld)),
+    ...apart('Older', mine.filter(n => n.isOld)),
     ...section('Merged today', prs.filter(pr => pr.state === 'merged' && pr.endedAt >= midnight).map(named), true),
     ...section('Closed without merging today', prs.filter(pr => pr.state === 'closed' && pr.endedAt >= midnight).map(named), true),
     ...section('Open PRs', open.map(pr => `${named(pr)}${pr.next ? `: ${pr.next}` : ''}`), true),

@@ -7,6 +7,8 @@ import { base, clip, findQuestion, mask, plainWords } from './text.ts'
 const MINUTE = 60_000
 // A subagent with no step running and nothing written for this long is not counted as still working
 const STILL_THINKING = 2 * MINUTE
+export const OLD_AFTER = 24 * 60 * MINUTE
+const OFFER = /^(want me to|would you like me to|do you want me to)\b/i
 
 // Whether the panel can show a text in full; a cut one must be read in the chat before it is answered
 const fits = (text, max) => mask(text).replace(/\s+/g, ' ').trim().length <= max
@@ -17,14 +19,19 @@ export const isHeld = (session, record) => /wait|input|permission/i.test(session
   || (!!record?.requiresAttention && record.attentionReason === 'permission')
 
 // people is one session's: the lead first, then the team
-export function needsOf({ session, record, name, people }) {
+export function needsOf({ session, record, name, people, now }) {
   const needs = []
   // Only a chat Paseo holds can be answered from the panel
-  const add = (p, kind, id, at, text, context = '', options = [], answer = 'none', descriptions = []) => needs.push({
-    id: `${p.id}:${id}`, person: p.id, agentId: record?.id || '', who: p.name, session: name, kind,
-    text: mask(text), context: clip(mask(context), 300), options: options.map(o => clip(mask(o), 120)), at, answer: record && fits(text, 1000) && fits(context, 300) ? answer : 'none',
-    descriptions: descriptions.map(d => clip(mask(d), 300)),
-  })
+  const add = (p, kind, id, at, text, context = '', options = [], answer = 'none', descriptions = []) => {
+    // A reply holds nothing up, so it can grow old and be cleared
+    const canDismiss = kind === 'reply'
+    needs.push({
+      id: `${p.id}:${id}`, person: p.id, agentId: record?.id || '', who: p.name, session: name, kind,
+      text: mask(text), context: clip(mask(context), 300), options: options.map(o => clip(mask(o), 120)), at, answer: record && fits(text, 1000) && fits(context, 300) ? answer : 'none',
+      descriptions: descriptions.map(d => clip(mask(d), 300)),
+      canDismiss, isOld: canDismiss && now - at > OLD_AFTER, isOffer: canDismiss && OFFER.test(text),
+    })
+  }
   const working = people.filter(p => !isOver(p))
   for (const p of working) for (const doing of pendingOf(p)) {
     if (doing.name === 'AskUserQuestion') {
