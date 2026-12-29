@@ -20,7 +20,7 @@ const SETTINGS = {
   partial: ['Part of your settings file is not understood, so the default is used for it.', 'Compare the settings file with the README.'],
 }
 
-const row = (id, title, state, found, fix = '') => ({ id, title, state, found, fix })
+const makeRow = (id, title, state, found, fix = '') => ({ id, title, state, found, fix })
 const count = (n, noun) => `${n} ${noun}${n === 1 ? '' : 's'}`
 const readVersion = text => /\d+\.\d+\.\d+/.exec(String(text))?.[0] || ''
 // A folder under the home folder is written with ~, which leaves the account's name out
@@ -41,14 +41,14 @@ function describeChats(chats) {
 
 function checkClaude() {
   const folder = showFolder(CLAUDE), chats = listChats().filter(s => s.tool !== 'codex')
-  if (!chats.length) return row('claude', 'Claude Code', 'off', `${fs.existsSync(CLAUDE) ? 'No chats open' : 'Nothing found'} in ${folder}.`, 'If your Claude Code folder is elsewhere, set CLAUDE_CONFIG_DIR for Paseo.')
+  if (!chats.length) return makeRow('claude', 'Claude Code', 'off', `${fs.existsSync(CLAUDE) ? 'No chats open' : 'Nothing found'} in ${folder}.`, 'If your Claude Code folder is elsewhere, set CLAUDE_CONFIG_DIR for Paseo.')
   const { unreadable, text } = describeChats(chats), versions = [...new Set(chats.map(s => readVersion(s.version)).filter(Boolean))]
   const found = [`Folder ${folder}.`, text, versions.length && `Claude Code ${versions.join(', ')}.`].filter(Boolean).join(' ')
-  return row('claude', 'Claude Code', unreadable ? 'problem' : 'ok', found, unreadable ? 'Update AI Office. If it stays, open the chat to see it.' : '')
+  return makeRow('claude', 'Claude Code', unreadable ? 'problem' : 'ok', found, unreadable ? 'Update AI Office. If it stays, open the chat to see it.' : '')
 }
 
 async function checkCodex(limit) {
-  const off = (found, fix) => row('codex', 'Codex', 'off', found, fix)
+  const off = (found, fix) => makeRow('codex', 'Codex', 'off', found, fix)
   if (process.platform === 'win32') return off("Codex chats can't be shown on Windows yet.")
   const folder = showFolder(CODEX)
   if (!fs.existsSync(CODEX)) return off(`Nothing found in ${folder}.`, 'If you use Codex and its folder is elsewhere, set CODEX_HOME for Paseo.')
@@ -60,7 +60,7 @@ async function checkCodex(limit) {
     : lsof.is === 'hung' ? 'lsof did not answer in time.' : ''
   const state = unreadable || lsof.is === 'missing' ? 'problem' : lsof.is === 'hung' ? 'unknown' : 'ok'
   const fix = unreadable ? 'Update AI Office. If it stays, open the chat to see it.' : lsof.is === 'missing' ? 'Install lsof.' : ''
-  return row('codex', 'Codex', state, [`Folder ${folder}.`, text, holder, command].filter(Boolean).join(' '), fix)
+  return makeRow('codex', 'Codex', state, [`Folder ${folder}.`, text, holder, command].filter(Boolean).join(' '), fix)
 }
 
 async function checkPaseo(paseo, limit) {
@@ -68,15 +68,15 @@ async function checkPaseo(paseo, limit) {
   try {
     const late = new Promise((_, reject) => { timer = setTimeout(reject, limit, HUNG) })
     await Promise.race([paseo.agents.list({ page: { limit: 1 } }), late])
-    return row('paseo', 'Paseo', 'ok', 'Paseo answers.')
+    return makeRow('paseo', 'Paseo', 'ok', 'Paseo answers.')
   } catch (error) {
-    return row('paseo', 'Paseo', error === HUNG ? 'unknown' : 'problem', 'Paseo did not answer.', 'Restart Paseo.')
+    return makeRow('paseo', 'Paseo', error === HUNG ? 'unknown' : 'problem', 'Paseo did not answer.', 'Restart Paseo.')
   } finally { clearTimeout(timer) }
 }
 
 async function checkGithub(limit) {
   const [installed, signedIn] = await Promise.all([probe('gh', ['--version'], limit), probe('gh', ['auth', 'status'], limit)])
-  const say = (state, found, fix) => row('github', 'GitHub', state, found, fix), gh = `gh ${installed.version}`.trim()
+  const say = (state, found, fix) => makeRow('github', 'GitHub', state, found, fix), gh = `gh ${installed.version}`.trim()
   if (installed.is === 'missing') return say('off', 'The GitHub CLI (gh) was not found, so pull requests are not shown.', 'Install it from cli.github.com, then run gh auth login.')
   if (installed.is === 'hung' || signedIn.is === 'hung') return say('unknown', 'gh did not answer in time.', 'Run gh auth status in a terminal.')
   if (signedIn.is !== 'ok') return say('problem', `${gh} is installed, but its sign-in check failed.`, 'Run gh auth login in a terminal.')
@@ -96,12 +96,12 @@ function checkOffice() {
   const hidden = listChats().filter(s => !isShown(s)).length
   const fix = settingsFix || (isKept ? '' : `Make ${showFolder(path.dirname(CACHE))} writable.`)
   const found = [`Version ${version}.`, settings, `Its cache folder ${isKept ? 'can' : 'cannot'} be written.`, `${count(hidden, 'chat')} hidden by the "show" setting.`].join(' ')
-  return row('office', 'AI Office', fix ? 'problem' : 'ok', found, fix)
+  return makeRow('office', 'AI Office', fix ? 'problem' : 'ok', found, fix)
 }
 
 // One row that cannot be checked must not lose the others
 async function checkSafely(id, title, check) {
-  try { return await check() } catch { return row(id, title, 'unknown', 'This could not be checked.') }
+  try { return await check() } catch { return makeRow(id, title, 'unknown', 'This could not be checked.') }
 }
 
 export async function readSetup(paseo, limit = LIMIT) {

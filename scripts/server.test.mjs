@@ -2691,24 +2691,24 @@ test('an answer whose whole log is not read yet is not listed', () => {
 })
 
 const { rememberView } = await load('keep.ts')
-const chosen = () => officeRpc.output.parse(officeState(''))
+const readChosen = () => officeRpc.output.parse(officeState(''))
 
 test('the office opens on everyone, then on what was chosen last while it is listed', async () => {
   configure(BASE)
-  assert.deepEqual([chosen().selected, chosen().isList], ['all', false])
+  assert.deepEqual([readChosen().selected, readChosen().isList], ['all', false])
   const s = makeSession([asked('Start')])
   assert.equal(rememberView({ session: s.id, isList: true }).status, 'sent')
-  assert.deepEqual([chosen().selected, chosen().isList], [s.id, true])
+  assert.deepEqual([readChosen().selected, readChosen().isList], [s.id, true])
   assert.equal(officeState('all').selected, 'all', 'a chat asked for wins')
   const later = await import(pathToFileURL(path.join(SERVER, 'keep.ts')).href + '?reload')
   assert.deepEqual([later.view.get('session'), later.view.get('isList')], [s.id, true])
   rememberView({ isList: false })
-  assert.deepEqual([chosen().selected, chosen().isList], [s.id, false], 'one choice does not clear the other')
+  assert.deepEqual([readChosen().selected, readChosen().isList], [s.id, false], 'one choice does not clear the other')
   const registry = path.join(process.env.CLAUDE_CONFIG_DIR, 'sessions', s.id + '.json'), kept = fs.readFileSync(registry, 'utf8')
   fs.rmSync(registry)
-  assert.equal(chosen().selected, 'all', 'an ended chat gives everyone')
+  assert.equal(readChosen().selected, 'all', 'an ended chat gives everyone')
   write(registry, kept)
-  assert.equal(chosen().selected, s.id, 'and the choice stays kept')
+  assert.equal(readChosen().selected, s.id, 'and the choice stays kept')
   rememberView({ session: 'all' })
 })
 
@@ -2717,8 +2717,8 @@ test('a kept Codex chat that shows up late is picked then', needsCodex, () => wi
   const s = makeThread(prompted('Start demo'))
   rememberView({ session: s.id })
   try {
-    assert.equal(chosen().selected, 'all')
-    assert.equal((await untilCodex(r => r.selected === s.id, chosen)).selected, s.id)
+    assert.equal(readChosen().selected, 'all')
+    assert.equal((await untilCodex(r => r.selected === s.id, readChosen)).selected, s.id)
   } finally { rememberView({ session: 'all' }) }
 }))
 

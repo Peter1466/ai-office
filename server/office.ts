@@ -122,7 +122,7 @@ function isResting(p, { want, people, flagged, tally, now }) {
   return now - p.t.mtime > STAYS_AFTER_DONE && !people.some(m => !m.lead && m.session === p.session && /^(working|thinking|waiting)$/.test(m.status))
 }
 
-const leadFields = (s, number, model) => ({
+const listLeadFields = (s, number, model) => ({
   id: s.sessionId, session: s.sessionId, lead: true, tool: s.tool || 'claude', name: ['Lead' + number, modelName(model)].filter(Boolean).join(' · '), role: 'Team lead',
   task: nick(s.name), project: s.cwd ? mask(base(s.cwd)) : '',
 })
@@ -132,14 +132,14 @@ function leadOf(s, file, number) {
   // "shell": the turn is over, but a command it started in the background still runs
   const isShell = word === 'shell', isShellOver = isShell && Date.now() - (s.statusUpdatedAt || t.mtime) > SHELL_HOLDS
   return person(t, {
-    ...leadFields(s, number, t.model), status: readStatus(word, t.current()), startedAt: s.startedAt || t.born || 0,
+    ...listLeadFields(s, number, t.model), status: readStatus(word, t.current()), startedAt: s.startedAt || t.born || 0,
     doubt: t.isUnreadable ? 'format' : STATUS.test(word) ? '' : 'state', isShellRunning: isShell && !isShellOver, isShellOver,
   })
 }
 
 // A chat whose log could not be read at all keeps its row, so it never just vanishes
-const unreadLead = (s, number, doubt) => person(new Transcript(''), {
-  ...leadFields(s, number, ''), status: readStatus(String(s.status || 'idle'), undefined), startedAt: s.startedAt || 0, doubt, updatedAt: s.updatedAt || s.startedAt || 0,
+const makeUnreadLead = (s, number, doubt) => person(new Transcript(''), {
+  ...listLeadFields(s, number, ''), status: readStatus(String(s.status || 'idle'), undefined), startedAt: s.startedAt || 0, doubt, updatedAt: s.updatedAt || s.startedAt || 0,
 })
 
 function teamOf(s, file, isWaiting) {
@@ -183,7 +183,7 @@ function teamOf(s, file, isWaiting) {
 }
 
 // A finished turn with nothing left running, that raised no need and that nobody has looked at
-function readyOf(p, { record, name, isAsking, now }) {
+function listReady(p, { record, name, isAsking, now }) {
   const final = p.t.final, id = `${p.id}:${final?.at}`
   const isDone = p.lead && p.status === 'idle' && !p.t.current() && !p.isShellRunning && !p.blocker && !p.doubt && fileOf(p)?.isRead
   // Paseo clears its own mark once the chat has been seen
@@ -305,7 +305,7 @@ function readOffice(asked, isCounting = false) {
   for (const s of chosen) {
     const number = numberOf(chosen.indexOf(s))
     // Nothing is read of it: its row says why, with what its session file says
-    const addUnread = doubt => people.push({ ...unreadLead(s, number, doubt), agentId: records.get(s.sessionId)?.id || '', isUnreadable: true, place: records.has(s.sessionId) ? null : placeOf(s) })
+    const addUnread = doubt => people.push({ ...makeUnreadLead(s, number, doubt), agentId: records.get(s.sessionId)?.id || '', isUnreadable: true, place: records.has(s.sessionId) ? null : placeOf(s) })
     try {
       if (s.error) throw s.error
       const file = logOf(s)
@@ -379,7 +379,7 @@ function readOffice(asked, isCounting = false) {
   }
   needs.push(...jobNeeds(live, asking, now).filter(n => !isDismissed(n)))
   // Last, when every need of this reading is known
-  const ready = rooms.flatMap(({ lead, record, name }) => readyOf(lead, { record, name, isAsking: asking.has(lead.id), now })).sort((a, b) => b.at - a.at)
+  const ready = rooms.flatMap(({ lead, record, name }) => listReady(lead, { record, name, isAsking: asking.has(lead.id), now })).sort((a, b) => b.at - a.at)
   // A count is asked all day long, so it never reaches GitHub
   const { prs, isReading, isUnread } = isCounting ? { prs: [], isReading: false, isUnread: false } : pullRequests(chosen, records)
   const warnings = warningsOf(people, fileOf, now)
