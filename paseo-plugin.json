@@ -1,0 +1,9 @@
+{
+  "id": "agent-office",
+  "name": "Agent Office",
+  "description": "Watch your Claude Code agents work at their desks",
+  "media": [],
+  "requirements": {
+    "paseo": ">=0.22.4"
+  }
+}

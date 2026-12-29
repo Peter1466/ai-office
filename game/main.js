@@ -1,0 +1,92 @@
+// Puts the office together: takes each reading from the panel and moves everything on, frame by frame.
+import { buildRoom, COLS } from './world.js'
+import { Cat } from './person.js'
+import { $, set, office, workers, taken, isStill, watched } from './state.js'
+import { renderer, scene, camera, orbit, daylight, fitSun, fitDisplay, fitFog, frameAll, glide, keepInside } from './view.js'
+import { player, youTag, keys, movePlayer, resetPlayer } from './player.js'
+import { writeHeader, sharpenCard, tags, detail, postSign } from './hud.js'
+import { drawPanel, takeReport } from './inbox.js'
+import { drawBoard } from './board.js'
+import { Worker } from './worker.js'
+import { startLoop } from './loop.js'
+import { nabil } from './nabil.js'
+
+const cat = new Cat(); scene.add(cat.g)
+
+function setRoom(n) {
+  if (n === office.rows) return
+  let room = office.room
+  if (room) { scene.remove(room.g); room.g.traverse(o => { o.geometry?.dispose(); if (o.isInstancedMesh || o.isBatchedMesh) o.dispose(); o.skeleton?.dispose(); if (o.material?.map) { o.material.map.dispose(); o.material.emissiveMap?.dispose(); o.material.dispose() } }) }
+  office.rows = n; room = office.room = buildRoom(n); scene.add(room.g); taken.clear()
+  fitSun(room.D)
+  for (const w of workers.values()) w.sitNow()
+  resetPlayer(); cat.path = []; cat.g.position.set(-2, 0, room.D - 1.6); daylight(); frameAll(true)
+}
+
+// Nabil comes to tell you about something that needs you, once for each
+let known = null
+function announce(d, isSwitch) {
+  const ids = watched(d.needs).map(n => n.id), fresh = known && !isSwitch ? ids.filter(id => !known.has(id)) : []
+  known = new Set(ids); if (fresh.length) nabil.tell(player.pos, fresh.length > 1 ? `${fresh.length} things need you` : 'Someone needs you')
+}
+
+function render(d) {
+  const isSwitch = d.selected !== office.selected; office.data = d
+  if (isSwitch) { for (const w of [...workers.values()]) w.remove(); office.selected = d.selected }
+  const here = new Set(d.people.map(p => p.id))
+  for (const w of workers.values()) if (!here.has(w.id)) w.isLeaving = true
+  const used = new Set([...workers.values()].map(w => w.slot)), fresh = d.people.filter(p => !workers.has(p.id)), slots = new Map()
+  for (const p of fresh) { let s = 0; while (used.has(s)) s++; used.add(s); slots.set(p.id, s) }
+  setRoom(Math.max(1, isSwitch ? 0 : office.rows, Math.ceil((Math.max(-1, ...used) + 1) / COLS)))
+  for (const p of d.people) { const w = workers.get(p.id); if (w) { w.isLeaving = false; w.take(p) } else workers.set(p.id, new Worker(p, slots.get(p.id), !isSwitch)) }
+  for (const p of d.people) postSign(workers.get(p.id), p, d)
+  const { title, counts } = writeHeader(d)
+  drawPanel(); announce(d, isSwitch)
+  drawBoard(title, counts, d.prs || [])
+  office.room.outside.park(d.people.length)
+  if (office.openId) detail()
+}
+
+// Who has arrived at the places that react to them
+function arrivals() {
+  const at = { pong: [], foosball: [], arcade: [], prod: [], staging: [] }
+  for (const w of workers.values()) { w.isPlaying = false; if (!w.body.isWalking) at[w.place]?.push(w) }
+  at.pong.sort((a, b) => a.spot.at.x - b.spot.at.x); at.foosball.sort((a, b) => b.spot.at.z - a.spot.at.z)
+  for (const two of [at.pong, at.foosball]) if (two.length === 2) for (const w of two) w.isPlaying = true
+  return at
+}
+const playerOf = w => ({ id: w.id, name: w.p.name, body: w.body })
+
+let last = 0, isCameraMoving = false, inputAt = -Infinity
+function frame(ms) {
+  const t = ms / 1000, dt = Math.min(.1, t - last), room = office.room; last = office.now = t; fitDisplay(); if (!room) return
+  if (office.openId) sharpenCard()
+  for (const w of workers.values()) { w.frame(t, dt); if (w.isGone) w.remove() }
+  movePlayer(t, dt)
+  nabil.frame(t, dt)
+  const at = arrivals()
+  if (!isStill) {
+    room.globes.forEach((g, i) => { g.rotation.y = t * (.5 + i * .1) })
+    for (const k in room.racks) room.racks[k].blink(t, at[k].length > 0)
+    cat.frame(t, dt, room); room.outside.frame(t, dt); room.runProps(t)
+    room.lounge.frame(t, dt, { pong: at.pong.map(playerOf), foosball: at.foosball.map(playerOf), arcade: at.arcade.map(w => w.spot) })
+  }
+  fitFog(); glide(dt); isCameraMoving = orbit.update(); keepInside(); renderer.render(scene, camera); tags(youTag, player.pos, nabil)
+}
+
+// Frames a second: full while you or the camera move, half while the office just goes about its day,
+// low when nobody works there, and barely any when motion is turned off
+function rate(ms) {
+  if (keys.size || player.isWalking || isCameraMoving || ms - inputAt < 1000) return 60
+  return isStill ? 4 : workers.size ? 30 : 12
+}
+const touch = () => { inputAt = performance.now() }
+for (const type of ['pointerdown', 'pointerup', 'wheel', 'keydown', 'resize']) addEventListener(type, touch, { capture: true, passive: true })
+addEventListener('pointermove', e => { if (e.buttons) touch() }, { capture: true, passive: true })
+
+startLoop(renderer, renderer.domElement, frame, rate)
+addEventListener('message', e => {
+  if (e.source !== parent) return
+  if (e.data?.people) render(e.data); else if (e.data?.report) takeReport(e.data.report); else if (e.data?.error) set($('#counts'), 'Lost touch with the office: ' + e.data.error)
+})
+parent.postMessage({ ready: true }, '*')

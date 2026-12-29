@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Agent Office</title>
+<style>
+:root{--ink:#1f2d2c;--muted:#5a6967;--card:#fffdf8;--line:#e8dfcc;--accent:#23423f}
+*{box-sizing:border-box}[hidden]{display:none!important}
+html,body{margin:0;height:100%;overflow:hidden;color:var(--ink);font:13px/1.4 ui-rounded,"SF Pro Rounded","Avenir Next",system-ui,sans-serif}
+body{background:radial-gradient(circle at 50% 45%,#dcebe4,#9cc4c2 85%)}
+body.night{background:radial-gradient(circle at 50% 45%,#3a4d61,#131c28 85%)}
+button,select{font:inherit;color:inherit}
+:focus-visible{outline:3px solid #f2b632;outline-offset:2px}
+#view{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:pointer}
+#tags{position:fixed;inset:0;pointer-events:none;overflow:hidden}
+.tag{position:absolute;left:0;top:0;pointer-events:auto;cursor:pointer;border:0;text-align:left;background:var(--card);border-radius:10px;padding:3px 10px;width:max-content;max-width:200px;box-shadow:0 3px 10px #1f2d2c33}
+.tag b{display:flex;align-items:center;gap:6px;font-size:12.5px}
+.tag b:before,.chip:before,#card em:before{content:"";width:8px;height:8px;border-radius:50%;background:var(--s);flex:none}
+[data-status=thinking] b:before,.tag[data-status=waiting] b:before{animation:pulse 1s infinite alternate}
+.tag[data-status=waiting]{background:#b3341f;color:#fff}.tag[data-status=waiting] b:before{background:#fff}
+.tag:hover{z-index:999999!important}
+.tag.nabil{--s:#8a5a34}.tag small{display:block;font-size:11.5px;font-weight:600;color:var(--muted)}.tag:has(small:not([hidden])){border-radius:12px}
+.tag[data-status=waiting] small{color:#fff}.tag[data-blocker=stuck] small{color:#8f5b00}.tag[data-blocker=agent] small{color:#2c5f9e}
+.tag.you{background:var(--accent);color:#ffd66b;font-weight:700;font-size:12px;padding:2px 9px;pointer-events:none}
+[data-status=working]{--s:#187a48}[data-status=thinking]{--s:#8f5b00}[data-status=waiting]{--s:#b3341f}[data-status=idle]{--s:#64716f}[data-status=done]{--s:#2c5f9e}
+[data-kind]{--k:#64716f}[data-kind=terminal]{--k:#187a48}[data-kind=code]{--k:#6a55a5}[data-kind=read]{--k:#c07a12}[data-kind=web]{--k:#2b7fb5}[data-kind=prod]{--k:#c23a2b}[data-kind=staging]{--k:#2b8f5e}[data-kind=team]{--k:#c44d7d}[data-kind=ask]{--k:#b3341f}
+.panel{position:fixed;background:var(--card);border-radius:14px;box-shadow:0 6px 22px #1f2d2c2e;z-index:2}
+#head{left:12px;top:12px;padding:12px 14px;width:min(290px,calc(100vw - 24px))}
+#pick{width:100%;border:0;background:none;font-weight:700;font-size:15px;padding:0;cursor:pointer;text-overflow:ellipsis}
+#title{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+#chips{display:flex;flex-wrap:wrap;gap:4px 12px;margin:6px 0 0}
+.chip{display:inline-flex;align-items:center;gap:5px;color:var(--s);font-weight:600;font-size:12px}
+#counts{margin:4px 0 0;color:var(--muted);font-size:12px}#counts:empty{display:none}
+.row{display:flex;gap:6px;margin-top:10px;align-items:center;flex-wrap:wrap}
+.row button,.close{border:0;background:#efe7d6;border-radius:8px;padding:4px 11px;cursor:pointer;font-weight:600;font-size:12px}
+.row button:hover,.close:hover{background:#e3d7be}.row button[aria-expanded=true]{background:var(--accent);color:#fff}
+#score{margin-left:auto;font-weight:700;font-size:12px}
+#side{backdrop-filter:none!important}
+#side,#card{right:12px;top:12px;width:360px;max-height:calc(100% - 64px);overflow:hidden;display:flex;flex-direction:column}
+.carded #side{display:none}
+#tabs{display:flex;justify-content:space-between;gap:2px;padding:6px}
+#tabs button{border:0;background:none;border-radius:99px;padding:5px 8px;font-weight:600;font-size:12px;white-space:nowrap;cursor:pointer}
+#tabs button:hover{background:#efe7d6}#tabs button[aria-selected=true]{background:var(--accent);color:#fff}
+#tabs span{display:inline-block;margin-left:5px;min-width:17px;border-radius:99px;padding:0 5px;background:#e8dfcc;color:var(--ink);font-size:11px;text-align:center}
+#tabs [data-tab=needs] span{background:#b3341f;color:#fff}#tabs [data-tab=warnings] span{background:#8f5b00;color:#fff}
+#body{overflow:auto;min-height:0;border-top:1px solid var(--line)}
+.item{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);background:none;padding:10px 14px;overflow-wrap:anywhere}
+button.item{cursor:pointer}button.item:hover{background:#f7f0e0}button.item:focus-visible{outline-offset:-3px}.item:last-child{border-bottom:0}.item.past{opacity:.65}
+.meta{display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--muted);white-space:nowrap;min-width:0}
+.meta b{color:var(--ink);overflow:hidden;text-overflow:ellipsis;flex:none;max-width:60%}.meta i{font-style:normal;overflow:hidden;text-overflow:ellipsis;min-width:0}.meta time{margin-left:auto}
+.meta em,.meta mark{font-style:normal;font-weight:700;border-radius:99px;padding:0 7px;color:#fff}
+.meta .ask{background:#b3341f}.meta .warn{background:#8f5b00}.meta mark{background:#f2b632;color:var(--ink)}
+.what,.ctx{display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden}.what{-webkit-line-clamp:3;font-weight:600;margin-top:4px}.ctx{-webkit-line-clamp:2;color:var(--muted);font-size:12px;margin-top:2px}
+.opts{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}.opts span{border:1px solid var(--line);border-radius:7px;padding:1px 7px;font-size:11.5px}
+.go{display:block;margin-top:5px;font-size:12px;font-weight:700;color:#2c5f9e}
+.group{display:flex;align-items:center;gap:6px;width:100%;border:0;border-bottom:1px solid var(--line);background:#f4ecdb;padding:7px 14px;cursor:pointer;font-weight:700;font-size:12px;color:var(--muted)}.group span{border-radius:99px;background:#fffdf8;padding:0 7px;font-size:11px}.group:after{content:'▸';margin-left:auto}.group[aria-expanded=true]:after{content:'▾'}.group:focus-visible{outline-offset:-3px}
+.item.other{padding:8px 14px}.other .what{-webkit-line-clamp:2;font-weight:500}.meta .quiet{background:#e8dfcc;color:var(--ink)}
+.empty{margin:0;padding:20px 14px;text-align:center;color:var(--muted)}
+.bar{display:flex;gap:6px;padding:10px 14px 0}.act{border:0;background:#ece5d6;border-radius:99px;padding:5px 13px;cursor:pointer;font-weight:600;font-size:12px}.empty+.act{display:block;margin:0 auto 14px}
+#items pre{margin:0;padding:10px 14px 14px;font:inherit;white-space:pre-wrap;overflow-wrap:anywhere}
+#list button small{display:block}
+#list button{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);background:none;padding:10px 14px;cursor:pointer;overflow-wrap:anywhere}
+#list button:last-child{border:0!important}#list button:hover{background:#f7f0e0}#list b{font-size:14px;margin-right:6px}#list em{font-style:normal;color:var(--s);font-weight:600}#list span{color:var(--muted);display:block}
+#card{width:min(440px,calc(100% - 24px));display:flex;flex-direction:column;overflow:hidden}
+.top{padding:14px 16px 12px;border-bottom:1px solid var(--line)}
+.top h2{margin:0;font-size:19px;line-height:1.2}.top .line{display:flex;align-items:center;gap:10px}.close{margin-left:auto}.chat~.close{margin-left:0}.chat{margin-left:auto;border:0;border-radius:99px;padding:5px 13px;background:var(--accent);color:#fff;font-weight:600;font-size:12px;cursor:pointer}.top .blocked{margin-top:6px;color:#b3341f;font-weight:600}
+#screen{display:block;width:100%;height:auto;border-radius:8px;margin:10px 0 4px;border:3px solid #171c1f;box-sizing:border-box}
+#card em{font-style:normal;display:inline-flex;gap:5px;align-items:center;color:var(--s);font-weight:600;font-size:12px}
+.top p{margin:3px 0 0;overflow-wrap:anywhere}.role,.facts{color:var(--muted);font-size:12px}.top .task{font-weight:600;margin-top:8px}
+.top .doing{margin-top:8px;padding:8px 10px;border-radius:9px;background:#f4ecdb;color:var(--s);font-weight:600}
+#card ol{list-style:none;margin:0;padding:4px 16px 12px;overflow:auto;min-height:0}
+#card li{display:flex;gap:9px;padding:7px 0;border-bottom:1px solid #f1e9d8;align-items:baseline}
+#card li:before{content:"";width:8px;height:8px;border-radius:3px;background:var(--k);flex:none}
+#card li span{flex:1;min-width:0;overflow-wrap:anywhere}#card li small{color:var(--muted);white-space:nowrap}#card li.failed small{color:#b3341f;font-weight:600}
+#card li[data-kind=say]{color:var(--muted)}#card li[data-kind=say]:before{background:none}
+#bottom{position:fixed;left:12px;right:12px;bottom:12px;display:flex;gap:12px;align-items:end;justify-content:end;pointer-events:none;z-index:1}
+#hint{padding:6px 13px;border-radius:9px;background:var(--accent);color:#fff6e4;font-size:12px}
+.carded #hint{display:none}
+@keyframes pulse{to{opacity:.25}}@keyframes slide{from{opacity:0;transform:translateY(10px)}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important}}
+/* Panels */
+.panel{background:#fffdf8f2;border:1px solid #ffffffb3;box-shadow:0 10px 30px #14222240,0 1px 3px #14222226;backdrop-filter:blur(10px)}
+#head{padding:13px 15px;border-radius:16px}#pick{font-size:15.5px;letter-spacing:-.01em}
+#chips{gap:5px}.chip{background:color-mix(in srgb,var(--s) 12%,#fff);border-radius:99px;padding:2px 9px 2px 8px}
+.row button,.close{border-radius:99px;padding:5px 13px;background:#ece5d6}.row #fit{background:var(--accent);color:#fff}.row #fit:hover{background:#31605b}
+.tag{border-radius:99px;padding:3px 11px 3px 9px;box-shadow:0 2px 8px #14222240;transition:background .2s}.tag:hover{background:#fff3cf}.tag[data-status=waiting]:hover{background:#8f2816}
+#hint{border-radius:99px;padding:7px 16px;background:#1c3634e6;box-shadow:0 4px 14px #14222240}
+.top h2{font-size:20px}#card,#list{border-radius:18px}
+@media(max-width:640px){.tag{max-width:150px}#side,#card{left:12px;width:auto;top:auto;bottom:12px;max-height:46%}#tabs button{padding:5px 6px}#bottom{display:none}#head{right:12px;width:auto;padding:9px 12px}#chips{margin-top:4px}.chip[data-status=idle],.chip[data-status=done]{display:none}.row{margin-top:6px}}
+</style></head><body>
+<canvas id="view" aria-label="3D office. The Team tab has the same information as text."></canvas>
+<div id="tags"></div>
+<section class="panel" id="head"><h1 id="title">Agent Office</h1>
+<select id="pick" aria-label="Which session to watch"><option>Opening the office…</option></select>
+<div id="chips"><span class="chip" data-status="working" hidden></span><span class="chip" data-status="thinking" hidden></span><span class="chip" data-status="waiting" hidden></span><span class="chip" data-status="idle" hidden></span><span class="chip" data-status="done" hidden></span></div>
+<p id="counts" role="status"></p>
+<div class="row"><button id="fit">Whole office</button><span id="score"></span></div></section>
+<aside class="panel" id="side" aria-label="What needs you">
+<nav id="tabs" role="tablist"><button role="tab" data-tab="needs">Needs you<span hidden></span></button><button role="tab" data-tab="prs">PRs<span hidden></span></button><button role="tab" data-tab="warnings">Warnings<span hidden></span></button><button role="tab" data-tab="today">Today</button><button role="tab" data-tab="team">Team</button></nav>
+<div id="body" role="tabpanel"><div id="items"></div><div id="list" hidden></div></div></aside>
+<aside class="panel" id="card" aria-label="Agent details" hidden><div class="top"><div class="line"><h2></h2><em></em><button class="chat" hidden>Open chat</button><button class="close">Close</button></div><p class="role"></p><p class="task"></p><canvas id="screen" width="640" height="384" aria-hidden="true"></canvas><p class="doing"></p><p class="blocked" hidden></p><p class="facts"></p></div><ol tabindex="0"></ol></aside>
+<div id="bottom"><div id="hint"></div></div>
+<script>addEventListener('error',e=>{document.querySelector('#counts').textContent='The 3D view could not start: '+e.message})</script>
+<script>/*GAME*/</script>
+</body></html>

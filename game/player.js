@@ -1,0 +1,97 @@
+// You: walking about, fetching coffee, sitting on the couch and clicking things.
+import * as THREE from 'three'
+import { Person } from './person.js'
+import { $, set, office, workers, taken } from './state.js'
+import { scene, camera, orbit, renderer, letGo } from './view.js'
+import { show, closeCard } from './hud.js'
+import { showTab, hidePanel, nextNeed } from './inbox.js'
+import { nabil } from './nabil.js'
+
+// You
+export const player = new Person('you', { shirt: '#22282b', skin: '#e2ab80', cap: '#f2b632' }); player.face = -2.4; scene.add(player.g)
+export const youTag = document.createElement('div'); youTag.className = 'tag you'; youTag.textContent = 'You'; $('#tags').append(youTag)
+export const keys = new Set(); let errand = null, sayUntil = 0, hintAt = 0, coffees = 0
+const flat = (a, b) => Math.hypot(a.x - b.x, a.z - b.z)
+const say = text => { set($('#hint'), text); sayUntil = office.now + 2.6 }
+function grabCoffee() { player.carry('cup'); say('Coffee in hand. Take it to someone who is working hard.') }
+function giveCoffee(w) {
+  player.carry(null); coffees++; w.body.cheerUntil = office.now + 2
+  set($('#score'), `☕ ${coffees} delivered`); say(`${w.p.name} loved it.`)
+}
+function interact(w) { if (player.carrying === 'cup') giveCoffee(w); else show(w.id) }
+export function meet(w) { if (player.carrying === 'cup') sendPlayer(w.body.pos, w); else show(w.id) }
+let couchSpot = null
+function sitDown(spot) {
+  if (taken.has(spot)) return say('Someone just took that seat.')
+  taken.set(spot, player); couchSpot = spot; player.path = []; player.pos.copy(spot.seat); player.face = spot.face; say('Nice and comfy. Press E or walk to get up.')
+}
+function standUp() { if (!couchSpot) return; taken.delete(couchSpot); player.pos.copy(couchSpot.at); couchSpot = null }
+function freeSeat(to) {
+  let best, d = Infinity
+  for (const s of office.room.seats) if (!taken.has(s) && flat(s.at, to) < d) { best = s; d = flat(s.at, to) }
+  return best
+}
+function goSit(to) { const s = freeSeat(to); if (s) sendPlayer(s.at, s); else say('The couch is full.') }
+function sendPlayer(to, then) { standUp(); errand = then || null; player.walk(office.room.path(player.pos.clone(), to)) }
+function nearby() {
+  if (couchSpot) return { up: true }
+  if (flat(player.pos, office.room.coffee) < 1.6 && player.carrying !== 'cup') return { coffee: true }
+  const seat = freeSeat(player.pos); if (seat && flat(player.pos, seat.at) < .9) return { seat }
+  let best = null, d = 1.7; for (const w of workers.values()) { const n = flat(player.pos, w.body.pos); if (n < d && !w.isLeaving) { d = n; best = w } }
+  return best && { w: best }
+}
+function use() { const n = nearby(); if (n?.up) { standUp(); say('Back on your feet.') } else if (n?.seat) sitDown(n.seat); else if (n?.coffee) grabCoffee(); else if (n) interact(n.w) }
+export function movePlayer(t, dt) {
+  const room = office.room
+  const x = (keys.has('d') || keys.has('arrowright') ? 1 : 0) - (keys.has('a') || keys.has('arrowleft') ? 1 : 0), z = (keys.has('s') || keys.has('arrowdown') ? 1 : 0) - (keys.has('w') || keys.has('arrowup') ? 1 : 0)
+  if (x || z) {
+    standUp()
+    player.path = []; errand = null; letGo()
+    const a = Math.atan2(x, z) + orbit.getAzimuthalAngle(), dx = Math.sin(a) * 4.2 * dt, dz = Math.cos(a) * 4.2 * dt, p = player.pos, old = p.clone(); player.face = a; player.anim = 'walk'
+    p.x += dx; if (!room.isFree(p)) p.x = old.x
+    p.z += dz; if (!room.isFree(p)) p.z = old.z
+    const m = p.clone().sub(old).multiplyScalar(.35); orbit.target.add(m); camera.position.add(m)
+  } else if (player.isWalking) {
+    if (errand?.body && flat(player.pos, errand.body.pos) < 1.3) player.path = []; else player.step(dt, 4.2)
+    if (!player.isWalking && errand) { const e = errand; errand = null; if (e === 'coffee') grabCoffee(); else if (e.seat) sitDown(e); else if (workers.has(e.id)) flat(player.pos, e.body.pos) < 1.8 ? interact(e) : sendPlayer(e.body.pos, e) }
+  }
+  player.anim = x || z || player.isWalking ? 'walk' : couchSpot ? 'relax' : 'stand'; player.animate(t, dt)
+  // The hint is for reading, so ten looks a second are plenty
+  if (office.now > sayUntil && office.now > hintAt) {
+    hintAt = office.now + .1
+    const n = nearby()
+    set($('#hint'), n?.up ? 'Press E or walk to get up' : n?.seat ? 'Press E to sit on the couch' : n?.coffee ? 'Press E to grab a coffee' : n ? (player.carrying === 'cup' ? `Press E to give ${n.w.p.name} the coffee` : `Press E to see what ${n.w.p.name} is doing`) : 'Walk with WASD or click the floor. Click a person to see their work.')
+  }
+}
+addEventListener('keydown', e => {
+  if (e.key === 'Escape') return office.openId ? closeCard() : hidePanel()
+  if (/^(SELECT|INPUT|TEXTAREA)$/.test(e.target.tagName) || e.metaKey || e.ctrlKey || e.altKey) return
+  const k = e.key.toLowerCase(); if (k === 'e') return use()
+  if (k === 'n') return nextNeed()
+  if (k === 'p') return showTab('prs')
+  if (k === 't') return showTab('team')
+  if (/^(w|a|s|d|arrow(up|down|left|right))$/.test(k)) { keys.add(k); e.preventDefault() }
+})
+addEventListener('keyup', e => keys.delete(e.key.toLowerCase())); addEventListener('blur', () => keys.clear())
+
+const ray = new THREE.Raycaster(); let down = null
+renderer.domElement.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY] })
+renderer.domElement.addEventListener('pointerup', e => {
+  const room = office.room
+  if (!down || !room || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 6) return
+  const r = renderer.domElement.getBoundingClientRect()
+  ray.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2), camera)
+  const people = [...workers.values()], hit = ray.intersectObjects([...people.map(w => w.body.g), nabil.body.g])[0]
+  if (hit) return hit.object.userData.id === 'nabil' ? nabil.greet() : meet(workers.get(hit.object.userData.id))
+  const owner = people.find(w => ray.intersectObjects(w.desk.screens)[0]); if (owner) return show(owner.id)
+  const rack = Object.values(room.racks).find(r => ray.intersectObject(r.g)[0]); if (rack) return say(`${rack.name}: ${rack.note}. Agents come here when they query it.`)
+  const sofa = ray.intersectObject(room.couch)[0]; if (sofa) return goSit(sofa.point)
+  if (ray.intersectObject(room.machine)[0]) return sendPlayer(room.coffee, 'coffee')
+  const f = ray.intersectObjects([room.floor, room.lounge.floor])[0]; if (f) sendPlayer(f.point)
+})
+
+// A new room: stand up, stop, and step back if the old spot is now inside something
+export function resetPlayer() {
+  couchSpot = null; player.path = []
+  if (!office.room.isFree(player.pos)) player.pos.copy(office.room.home)
+}

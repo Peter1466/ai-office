@@ -1,0 +1,7 @@
+Shows your Claude Code agents as people working in an office. Each person has a name, a role, their task and what they are doing right now. People are named after their model and job, and their screens show the real command, edit or file.
+
+People walk to the bookshelf for files, the globes for the internet, and the red or green cabinet for the production or staging database. When they rest they play ping-pong or foosball in pairs, use the arcade machines alone, or sit on the couch. The cabinets only show what is happening: they do not block or allow anything.
+
+Open it with the Office button above the message box, which also counts what needs you. The panel lists that first, with questions from your other chats in a quieter group under it, then pull requests with their next step, warnings, the day so far and the team. Click something that needs you to open its chat, a pull request to open it on GitHub, or a person to see their recent actions. Keys: N next thing that needs you, P pull requests, T team, Esc close. Use the menu at the top left to switch to another session or to all of them.
+
+It reads the session files in `~/.claude` and the chat records in `~/.paseo` on this machine, and never changes them. Every live session gets desks; `~/.config/agent-office/settings.json` narrows that and gives chats short names. For the pull requests on the whiteboard it asks GitHub about each one with your own `gh` login, at most once a minute and read only. It sends nothing else anywhere.

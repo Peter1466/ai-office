@@ -1,0 +1,160 @@
+// @ts-nocheck
+// Reads whole transcripts in the background: pull requests opened, tokens, busy time and recent writes.
+import fs from 'node:fs'
+import path from 'node:path'
+import os from 'node:os'
+import { databaseOf } from './describe.ts'
+import { resultText } from './text.ts'
+
+export const RECENT = 30 * 60_000
+// Rows of one message are written together, so only the latest ids need remembering
+const IDS_KEPT = 200
+
+// Only the URL printed by a session's own "gh pr create" counts, never a link it merely read.
+const HEREDOC = /<<-?\s*['"]?(\w+)['"]?[^\n]*\n[\s\S]*?\n\s*\1\b/g
+const QUOTED = /'[^']*'|"(?:\\.|[^"\\])*"/g
+const PR_CREATE = /(^|[;&|\n(]\s*)(\w+=\S*\s+)*(\S*\/)?gh\s+pr\s+create\b/
+const PR_URL = /^\s*(https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+)\s*$/m
+export const isPrCreate = command => PR_CREATE.test(String(command ?? '').replace(HEREDOC, '').replace(QUOTED, '""'))
+
+export const newTally = () => ({
+  offset: 0, ino: 0, rest: Buffer.alloc(0), isRead: false, asked: new Map(), found: new Map(),
+  ids: new Map(), tokens: { input: 0, cached: 0, output: 0 }, busy: 0, mark: 0,
+  asking: new Set(), writing: new Map(), writes: new Map(), risky: new Map(), prod: [],
+})
+const MAPS = ['asked', 'found', 'ids', 'writing', 'writes', 'risky']
+
+function takeUsage(tally, message) {
+  const u = message.usage
+  if (!u || !message.id) return
+  const was = tally.ids.get(message.id) || [0, 0, 0]
+  const is = [(u.input_tokens || 0) + (u.cache_creation_input_tokens || 0), u.cache_read_input_tokens || 0, u.output_tokens || 0].map((n, i) => Math.max(n, was[i]))
+  tally.tokens.input += is[0] - was[0]; tally.tokens.cached += is[1] - was[1]; tally.tokens.output += is[2] - was[2]
+  tally.ids.set(message.id, is)
+  if (tally.ids.size > IDS_KEPT) tally.ids.delete(tally.ids.keys().next().value)
+}
+
+export function takeRow(tally, row) {
+  const at = Date.parse(row.timestamp) || 0
+  const askPr = (id, name, input) => { if (id && name === 'Bash' && isPrCreate(input?.command)) tally.asked.set(id, at) }
+  if (row.type === 'call-started') return askPr(row.toolUseId, row.name, row.input)
+  if (row.type === 'attachment' && row.attachment?.type === 'queued_command') { tally.mark = at; return }
+  const content = row.message?.content
+  // Time between two rows of one turn is time spent working; a new prompt starts the clock again
+  const spend = () => { if (tally.mark) tally.busy += Math.max(0, at - tally.mark); tally.mark = at }
+  if (row.type === 'assistant' && Array.isArray(content)) {
+    takeUsage(tally, row.message); spend()
+    for (const b of content) {
+      if (b.type !== 'tool_use') continue
+      askPr(b.id, b.name, b.input)
+      if (b.name === 'AskUserQuestion' || b.name === 'ExitPlanMode') tally.asking.add(b.id)
+      else if (/^(Edit|Write|NotebookEdit)$/.test(b.name)) tally.writing.set(b.id, b.input?.file_path || b.input?.notebook_path)
+      else if (b.name === 'Bash') {
+        const db = databaseOf(b.input?.command, b.input?.description)
+        if (db?.kind === 'prod' && db.isWrite) tally.risky.set(b.id, at)
+      }
+    }
+  } else if (row.type === 'user') {
+    const results = Array.isArray(content) ? content.filter(b => b.type === 'tool_result') : []
+    if (!results.length) { tally.mark = at; return }
+    for (const b of results) {
+      const id = b.tool_use_id
+      // The wait for an answer is the person's time, not the agent's
+      if (tally.asking.delete(id)) tally.mark = at; else spend()
+      if (tally.asked.has(id)) {
+        const url = !b.is_error && PR_URL.exec(resultText(b.content))?.[1]
+        if (url) tally.found.set(url, tally.asked.get(id))
+        tally.asked.delete(id)
+      }
+      if (tally.writing.has(id)) { if (!b.is_error) tally.writes.set(tally.writing.get(id), at); tally.writing.delete(id) }
+      if (tally.risky.has(id)) { if (!b.is_error) tally.prod.push({ id, at }); tally.risky.delete(id) }
+    }
+  }
+}
+function takeLine(tally, line, isSide) {
+  if (line.startsWith('{"type":"api-request') || !/"type":"(assistant|user|call-started|queued_command)"/.test(line)) return
+  try {
+    const row = JSON.parse(line)
+    if (!row.isSidechain || isSide) takeRow(tally, row)
+  } catch { /* not JSON, or not as expected */ }
+}
+function forgetOld(tally, now) {
+  for (const [file, at] of tally.writes) if (now - at > RECENT) tally.writes.delete(file)
+  tally.prod = tally.prod.filter(p => now - p.at <= RECENT)
+}
+
+// What was learned is kept on disk, so the board is full again straight after a reload
+export const CACHE = process.env.AGENT_OFFICE_CACHE || path.join(os.homedir(), '.cache', 'agent-office', 'pulls.json')
+export const tallies = new Map(), opened = new Map(), views = new Map()
+let saving = null
+function restore() {
+  try {
+    const kept = JSON.parse(fs.readFileSync(CACHE, 'utf8'))
+    if (kept.version !== 3) return
+    for (const [file, v] of kept.scans) tallies.set(file, { ...newTally(), ...v, ...Object.fromEntries(MAPS.map(k => [k, new Map(v[k])])), asking: new Set(v.asking) })
+    for (const [id, urls] of kept.opened) opened.set(id, { urls: new Map(urls), isBusy: false, isRead: false, at: 0 })
+    // Shown at once; unfinished ones are asked about again straight away, merged and closed ones at their usual pace
+    for (const [url, pr] of kept.views) views.set(url, { pr, askedAt: pr.state === 'merged' || pr.state === 'closed' ? Date.now() : 0, isBusy: false })
+  } catch { /* first run, or an unreadable cache: everything is read again */ }
+}
+export function save() {
+  saving ||= setTimeout(() => {
+    saving = null
+    const kept = {
+      version: 3,
+      // A half read line is read again next time, so the offset stops before it
+      scans: [...tallies].map(([file, { rest, ...v }]) => [file, { ...v, offset: v.offset - rest.length, ...Object.fromEntries(MAPS.map(k => [k, [...v[k]]])), asking: [...v.asking] }]),
+      opened: [...opened].map(([id, v]) => [id, [...v.urls]]),
+      views: [...views].filter(([, v]) => v.pr).map(([url, v]) => [url, v.pr]),
+    }
+    try {
+      fs.mkdirSync(path.dirname(CACHE), { recursive: true, mode: 0o700 })
+      fs.writeFileSync(CACHE + '.tmp', JSON.stringify(kept), { mode: 0o600 })
+      fs.renameSync(CACHE + '.tmp', CACHE)
+    } catch { /* the cache is only a head start */ }
+  }, 2000)
+  saving.unref?.()
+}
+restore()
+
+// The whole file is streamed the first time, and only what was appended after that
+export async function scanFile(file, isSide) {
+  if (!tallies.has(file)) tallies.set(file, newTally())
+  let tally = tallies.get(file)
+  const { size, ino } = await fs.promises.stat(file)
+  if (size < tally.offset || (tally.ino && ino !== tally.ino)) tallies.set(file, tally = newTally())
+  tally.ino = ino
+  if (size > tally.offset) {
+    save()
+    for await (const chunk of fs.createReadStream(file, { start: tally.offset, end: size - 1, highWaterMark: 1024 * 1024 })) {
+      tally.offset += chunk.length
+      const data = Buffer.concat([tally.rest, chunk]), end = data.lastIndexOf(10)
+      tally.rest = Buffer.from(data.subarray(end + 1))
+      const whole = data.subarray(0, end + 1)
+      for (let from = 0; from < whole.length;) { const to = whole.indexOf(10, from); takeLine(tally, whole.toString('utf8', from, to), isSide); from = to + 1 }
+    }
+    forgetOld(tally, Date.now())
+  }
+  tally.isRead = true
+  return tally
+}
+
+async function scanSession(state, file) {
+  const dir = path.join(file.slice(0, -6), 'subagents')
+  let subs = []
+  try { subs = (await fs.promises.readdir(dir, { recursive: true })).filter(f => f.endsWith('.jsonl')).map(f => path.join(dir, f)) } catch { /* no team */ }
+  for (const f of [file, ...subs]) {
+    try { for (const [url, at] of (await scanFile(f, f !== file)).found) state.urls.set(url, at) } catch { /* gone or being rewritten */ }
+  }
+  state.isRead = true
+}
+// Starts the next background reading of a session when the last one is old, and answers from what is known
+export function openedBy(id, file) {
+  if (!opened.has(id)) opened.set(id, { urls: new Map(), isBusy: false, isRead: false, at: 0 })
+  const state = opened.get(id)
+  if (!state.isBusy && Date.now() - state.at > 5000) {
+    state.isBusy = true
+    scanSession(state, file).catch(() => {}).finally(() => { state.isBusy = false; state.at = Date.now() })
+  }
+  return state
+}

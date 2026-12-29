@@ -1,0 +1,99 @@
+// @ts-nocheck
+// Asks GitHub about pull requests through gh, read-only, and says what happens next to each.
+import { execFile } from 'node:child_process'
+import { save, views } from './scan.ts'
+import { isMergedByOthers } from './settings.ts'
+import { mask } from './text.ts'
+
+const GH = ['gh', '/opt/homebrew/bin/gh'], GH_AT_ONCE = 3
+let asking = 0
+const FAILED = new Set(['FAILURE', 'ERROR', 'TIMED_OUT', 'ACTION_REQUIRED', 'STARTUP_FAILURE'])
+function checksOf(all = []) {
+  // A cancelled run was usually replaced by a newer one, so on its own it says nothing
+  const rollup = all.filter(c => c.conclusion !== 'CANCELLED')
+  if (rollup.some(c => FAILED.has(c.conclusion || c.state))) return 'fail'
+  if (rollup.some(c => c.status ? c.status !== 'COMPLETED' : c.state === 'PENDING' || c.state === 'EXPECTED')) return 'running'
+  return rollup.length ? 'pass' : 'none'
+}
+const BOT = /\[bot\]$|^(copilot|claude|coderabbitai|github-actions)\b/i
+const nameOf = r => r?.login || r?.slug || r?.name || ''
+const step = (turn, next, reviewers) => ({ turn, next, ...(reviewers?.length && { reviewers }) })
+const READY = 'Ready to merge', ASK_TO_MERGE = 'Ready to merge: ask a reviewer to merge it'
+// Where the person cannot merge, an approved PR waits on somebody else
+const readyStep = url => isMergedByOthers(url) ? step('reviewer', ASK_TO_MERGE) : step('you', READY)
+// Applied again on the way out, so an edit of the settings shows without asking GitHub again
+const withMerger = pr => pr && (pr.next === READY || pr.next === ASK_TO_MERGE) ? { ...pr, ...readyStep(pr.url) } : pr
+
+export function nextStep(pr, requested = [], commented = [], { isConflicting, blockers = [], isUnanswered } = {}) {
+  if (pr.state === 'merged') return step('nobody', 'Merged')
+  if (pr.state === 'closed') return step('nobody', 'Closed')
+  if (pr.checks === 'fail') return step('agent', 'Fix the failing checks', requested)
+  if (isConflicting) return step('agent', 'Resolve the merge conflicts', requested)
+  // Asking again the people who wanted changes means the changes are in and the move is theirs
+  if (pr.review === 'changes') return requested.length && !blockers.length ? step('reviewer', `Waiting on ${requested.join(', ')} to review again`, requested) : step('agent', 'Address the requested changes')
+  if (pr.state === 'draft') return step('you', 'Mark it ready', requested)
+  if (pr.checks === 'running') return step('ci', 'Waiting for CI', requested)
+  if (pr.review === 'approved') return readyStep(pr.url)
+  if (isUnanswered && !requested.length) return step('agent', 'Answer the review comments')
+  const waiting = requested.length ? requested : commented
+  return waiting.length ? step('reviewer', `Waiting on ${waiting.join(', ')}`, waiting) : step('you', 'Ask someone to review it')
+}
+
+// Without required reviews GitHub leaves the decision empty, so the latest review of each person decides
+const decisionOf = (decision, states) => decision === 'APPROVED' ? 'approved' : decision === 'CHANGES_REQUESTED' ? 'changes'
+  : decision ? 'waiting' : states.includes('CHANGES_REQUESTED') ? 'changes' : states.includes('APPROVED') ? 'approved' : 'waiting'
+
+export function readPr(url, v) {
+  const reviews = (v.latestReviews || []).map(r => ({ ...r, name: nameOf(r.author) })).filter(r => r.name && !BOT.test(r.name) && r.name !== v.author?.login)
+  const pr = {
+    number: v.number, title: mask(v.title), url,
+    state: v.state === 'MERGED' ? 'merged' : v.state === 'CLOSED' ? 'closed' : v.isDraft ? 'draft' : 'open',
+    checks: checksOf(v.statusCheckRollup || []),
+    review: decisionOf(v.reviewDecision, reviews.map(r => r.state)),
+  }
+  const requested = (v.reviewRequests || []).map(nameOf).filter(n => n && !BOT.test(n))
+  const commented = reviews.filter(r => r.state === 'COMMENTED')
+  const pushed = Math.max(0, ...(v.commits || []).map(c => Date.parse(c.committedDate) || 0))
+  const step = nextStep(pr, requested, commented.map(r => r.name), {
+    isConflicting: v.mergeable === 'CONFLICTING',
+    blockers: reviews.filter(r => r.state === 'CHANGES_REQUESTED' && !requested.includes(r.name)),
+    isUnanswered: !!pushed && commented.some(r => Date.parse(r.submittedAt) > pushed),
+  })
+  return { ...pr, ...step, updatedAt: Date.parse(v.updatedAt) || undefined, endedAt: Date.parse(v.mergedAt || v.closedAt) || undefined }
+}
+
+function gh(args, cwd, done, bins = GH) {
+  execFile(bins[0], args, { cwd, timeout: 15000, maxBuffer: 8 * 1024 * 1024 }, (error, out) => {
+    if (error?.code === 'ENOENT' && bins.length > 1) return gh(args, cwd, done, bins.slice(1))
+    try { done(error ? null : JSON.parse(out)) } catch { done(null) }
+  })
+}
+const FIELDS = 'number,title,state,isDraft,reviewDecision,statusCheckRollup,reviewRequests,latestReviews,author,updatedAt,mergedAt,closedAt,mergeable,commits'
+export const refreshAfter = pr => pr?.state === 'merged' || pr?.state === 'closed' ? 600_000 : 60_000
+// Whether GitHub has been heard from about this one, well or badly
+export const isSettled = url => !!views.get(url)?.pr || !!views.get(url)?.isSettled
+// gh failed or is missing and nothing was ever read, which is not the same as there being nothing
+export const isUnreadable = url => !!views.get(url)?.isFailed
+// Answers from the last reading, and asks GitHub again in the background when that is old; a failure keeps what was known
+export function prState(url) {
+  if (!views.has(url)) views.set(url, { pr: null, askedAt: 0, isBusy: false })
+  const view = views.get(url)
+  if (!view.isBusy && asking < GH_AT_ONCE && Date.now() - view.askedAt > refreshAfter(view.pr)) {
+    view.isBusy = true; view.askedAt = Date.now(); asking++
+    const settle = pr => { view.isBusy = false; view.isSettled = true; view.isFailed = !pr && !view.pr; asking--; if (pr && JSON.stringify(pr) !== JSON.stringify(view.pr)) { view.pr = pr; save() } }
+    try { gh(['pr', 'view', url, '--json', FIELDS], undefined, v => { try { settle(v && readPr(url, v)) } catch { settle(null) } }) } catch { settle(null) }
+  }
+  return withMerger(view.pr)
+}
+
+const lists = new Map()
+// Every open pull request of the repository a session works in, asked at most every five minutes
+export function openPrs(cwd) {
+  if (!lists.has(cwd)) lists.set(cwd, { prs: [], askedAt: 0 })
+  const list = lists.get(cwd)
+  if (Date.now() - list.askedAt > 300_000) {
+    list.askedAt = Date.now()
+    try { gh(['pr', 'list', '--state', 'open', '--limit', '300', '--json', 'number,title,url,body'], cwd, v => { if (v) list.prs = v }) } catch { /* no gh, or no repository */ }
+  }
+  return list.prs
+}
