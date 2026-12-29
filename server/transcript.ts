@@ -1,6 +1,7 @@
 // @ts-nocheck
 // Follows one live transcript: what somebody is doing now, and whether they are waiting to hear back.
 import fs from 'node:fs'
+import { createReader, isCodexLog } from './codex.ts'
 import { describeTool, peekAt } from './describe.ts'
 import { clip, findQuestion, isUserQueued, isUserRow, mask, resultText, screenLines, plainWords } from './text.ts'
 
@@ -30,6 +31,9 @@ export class Transcript {
     this.last = null; this.model = ''; this.tools = 0
     // said is the latest text of this turn; ask is a question from an earlier turn that nobody answered
     this.said = null; this.ask = null; this.isEnded = false; this.lastAt = 0
+    // Codex logs no busy flag, so its turns are followed here
+    this.isBusy = false
+    this.translate = isCodexLog(this.file) ? createReader() : null
   }
   refresh(isSidechainFile) {
     let stat
@@ -57,7 +61,7 @@ export class Transcript {
       // A row in a shape this does not know is skipped, never fatal
       try {
         const row = JSON.parse(line)
-        if (!row.isSidechain || isSidechainFile) this.take(row)
+        for (const one of this.translate ? this.translate(row) : [row]) if (!one.isSidechain || isSidechainFile) this.take(one)
       } catch { /* not JSON, or not as expected */ }
     }
     return this
@@ -79,6 +83,13 @@ export class Transcript {
   question(isTurnOver) { return isTurnOver && this.said && findQuestion(this.said.text) ? this.said : this.ask }
   take(row) {
     const at = Date.parse(row.timestamp) || Date.now()
+    // Shown as what is happening, but not a step of its own: the commands inside are counted
+    if (row.type === 'step-started') {
+      this.isBusy = true; this.said = null; this.isEnded = false
+      return this.pending.set(row.id, { kind: 'terminal', text: row.text, at, id: row.id, state: 'running', name: 'Bash', input: {}, limit: SHELL_LIMIT })
+    }
+    if (row.type === 'step-ended') return this.pending.delete(row.id)
+    if (row.type === 'system' && row.subtype === 'turn_start') { this.isBusy = true; return this.pending.clear() }
     if (row.type === 'call-started') return this.startTool(row.toolUseId, row.name, row.input, at)
     if (row.type === 'attachment' && row.attachment?.type === 'queued_command') return this.startTurn(isUserQueued(row.attachment))
     const content = row.message?.content
@@ -107,7 +118,7 @@ export class Transcript {
       const isFromUser = isUserRow(row)
       this.startTurn(isFromUser)
       if (isFromUser || typeof content === 'string') this.pending.clear()
-    } else if (row.type === 'system' && row.subtype === 'turn_duration') this.pending.clear()
+    } else if (row.type === 'system' && row.subtype === 'turn_duration') { this.isBusy = false; this.pending.clear() }
   }
   current() { return [...this.pending.values()].at(-1) }
 }

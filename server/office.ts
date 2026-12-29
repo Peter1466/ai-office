@@ -4,6 +4,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import { hasAskedCheck, isDismissed } from './answer.ts'
+import { CLAUDE, listCrew, liveSessions as claudeSessions, readJson, sessionFile } from './claude.ts'
+import { liveSessions as codexSessions } from './codex.ts'
 import { blockerOf, isHeld, needsOf, warningsOf, OLD_AFTER } from './attention.ts'
 import { isSettled, isUnreadable, prState, sameFilesOf } from './github.ts'
 import { filesOf, proofOf } from './proof.ts'
@@ -19,7 +21,6 @@ export { describeTool } from './describe.ts'
 export { readPr } from './github.ts'
 export { isPrCreate } from './scan.ts'
 
-const CLAUDE = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude')
 const PASEO = process.env.PASEO_HOME || path.join(os.homedir(), '.paseo')
 const STAYS_AFTER_DONE = 3 * 60_000
 const QUIET_MEANS_GONE = 15 * 60_000
@@ -44,8 +45,12 @@ const JOBS = {
   'code-simplifier': 'Simplifier', fork: 'Lead Copy', 'general-purpose': 'Helper', claude: 'Helper', agent: 'Helper',
 }
 const jobOf = type => JOBS[type] || type.split(/[-_]/).map(w => w && w[0].toUpperCase() + w.slice(1)).join(' ')
-// "claude-opus-5-6" reads "Opus 5.6"; the family alone reads "Opus".
+// "claude-opus-5-6" reads "Opus 5.6"; the family alone reads "Opus"; "gpt-6-astra" reads "GPT-6 Astra".
 function modelName(id = '', isShort = false) {
+  if (id.startsWith('gpt-')) {
+    const [version, ...words] = id.slice(4).replace(/\[.*$/, '').split('-')
+    return [`GPT-${version}`, ...(isShort ? [] : words.map(w => w && w[0].toUpperCase() + w.slice(1)))].join(' ')
+  }
   const [family = '', ...rest] = id.replace(/^claude-/, '').replace(/\[.*$/, '').split('-')
   const version = rest.filter(n => /^\d{1,2}$/.test(n)).join('.')
   return family && [family[0].toUpperCase() + family.slice(1), !isShort && version].filter(Boolean).join(' ')
@@ -54,41 +59,12 @@ function modelName(id = '', isShort = false) {
 const isShown = s => isShownName(s.name)
 const nick = name => { const n = String(name ?? '').trim(); return mask(nicknameOf(n) || n) || 'Untitled session' }
 
-// Registry and teammate records are asked for every second and seldom change, so they are parsed only when they do
-const records = new Map()
-function readJson(file) {
-  const { mtimeMs, size } = fs.statSync(file), known = records.get(file)
-  if (known?.mtimeMs === mtimeMs && known.size === size) return known.data
-  const data = JSON.parse(fs.readFileSync(file, 'utf8'))
-  records.set(file, { mtimeMs, size, data })
-  return data
-}
-
-const isAlive = pid => { try { process.kill(pid, 0); return true } catch (e) { return e.code === 'EPERM' } }
-
+// Both tools' open chats, oldest first; a Codex one is busy while its log has an unfinished turn
 function liveSessions() {
-  const dir = path.join(CLAUDE, 'sessions'), out = []
-  let files = []
-  try { files = fs.readdirSync(dir) } catch { /* no registry yet */ }
-  for (const f of files) {
-    if (!f.endsWith('.json')) continue
-    try {
-      const s = readJson(path.join(dir, f))
-      if (s.sessionId && isAlive(s.pid)) out.push(s)
-    } catch { /* being rewritten */ }
-  }
-  return out.sort((a, b) => (a.startedAt || 0) - (b.startedAt || 0))
+  const codex = codexSessions().map(s => ({ ...s, status: follow(s.file, false).isBusy ? 'busy' : 'idle' }))
+  return [...claudeSessions(), ...codex].sort((a, b) => (a.startedAt || 0) - (b.startedAt || 0))
 }
-
-const sessionFiles = new Map()
-function sessionFile(id) {
-  if (sessionFiles.has(id)) return sessionFiles.get(id)
-  const root = path.join(CLAUDE, 'projects')
-  for (const p of fs.readdirSync(root)) {
-    const f = path.join(root, p, id + '.jsonl')
-    if (fs.existsSync(f)) { sessionFiles.set(id, f); return f }
-  }
-}
+const logOf = s => s.tool === 'codex' ? s.file : sessionFile(s.sessionId)
 
 const bare = doing => { if (!doing) return null; const { name, input, limit, ...shown } = doing; return shown }
 const person = (t, extra) => ({
@@ -112,20 +88,14 @@ function leadOf(s, file, number) {
   const status = now?.asks || /wait|input|permission/i.test(s.status || '') ? 'waiting'
     : s.status === 'busy' ? (now ? 'working' : 'thinking') : 'idle'
   return person(t, {
-    id: s.sessionId, session: s.sessionId, lead: true, name: ['Lead' + number, modelName(t.model)].filter(Boolean).join(' · '), role: 'Team lead',
+    id: s.sessionId, session: s.sessionId, lead: true, tool: s.tool || 'claude', name: ['Lead' + number, modelName(t.model)].filter(Boolean).join(' · '), role: 'Team lead',
     task: nick(s.name), status, startedAt: s.startedAt || t.born || 0, project: s.cwd ? base(s.cwd) : '',
     isShellRunning: isShell && !isShellOver, isShellOver,
   })
 }
 
 function teamOf(s, file, isWaiting) {
-  const dir = path.join(file.slice(0, -6), 'subagents'), here = []
-  let metas = []
-  try { metas = fs.readdirSync(dir, { recursive: true }).filter(f => f.endsWith('.meta.json')) } catch { return { here } }
-  const crew = metas.map(f => {
-    const full = path.join(dir, f), jsonl = full.replace(/\.meta\.json$/, '.jsonl')
-    try { return { jsonl, meta: readJson(full), stat: fs.statSync(jsonl) } } catch { return null }
-  }).filter(Boolean).sort((a, b) => a.stat.birthtimeMs - b.stat.birthtimeMs)
+  const crew = listCrew(file), here = []
   const now = Date.now(), typeOf = meta => (meta.agentType || 'agent').split(':').at(-1), hired = new Map(), desks = new Map()
   // A call still pending means the step is running or held, so it outlasts a quiet log
   const isQuietTooLong = (quiet, isPending) => quiet > (!isPending ? QUIET_MEANS_GONE : isWaiting ? Infinity : CALL_IS_LOST)
@@ -187,7 +157,7 @@ function paseoRecords() {
 function pullRequests(sessions) {
   const urls = new Map()
   for (const s of sessions) {
-    try { const file = sessionFile(s.sessionId); if (file) for (const [url, at] of openedBy(s.sessionId, file).urls) urls.set(url, at) } catch { /* never break the office */ }
+    try { const file = logOf(s); if (file) for (const [url, at] of openedBy(s.sessionId, file).urls) urls.set(url, at) } catch { /* never break the office */ }
   }
   const listed = [...urls].sort((a, b) => b[1] - a[1]).map(([url]) => url)
   const prs = listed.map(prState).filter(Boolean)
@@ -227,13 +197,14 @@ function readOffice(want) {
   let isScanning = false
   for (const s of chosen) {
     try {
-      const file = sessionFile(s.sessionId)
+      const file = logOf(s)
       if (!file) continue
       const record = records.get(s.sessionId), team = teamOf(s, file, isHeld(s, record))
       const mine = [leadOf(s, file, chosen.length > 1 ? ` ${chosen.indexOf(s) + 1}` : ''), ...team.here]
       const room = { session: s, record, name: nick(s.name), people: mine }
       const place = record ? null : placeOf(s)
-      const asked = needsOf({ ...room, now }).filter(n => !isDismissed(n)).map(n => ({ ...n, place }))
+      // What a Codex chat needs from the person, and what can be sent to it, wait for real chats to be tried
+      const asked = s.tool === 'codex' ? [] : needsOf({ ...room, now }).filter(n => !isDismissed(n)).map(n => ({ ...n, place }))
       // An old reply raises no sign and keeps nobody at a desk
       const fresh = asked.filter(n => !n.isOld)
       for (const p of mine) {
@@ -247,7 +218,7 @@ function readOffice(want) {
           p.proof = proofOf(tally, p.lead ? teamTallies(file) : [])
           p.context = tally.context.used || tally.context.compactions ? { ...tally.context } : null
         }
-        p.canAskCheck = p.lead && !!record && s.status === 'idle' && /^(stale|none|failed|unknown)$/.test(p.proof?.state || '') && !hasAskedCheck(p)
+        p.canAskCheck = p.lead && s.tool !== 'codex' && !!record && s.status === 'idle' && /^(stale|none|failed|unknown)$/.test(p.proof?.state || '') && !hasAskedCheck(p)
       }
       const cost = record?.sessionMetrics?.find(m => m.label === 'Cost')?.value
       if (cost) mine[0].cost = String(cost)
@@ -258,7 +229,7 @@ function readOffice(want) {
   }
   // Every other live chat can still be waiting on the person: its lead only, from the tail of its log
   for (const s of live) {
-    if (chosen.includes(s)) continue
+    if (chosen.includes(s) || s.tool === 'codex') continue
     try {
       const file = sessionFile(s.sessionId)
       if (!file) continue

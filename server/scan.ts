@@ -3,6 +3,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
+import { createReader, isCodexLog } from './codex.ts'
 import { databaseOf } from './describe.ts'
 import { settle, startScript, takeEdit, takeShellEdits } from './proof.ts'
 import { resultText } from './text.ts'
@@ -109,11 +110,11 @@ export function takeRow(tally, row) {
     }
   }
 }
-function takeLine(tally, line, isSide) {
-  if (line.startsWith('{"type":"api-request') || !/"type":"(assistant|user|call-started|queued_command)"|"subtype":"compact_boundary"/.test(line)) return
+function takeLine(tally, line, isSide, translate) {
+  if (translate ? !/"type":"(event_msg|turn_context)"/.test(line) : line.startsWith('{"type":"api-request') || !/"type":"(assistant|user|call-started|queued_command)"|"subtype":"compact_boundary"/.test(line)) return
   try {
     const row = JSON.parse(line)
-    if (!row.isSidechain || isSide) takeRow(tally, row)
+    for (const one of translate ? translate(row) : [row]) if (!one.isSidechain || isSide) takeRow(tally, one)
   } catch { /* not JSON, or not as expected */ }
 }
 function forgetOld(tally, now) {
@@ -128,7 +129,7 @@ let saving = null
 function restore() {
   try {
     const kept = JSON.parse(fs.readFileSync(CACHE, 'utf8'))
-    if (kept.version !== 7) return
+    if (kept.version !== 8) return
     for (const [file, v] of kept.scans) tallies.set(file, { ...newTally(), ...v, ...Object.fromEntries(MAPS.map(k => [k, new Map(v[k])])), asking: new Set(v.asking) })
     for (const [id, urls] of kept.opened) opened.set(id, { urls: new Map(urls), isBusy: false, isRead: false, at: 0 })
     // Shown at once; unfinished ones are asked about again straight away, merged and closed ones at their usual pace
@@ -139,7 +140,7 @@ export function save() {
   saving ||= setTimeout(() => {
     saving = null
     const kept = {
-      version: 7,
+      version: 8,
       // A half read line is read again next time, so the offset stops before it
       scans: [...tallies].map(([file, { rest, ...v }]) => [file, { ...v, offset: v.offset - rest.length, ...Object.fromEntries(MAPS.map(k => [k, [...v[k]]])), asking: [...v.asking] }]),
       opened: [...opened].map(([id, v]) => [id, [...v.urls]]),
@@ -164,12 +165,13 @@ export async function scanFile(file, isSide) {
   tally.ino = ino
   if (size > tally.offset) {
     save()
+    const translate = isCodexLog(file) ? createReader() : null
     for await (const chunk of fs.createReadStream(file, { start: tally.offset, end: size - 1, highWaterMark: 1024 * 1024 })) {
       tally.offset += chunk.length
       const data = Buffer.concat([tally.rest, chunk]), end = data.lastIndexOf(10)
       tally.rest = Buffer.from(data.subarray(end + 1))
       const whole = data.subarray(0, end + 1)
-      for (let from = 0; from < whole.length;) { const to = whole.indexOf(10, from); takeLine(tally, whole.toString('utf8', from, to), isSide); from = to + 1 }
+      for (let from = 0; from < whole.length;) { const to = whole.indexOf(10, from); takeLine(tally, whole.toString('utf8', from, to), isSide, translate); from = to + 1 }
     }
     forgetOld(tally, Date.now())
   }

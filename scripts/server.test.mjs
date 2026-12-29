@@ -10,6 +10,7 @@ const HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'office test-'))
 process.on('exit', () => fs.rmSync(HOME, { recursive: true, force: true }))
 process.env.CLAUDE_CONFIG_DIR = path.join(HOME, 'claude')
 process.env.PASEO_HOME = path.join(HOME, 'paseo')
+process.env.CODEX_HOME = path.join(HOME, 'codex')
 process.env.AGENT_OFFICE_CACHE = path.join(HOME, 'cache', 'pulls.json')
 process.env.AGENT_OFFICE_SETTINGS = path.join(HOME, 'config', 'settings.json')
 const STANDING = '11111111-2222-3333-4444-555555555555'
@@ -1456,6 +1457,98 @@ test('a chat outside Paseo names its app and folder, and only the folder when ps
     assert.deepEqual(await placed(chat(), 2), [unknown, unknown])
   } finally { process.env.PATH = was }
 })
+
+const codexRow = (type, payload, minutes = 1) => ({ timestamp: ago(minutes), type, payload })
+const event = (type, extra, minutes) => codexRow('event_msg', { type, ...extra }, minutes)
+const ended = (item, minutes = 1) => event('item_completed', { item, started_at_ms: Date.now() - minutes * MINUTE - 2000, completed_at_ms: Date.now() - minutes * MINUTE }, minutes)
+const codexRan = (id, command, exit_code, aggregated_output = '', minutes) => ended({ type: 'CommandExecution', id, command: ['/bin/zsh', '-lc', command], cwd: 'file:///tmp/demo-codex', status: exit_code ? 'failed' : 'completed', exit_code, aggregated_output }, minutes)
+const changed = (id, file, minutes) => ended({ type: 'FileChange', id, status: 'completed', changes: { [file]: { type: 'update', unified_diff: '@@ -1 +1 @@\n-old line\n+new line\n' } } }, minutes)
+const spent = (total, input, cached, output) => event('token_count', { info: { total_token_usage: { total_tokens: total }, last_token_usage: { input_tokens: input, cached_input_tokens: cached, output_tokens: output } } })
+const prompted = text => [event('task_started', {}, 5), codexRow('turn_context', { model: 'gpt-6-astra', cwd: '/tmp/demo-codex' }, 5), ended({ type: 'UserMessage', id: 'u', content: [{ type: 'text', text }] }, 5)]
+
+let threads = 0
+// An open Codex chat: its lock, its log, and a stand-in lsof that names the holder of each lock
+function makeThread(rows, { pid = process.pid, meta = {}, isLogged = true, name } = {}) {
+  const id = `01c0dex0-0000-7000-8000-${String(++threads).padStart(12, '0')}`, home = process.env.CODEX_HOME
+  const lock = path.join(home, 'thread-writer-locks', id + '.lock'), file = path.join(home, 'sessions', '2026', '01', '02', `rollout-2026-01-02T03-04-05-${id}.jsonl`)
+  write(lock, '')
+  if (isLogged) write(file, lines([codexRow('session_meta', { id, cwd: '/tmp/demo-codex', source: 'cli', thread_source: 'user', timestamp: ago(30), ...meta }, 30), ...rows]))
+  if (name) fs.appendFileSync(path.join(home, 'session_index.jsonl'), lines([{ id, thread_name: name }]))
+  fs.appendFileSync(path.join(HOME, 'codex-bin', 'holders'), `p${pid}\nf3\nn${lock}\n`)
+  return { id, file, lock, add: (...more) => fs.appendFileSync(file, lines(more)) }
+}
+// Runs with the stand-in lsof, and leaves no Codex chat behind
+async function withCodex(run, { isWithoutLsof } = {}) {
+  const bin = path.join(HOME, 'codex-bin'), was = process.env.PATH
+  write(path.join(bin, 'holders'), '')
+  write(path.join(bin, 'lsof'), `#!/bin/sh\n/bin/cat '${path.join(bin, 'holders')}'\n`)
+  fs.chmodSync(path.join(bin, 'lsof'), 0o755)
+  write(path.join(bin, 'gh'), '#!/bin/sh\nexit 1\n')
+  fs.chmodSync(path.join(bin, 'gh'), 0o755)
+  process.env.PATH = isWithoutLsof ? path.join(HOME, 'nothing-here') : `${bin}:${was}`
+  try { await run() } finally {
+    process.env.PATH = was
+    fs.rmSync(process.env.CODEX_HOME, { recursive: true, force: true })
+  }
+}
+const codexRead = id => officeRpc.output.parse(officeState(id || 'all'))
+const codexPeople = () => codexRead().people.filter(p => p.tool === 'codex')
+async function untilCodex(check, read = codexRead) {
+  for (let i = 0; i < 500 && !check(read()); i++) await sleep(20)
+  return read()
+}
+
+test('an open Codex chat is one a live process holds, with a log, started by a person', () => withCodex(async () => {
+  // Without nicknames the chat's own title shows as it is
+  configure({ ...BASE, nicknames: {} })
+  assert.deepEqual(codexPeople(), [])
+  const open = makeThread(prompted('Start'), { name: 'Nightly demo codex chat' })
+  makeThread(prompted('Start'), { pid: 999999999 })
+  makeThread([], { isLogged: false })
+  makeThread(prompted('Start'), { meta: { thread_source: 'subagent' } })
+  makeThread(prompted('Start'), { meta: { source: { subagent: 'review' }, thread_source: undefined } })
+  await untilCodex(r => r.people.some(p => p.id === open.id))
+  assert.deepEqual(codexPeople().map(p => [p.id, p.task, p.tool]), [[open.id, 'Nightly demo codex chat', 'codex']])
+  assert.ok(codexRead().sessions.some(s => s.id === open.id && s.project === 'demo-codex'))
+  fs.rmSync(open.lock)
+  assert.deepEqual(codexPeople(), [])
+}))
+
+test('without lsof a Codex chat shows while its log was written lately', () => withCodex(async () => {
+  configure(BASE)
+  const fresh = makeThread(prompted('Start')), quiet = makeThread(prompted('Start')), old = new Date(Date.now() - 20 * MINUTE)
+  fs.utimesSync(quiet.file, old, old)
+  await untilCodex(r => r.people.some(p => p.id === fresh.id))
+  assert.deepEqual(codexPeople().map(p => p.id), [fresh.id])
+}, { isWithoutLsof: true }))
+
+test('a Codex log shows its steps once each, its files, its check, its tokens and its pull request', () => withCodex(async () => {
+  configure(BASE)
+  const script = (id, minutes) => codexRow('response_item', { type: 'custom_tool_call', name: 'exec', call_id: id, input: 'invented' }, minutes)
+  const scripted = (id, minutes) => codexRow('response_item', { type: 'custom_tool_call_output', call_id: id, output: [] }, minutes)
+  const s = makeThread([...prompted('Fix the sum'), script('c1', 4), changed('e1', '/tmp/demo-codex/sum.go', 4), scripted('c1', 4),
+    script('c2', 3), codexRan('x1', 'go test ./...', 1, 'FAIL demo', 3), scripted('c2', 3), codexRan('x2', 'gh pr create --fill', 0, 'https://github.com/octo/demo-codex/pull/4\n', 2),
+    spent(1100, 1000, 800, 100), spent(1100, 1000, 800, 100), script('c3', 0)])
+  inPaseo(s)
+  // A long turn whose start is no longer in the part of the log that is read
+  const midTurn = makeThread([script('m1', 0)])
+  const lead = r => r.people.find(p => p.id === s.id)
+  await untilCodex(r => lead(r)?.tokens && lead(r).proof)
+  const p = lead(codexRead())
+  assert.equal(codexPeople().find(x => x.id === midTurn.id)?.status, 'working')
+  assert.equal(p.name.split(' · ')[1], 'GPT-6 Astra')
+  assert.deepEqual([p.status, p.now.text, p.tools, p.canAskCheck], ['working', 'Running a script', 3, false])
+  assert.deepEqual([p.files.map(f => f.path), p.fileCount], [['sum.go'], 1])
+  assert.deepEqual([p.proof.state, p.proof.command], ['failed', 'go test ./...'])
+  assert.deepEqual([p.tokens, p.context.used], [{ input: 200, cached: 800, output: 100 }, 1000])
+  assert.deepEqual(p.log.map(e => e.state), ['ok', 'failed', 'ok'])
+  const { openedBy } = await load('scan.ts')
+  assert.deepEqual([...openedBy(s.id, s.file).urls.keys()], ['https://github.com/octo/demo-codex/pull/4'])
+  s.add(scripted('c3', 0), ended({ type: 'AgentMessage', id: 'm', phase: 'final_answer', content: [{ type: 'Text', text: 'Should I also rename it?' }] }, 0), event('task_complete', {}, 0))
+  const after = await untilCodex(r => lead(r).status === 'idle')
+  assert.deepEqual([lead(after).status, lead(after).now, lead(after).canAskCheck], ['idle', null, false], 'nothing is sent to a Codex chat yet')
+  assert.equal(after.needs.filter(n => n.person === s.id).length, 0, 'what a Codex chat needs is not read yet')
+}))
 
 test('a send that may have arrived is not offered again', async () => {
   configure(BASE)
