@@ -49,6 +49,7 @@ export function showcase(at) {
   Object.assign(demo.needs.find(n => n.kind === 'reply' && !n.isOther), { text: 'Want me to open the pull request as a draft?', isOffer: true, canDismiss: true })
   others[0].place = { app: 'Terminal', folder: 'docs-site' }
   Object.assign(others[2], { kind: 'background', who: 'Background job', session: 'Nightly link check', context: 'claude attach 7f3a', answer: 'none', options: [], canDismiss: true, place: { app: '', folder: 'docs-site' } })
+  Object.assign(others[3], { tool: 'codex', place: { app: 'Terminal', folder: 'mobile-app' } })
   Object.assign(others.at(-1), { isOld: true, canDismiss: true, at: demo.now - 31 * 3600000 })
   Object.assign(demo.people[10], { isShellRunning: true, status: 'idle', now: null, blocker: null })
   // The question can be answered here, so its chat is in Paseo; the plan's chat is not

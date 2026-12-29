@@ -4,6 +4,10 @@ To update: `paseo plugin update ai-office`
 
 **From 0.1.0:** run `paseo plugin update agent-office`. Your copy keeps the id `agent-office`, shows the new name, and keeps your settings. Only if you want the new id too: `paseo plugin remove agent-office`, then `paseo plugin install git:Peter1466/ai-office`.
 
+## 0.3.1
+
+- **Claude agents look like Claude's:** a terracotta jumper with cream trim and a four-point sparkle, and a small sparkle that twinkles over a desk while its agent thinks. It stands still when your system asks for reduced motion.
+
 ## 0.3.0
 
 - **Dismiss** a reply you don't need to answer. A new question from the same chat still shows.

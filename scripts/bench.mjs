@@ -425,11 +425,16 @@ if (mode === 'smoke') {
     Object.assign(d.people[9], { isMaybeWaiting: true })
     Object.assign(d.people[10], { tool: 'codex', isUnreadable: true, status: 'idle', now: null, lastAction: null, log: [], blocker: null, proof: null })
     d.needs.find(n => n.id === 'n3').tool = 'codex'
+    const [outside, claude] = d.needs.filter(n => n.isOther && n.kind === 'question')
+    Object.assign(outside, { tool: 'codex', answer: 'none', agentId: '', place: { app: 'Terminal', folder: 'api' } })
+    Object.assign(claude, { answer: 'none', agentId: '', place: { app: 'Terminal', folder: 'web' } })
     return d
   }
   await post(codex()); await run('__step(900)'); await openTab('needs')
   check('a Codex question says whose it is, and only that one', await run(`[...document.querySelectorAll('#items .item[data-person]')].filter(i => [...i.querySelectorAll('.meta em')].some(e => e.textContent === 'Codex')).map(i => i.dataset.id).join()`) === 'n3')
   check('a guess is not counted as needing you', await text('#tabs [data-tab=needs] span') === '4' && await text('#chips [data-status=waiting]') === '4 need you')
+  if (!await run(`!!document.querySelector('[data-id=o1]')`)) await click('#items .group')
+  check('a Codex question in a terminal says to answer it there, and a Claude one does not', await text('[data-id=o1] .hint') === 'Answer it in its terminal' && await run(`document.querySelectorAll('#items .hint').length`) === 1)
   await openTab('team')
   check('the team list names the tool only for Codex', (await text('#list [data-id=p1]')).includes('Codex · executor · ') && !(await text('#list [data-id=p0]')).includes('Codex'))
   check('a possible approval is said as a guess', (await text('#list [data-id=p9]')).includes('May be waiting for your OK. Check its terminal.') && await sign(9) === 'May be waiting')

@@ -1,14 +1,17 @@
 // A flat-cartoon sitcom townsperson with a small pose system.
 import * as THREE from 'three'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { box, tube, mat } from './world.js'
 import { bake, rig } from './bake.js'
 import { CHRISTMAS, wearSantaHat } from './christmas.js'
 
 const SKIN = ['#ffd2b0', '#f7bd90', '#dd9c6b', '#b57747', '#8a5533', '#ffdcc0'], HAIR = ['#24170f', '#6b3d1f', '#c2561f', '#f2c33c', '#8b9097', '#a32c22']
 const SHIRT = ['#e8432f', '#2f8fe0', '#ffc21f', '#8a5bd6', '#2fae5b', '#ec5a9a', '#fdfbf2', '#ff8a2a'], PANTS = ['#2f4f9e', '#8a6038', '#3b3f4a', '#3f8a4a']
-// A Codex person's clothes: a dark indigo hoodie and a ">_" badge, readable from across the room
-const HOODIE = '#2b2d5e', HOOD_LINING = '#454a8c', BADGE = '#ffd166'
+// A Codex agent's clothes: a near-black hoodie with a white ">_" prompt, white headphones and white shoes
+const NIGHT = '#131315', SLATE = '#2c2c30', CHALK = '#f7f7f5'
+// A Claude agent's clothes: a terracotta jumper, cream trim and a four-point sparkle of our own
+const CLAY = '#d97757', CREAM = '#fbf0dc', TWINKLE = new THREE.MeshBasicMaterial({ color: '#ff9a5c', toneMapped: false })
 const STYLES = [0, 1, 2, 3, 5, 6], SHORT = 4, INK = '#1d1714', WHITE = '#fbf7ec', DARK = '#22282b', EYE = '#ffffff', LIP = '#7a2f24', SHOE = ['#2a2422', '#6b3f22']
 export const hash = s => { let h = 7; for (const c of s) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h }
 
@@ -45,19 +48,35 @@ function dressTorso(body, top, shirt, pants, skin, girth) {
     part(body, soft(.05, .25, .022, .01), DARK, 0, .37, .143 * girth, null, [-.07, 0, 0])
   }
 }
+// Near-black and white: cords at the neck, and a large ">_" straight on the chest
 function dressHoodie(body, girth) {
-  part(body, ring(.092, .04), HOODIE, 0, .555, -.008, [1.05, .95, 1], [Math.PI / 2, 0, 0])
-  part(body, soft(.29, .19, .1, .048), HOOD_LINING, 0, .47, -.135 * girth)
-  part(body, soft(.23, .085, .05, .024), HOODIE, 0, .17, .112 * girth)
-  part(body, soft(.22, .15, .026, .012), BADGE, 0, .35, .145 * girth)
-  const on = (x, y, w, tilt = 0) => part(body, soft(w, .027, .016, .007), INK, x, y, .145 * girth + .017, null, [0, 0, tilt])
-  on(-.045, .374, .082, -.65); on(-.045, .326, .082, .65); on(.047, .304, .074)
+  part(body, ring(.092, .04), NIGHT, 0, .555, -.008, [1.05, .95, 1], [Math.PI / 2, 0, 0])
+  part(body, soft(.29, .19, .1, .048), SLATE, 0, .47, -.135 * girth)
+  part(body, soft(.23, .085, .05, .024), SLATE, 0, .17, .112 * girth)
+  for (const s of [-1, 1]) part(body, soft(.014, .1, .012, .005), CHALK, s * .046, .49, .14 * girth, null, [-.2, 0, s * .08])
+  const on = (x, y, w, tilt = 0) => part(body, soft(w, .032, .018, .008), CHALK, x, y, .152 * girth, null, [0, 0, tilt])
+  on(-.05, .366, .098, -.65); on(-.05, .306, .098, .65); on(.058, .28, .09)
 }
-// The same badge on the outside of each sleeve, which is what shows when they sit with their back to you
+// The prompt again on the outside of each sleeve, which is what shows when they sit with their back to you
 function patchSleeve(arm, s) {
-  part(arm, soft(.022, .1, .125, .01), BADGE, s * .072, -.085, 0)
-  const on = (x, y, w, tilt = 0) => part(arm, soft(.012, .018, w, .005), INK, s * .086, -.085 + y, -s * x, null, [s * tilt, 0, 0])
-  on(-.025, .016, .048, -.65); on(-.025, -.016, .048, .65); on(.028, -.03, .042)
+  const on = (x, y, w, tilt = 0) => part(arm, soft(.016, .026, w, .006), CHALK, s * .07, -.085 + y, -s * x, null, [s * tilt, 0, 0])
+  on(-.032, .022, .066, -.65); on(-.032, -.022, .066, .65); on(.036, -.042, .056)
+}
+const gem = () => shape('gem', () => new THREE.OctahedronGeometry(1))
+// Two crossed diamonds make the sparkle; flat is how thick it is, and it faces along z unless turned
+function sparkle(parent, size, x, y, z, turn = 0) {
+  for (const [w, h] of [[.3, 1], [.82, .27]]) part(parent, gem(), CREAM, x, y, z, [w * size, h * size, .012], [0, turn, 0])
+}
+function dressJumper(body, girth) {
+  part(body, ring(.084, .022), CREAM, 0, .562, 0, [1, .9, 1], [Math.PI / 2, 0, 0])
+  sparkle(body, .1, -.012, .35, .146 * girth); sparkle(body, .045, .068, .425, .14 * girth)
+}
+// The one that twinkles over a desk while its agent thinks: a single mesh, hidden the rest of the time
+function makeTwinkle(parent) {
+  const ray = (x, y, z) => new THREE.OctahedronGeometry(1).scale(x, y, z)
+  // A ray along each axis, so it is never seen edge-on
+  const m = new THREE.Mesh(shape('twinkle', () => mergeGeometries([ray(.055, .21, .055), ray(.17, .05, .05), ray(.05, .05, .17)])), TWINKLE)
+  m.position.set(0, 1.76, 0); m.visible = false; m.userData.isLive = true; parent.add(m); return m
 }
 const box0 = () => shape('unit', () => new THREE.BoxGeometry(1, 1, 1))
 
@@ -80,6 +99,7 @@ function makeHair(head, style, color) {
 const JAWS = [[1.08, .66, 1.06, .108, .032], [1.24, .7, 1.08, .104, .03], [1.02, .82, 1.12, .09, .042]]
 
 function makeHead(head, skin, hair, style, look, hasPhones, jaw, hasGlasses) {
+  const isClaude = look.agent === 'claude', isCodex = look.agent === 'codex'
   const [w, h, d, y, z] = JAWS[jaw], front = z + .145 * d
   part(head, ball(.19, 22, 16), skin, 0, .2, 0, [1, 1.04, .95]); part(head, ball(.145, 18, 12), skin, 0, y, z, [w, h, d])
   for (const s of [-1, 1]) { part(head, ball(.042, 9, 7), skin, s * .188, .2, -.005, [.6, 1, .9]); part(head, soft(.074, .018, .016, .007), style === SHORT || look.cap ? '#3a2a1f' : hair, s * .062, .335, .178, null, [-.45, s * .3, s * -.1]) }
@@ -90,8 +110,8 @@ function makeHead(head, skin, hair, style, look, hasPhones, jaw, hasGlasses) {
     part(head, hood(.195, 1.3, 2.1), hair, 0, .2, -.008)
   } else makeHair(head, style, hair)
   if (hasPhones) {
-    part(head, ring(.228, .019, Math.PI), DARK, 0, .215, -.02, [1, 1.04, 1])
-    for (const s of [-1, 1]) { part(head, pill(.052, .035), DARK, s * .218, .2, -.015, [.75, 1, 1]); part(head, ball(.028, 8, 6), '#e0a526', s * .254, .2, -.015, [.35, 1, 1]) }
+    part(head, ring(.228, isCodex ? .027 : .019, Math.PI), isCodex ? CHALK : DARK, 0, .215, -.02, [1, 1.04, 1])
+    for (const s of [-1, 1]) { part(head, pill(.052, .035), isClaude ? CLAY : isCodex ? CHALK : DARK, s * .218, .2, -.015, [.75, 1, 1]); part(head, ball(.028, 8, 6), isClaude ? CREAM : isCodex ? NIGHT : '#e0a526', s * .254, .2, -.015, [.35, 1, 1]) }
   }
   if (hasGlasses) {
     for (const s of [-1, 1]) { part(head, ring(.064, .0075), DARK, s * .066, .255, .214, null, [0, s * .12, 0]); part(head, box0(), DARK, s * .158, .258, .13, [.008, .01, .17], [0, s * .42, 0]) }
@@ -104,21 +124,25 @@ function makeHead(head, skin, hair, style, look, hasPhones, jaw, hasGlasses) {
 
 export class Person {
   constructor(id, look = {}) {
-    const h = hash(id), skin = look.skin || SKIN[h % 6], hair = HAIR[(h >>> 4) % 6], shirt = look.isCodex ? HOODIE : look.shirt || SHIRT[(h >>> 8) % 8], pants = PANTS[(h >>> 11) % 4], style = look.isShortHair ? SHORT : STYLES[(h >>> 13) % 6]
-    const jaw = (h >>> 24) % 3, hasGlasses = !look.cap && (h >>> 26) % 4 === 0, girth = (h >>> 28) % 3 === 0 ? 1.14 : 1, shoe = SHOE[(h >>> 19) % 2]
-    const top = look.cap || look.isCodex ? 1 : (h >>> 21) % 4, isLongSleeve = top === 1 || top === 2
+    const h = hash(id), isClaude = look.agent === 'claude', isCodex = look.agent === 'codex', skin = look.skin || SKIN[h % 6], hair = HAIR[(h >>> 4) % 6], style = look.isShortHair ? SHORT : STYLES[(h >>> 13) % 6]
+    const shirt = isCodex ? NIGHT : isClaude ? CLAY : look.shirt || SHIRT[(h >>> 8) % 8], pants = isCodex ? SLATE : PANTS[(h >>> 11) % 4]
+    const jaw = (h >>> 24) % 3, hasGlasses = !look.cap && (h >>> 26) % 4 === 0, girth = (h >>> 28) % 3 === 0 ? 1.14 : 1, shoe = isCodex ? CHALK : SHOE[(h >>> 19) % 2]
+    const top = look.cap || isClaude || isCodex ? 1 : (h >>> 21) % 4, isLongSleeve = top === 1 || top === 2
     this.g = new THREE.Group(); this.body = new THREE.Group(); this.g.add(this.body)
     dressTorso(this.body, top, shirt, pants, skin, girth)
-    if (look.isCodex) dressHoodie(this.body, girth)
+    if (isClaude) dressJumper(this.body, girth)
+    if (isCodex) dressHoodie(this.body, girth)
     this.head = joint(this.body, 0, .6, 0); this.head.scale.setScalar(1.14)
-    const hasPhones = look.hasPhones ?? ((h >>> 17) % 4 === 0 && !look.cap)
+    const hasPhones = look.hasPhones ?? (isCodex || ((h >>> 17) % 4 === 0 && !look.cap))
     this.eyes = makeHead(this.head, skin, hair, style, look, hasPhones, jaw, hasGlasses)
     if (CHRISTMAS && (look.hasHat ?? (!look.cap && !hasPhones && style !== 2 && style !== 3 && (h >>> 5) % 2 === 0))) wearSantaHat(this.head)
     this.arms = [-1, 1].map(s => {
       const a = joint(this.body, s * .232, .49, 0); part(a, ball(.067), shirt, 0, -.005, 0); part(a, pill(.062, .12), shirt, s * .008, -.095, 0)
-      if (look.isCodex) patchSleeve(a, s)
+      if (isClaude) sparkle(a, .068, s * .074, -.085, 0, Math.PI / 2)
+      if (isCodex) patchSleeve(a, s)
       a.elbow = joint(a, s * .012, -.2, 0); part(a.elbow, pill(isLongSleeve ? .058 : .05, .1), isLongSleeve ? shirt : skin, 0, -.065, 0)
       if (!isLongSleeve) part(a, ring(.056, .012), shirt, s * .012, -.18, 0, null, [Math.PI / 2, 0, 0])
+      if (isClaude) part(a.elbow, ring(.052, .016), CREAM, 0, -.128, 0, null, [Math.PI / 2, 0, 0])
       part(a.elbow, ball(.061), skin, 0, -.183, .004, [.85, 1.05, 1]); part(a.elbow, ball(.026, 8, 6), skin, s * -.038, -.17, .04)
       return a
     })
@@ -144,6 +168,7 @@ export class Person {
     for (const k of ['prod', 'staging']) for (const y of [-.045, .045]) tube(this.items[k], .153, .153, .018, '#f4efe6', 0, y, 0)
     tube(this.items.cup, .052, .052, .01, '#4a2b18', 0, .065, 0)
     this.arms[1].elbow.add(this.items.paddle); const blade = tube(this.items.paddle, .15, .15, .03, '#c8452e', 0, -.4, .05, 18); blade.rotation.x = Math.PI / 2; box(this.items.paddle, .05, .16, .04, '#c98d55', 0, -.23, .05, .01)
+    this.spark = isClaude ? makeTwinkle(this.g) : null
     this.swing = 0; this.carry(null)
     this.pose = { hip: .62, a0: 0, a1: 0, e0: 0, e1: 0, z0: 0, z1: 0, l0: 0, l1: 0, k0: 0, k1: 0, tilt: 0, twist: 0, roll: 0, hy: 0, hx: 0 }
     this.target = { ...this.pose }
@@ -190,6 +215,8 @@ export class Person {
     this.body.position.y = q.hip; this.body.rotation.set(q.tilt, q.twist, q.roll); this.head.rotation.set(q.hx, q.hy, 0)
     this.arms[0].rotation.set(q.a0, 0, q.z0); this.arms[1].rotation.set(q.a1, 0, q.z1); this.arms[0].elbow.rotation.x = q.e0; this.arms[1].elbow.rotation.x = q.e1
     for (let i = 0; i < 2; i++) { const l = this.legs[i]; l.t.rotation.x = (i ? q.l1 : q.l0) - q.tilt; l.k.rotation.x = i ? q.k1 : q.k0 }
+    // The clock stands still with reduced motion, so the sparkle does too
+    if (this.spark) { this.spark.visible = this.anim === 'think'; this.spark.scale.setScalar(.8 + .25 * Math.sin(s * 5)); this.spark.rotation.y = s * 1.4 }
     this.eyes.scale.y = s % 4.3 < .13 ? .12 : 1
     if (this.face !== undefined) { let d = this.face - this.g.rotation.y; d = Math.atan2(Math.sin(d), Math.cos(d)); this.g.rotation.y += d * (1 - Math.exp(-dt * 12)) }
   }

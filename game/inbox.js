@@ -93,12 +93,15 @@ function answerRow(n, meta, parts, open, label) {
 }
 const offer = n => n.isOffer && el('em', 'quiet', 'Offer')
 const tool = n => toolName(n) && el('em', 'quiet', toolName(n))
+// Codex outside Paseo asks a question the office can show but not answer
+const isTerminalQuestion = n => n.tool === 'codex' && n.kind === 'question' && n.answer === 'none' && !!n.place
+const hint = n => isTerminalQuestion(n) && el('span', 'hint', 'Answer it in its terminal')
 // Where a chat runs, for one that cannot be opened from here
 const where = n => !n.agentId && n.place && el('span', 'where', placeLine(n.place))
 function needRow(n) {
   const isChat = canChat(n.agentId), open = () => isChat ? openChat(n.agentId) : show(n.person), label = isChat ? 'Open chat' : 'Show at desk'
   const meta = [el('em', 'ask', ASKS[n.kind]), tool(n), offer(n), el('b', '', n.who), el('i', '', n.session), isNew(n.at) && el('mark', '', 'New'), age(n.at)]
-  const parts = [el('span', 'what', n.text), n.context && el('span', 'ctx', n.context), where(n)]
+  const parts = [el('span', 'what', n.text), n.context && el('span', 'ctx', n.context), where(n), hint(n)]
   const b = isPlain(n) ? row(open, meta, ...parts, choices(n), go(label)) : answerRow(n, meta, parts, open, label)
   b.dataset.person = n.person; b.dataset.id = n.id; return b
 }
@@ -106,7 +109,7 @@ function needRow(n) {
 function otherRow(n) {
   const isChat = canChat(n.agentId), open = isChat ? () => openChat(n.agentId) : null
   const meta = [el('em', 'quiet', ASKS[n.kind]), tool(n), offer(n), el('b', '', n.session), isNew(n.at) && el('mark', '', 'New'), age(n.at, 'waiting ')]
-  const parts = [el('span', 'what', n.text), n.kind === 'background' && n.context && el('span', 'ctx', n.context), where(n)]
+  const parts = [el('span', 'what', n.text), n.kind === 'background' && n.context && el('span', 'ctx', n.context), where(n), hint(n)]
   const b = isPlain(n) ? row(open, meta, ...parts, choices(n), isChat && go('Open chat')) : answerRow(n, meta, parts, open, 'Open chat')
   b.classList.add('other'); b.dataset.id = n.id; return b
 }
