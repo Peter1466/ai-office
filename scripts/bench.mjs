@@ -141,9 +141,9 @@ if (mode === 'smoke') {
   const assign = (teams, away = []) => { const data = sessions(teams, away); ({ plan, chairs } = seatPeople(plan, new Map([...chairs].filter(([id]) => data.people.some(p => p.id === id))), data.people, data.sessions.map(s => s.id))) }
   const where = id => { const c = chairs.get(id); return `${plan.indexOf(c.row)}.${c.col}` }, rooms = () => plan.filter(r => r.isRoom).map(r => r.lead).join()
   assign(spec); check('a lead with a team gets a room, a lone chat does not', rooms() === 'Ada,Cy' && where('Ada') === '0.0' && !chairs.get('Ben').row.isRoom && new Set([...chairs.keys()].map(where)).size === 9)
-  const mates = () => ['Ada1', 'Ada2', 'Ada3', 'Ada4', 'Cy', 'Cy1', 'Ben'].map(where).join(), seats = mates()
-  assign(spec, ['Ada']); check('a lead going home moves nobody else', rooms() === 'Ada,Cy' && mates() === seats)
-  assign(spec); check('and gets the same room back', where('Ada') === '0.0' && mates() === seats)
+  const mates = () => ['Ada1', 'Ada2', 'Ada3', 'Ada4', 'Cy', 'Cy1', 'Ben'].map(where).join(), placed = mates()
+  assign(spec, ['Ada']); check('a lead going home moves nobody else', rooms() === 'Ada,Cy' && mates() === placed)
+  assign(spec); check('and gets the same room back', where('Ada') === '0.0' && mates() === placed)
   assign(spec, ['Ada', 'Ada1', 'Ada2', 'Ada3', 'Ada4']); check('the room stands while nobody needs it', rooms() === 'Ada,Cy')
   assign([['Ada', 4], ['Ben', 1], ['Cy', 2]], ['Ada', 'Ada1', 'Ada2', 'Ada3', 'Ada4']); check('a new team takes it before the office grows', rooms() === 'Ben,Cy' && where('Ben') === '0.0')
   plan = []; chairs = new Map(); assign([['Ada', 0]]); check('a chat alone in the office has a room', rooms() === 'Ada')
