@@ -1,5 +1,5 @@
 // The plain list view: everyone in view as rows, the most urgent first, without the 3D office.
-import { $, set, office, watched, canChat, openChat, send, isShellBusy, labelOf, toolName, waited, orderChildren } from './state.js'
+import { $, set, office, watched, canChat, openChat, send, isShellBusy, labelOf, toolName, waited, orderChildren, doubtLine } from './state.js'
 import { show, closeCard, says } from './hud.js'
 import { emptyOffice, offerDemo } from './inbox.js'
 
@@ -31,7 +31,7 @@ function readRow(p, d) {
     : p.status === 'working' || p.status === 'thinking' || isShellBusy(p) ? [3, isShellBusy(p) ? 'shell' : p.status, labelOf(p), p.now?.at ?? idle]
     : [4, p.status, labelOf(p), idle]
   // Busy rows sort by when they started, so a new step does not reshuffle them
-  return { id: p.id, name: p.name, role: [toolName(p), p.role].filter(Boolean).join(' · '), task: p.task, agentId: p.agentId, rank, status, state, since, order: rank === 3 ? p.startedAt : since, text }
+  return { id: p.id, name: p.name, role: [toolName(p), p.role].filter(Boolean).join(' · '), task: p.task, agentId: p.agentId, doubt: doubtLine(p), rank, status, state, since, order: rank === 3 ? p.startedAt : since, text }
 }
 const readHome = h => ({ id: h.id, name: h.name, role: '', task: h.task, agentId: h.agentId, rank: 5, status: 'done', state: 'Went home', since: h.at, order: h.at, text: h.last, isAway: true })
 const byUrgency = (a, b) => a.rank - b.rank || a.order - b.order || String(a.id).localeCompare(String(b.id))
@@ -84,8 +84,9 @@ function drawRow(r, now) {
   const li = rowElement(r.id), b = li.firstChild, [top, does] = b.children, [state, name, role, time] = top.children
   li.className = r.isMate ? 'mate' : ''; b.dataset.status = r.isGone ? 'gone' : r.status
   set(state, r.isGone ? 'Gone' : r.state); set(name, r.name); set(role, r.role); set(time, r.isGone ? '' : waited(now - r.since))
-  set(does, [r.task, r.text].filter(Boolean).join(' · ')); does.title = does.textContent
-  tell(b, 'aria-label', [r.name, (r.isGone ? 'gone' : r.state.toLowerCase()), !r.isGone && spoken(now - r.since), r.task].filter(Boolean).join(', '))
+  // A doubt comes before the task, so a narrow row never cuts it off
+  set(does, (r.doubt ? [r.doubt, r.task] : [r.task, r.text]).filter(Boolean).join(' · ')); does.title = does.textContent
+  tell(b, 'aria-label', [r.name, (r.isGone ? 'gone' : r.state.toLowerCase()), !r.isGone && spoken(now - r.since), r.task, r.doubt].filter(Boolean).join(', '))
   tell(b, 'aria-disabled', String(!!r.isGone)); tell(b, 'aria-current', String(office.openId === r.id))
   return li
 }

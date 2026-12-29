@@ -1,7 +1,7 @@
 // The text around the 3D view: name tags, the side card, the team list and the header.
 import * as THREE from 'three'
 import { fit, screenHeight } from './screen.js'
-import { $, set, office, workers, LABEL, ago, canChat, openChat, watched, send, sendOnce, sent, SAID, statusOf, isTaken, sayAsk, placeLine, isShellBusy, labelOf, toolName, UNREADABLE, maybeLine, orderChildren, findShown } from './state.js'
+import { $, set, office, workers, LABEL, ago, canChat, openChat, watched, send, sendOnce, sent, SAID, statusOf, isTaken, sayAsk, placeLine, isShellBusy, labelOf, toolName, doubtLine, unreadLabel, maybeLine, orderChildren, findShown } from './state.js'
 import { camera, renderer, frameAll, focusOn } from './view.js'
 
 // The side card gets its own drawing at the sharpness of the display, not a stretched copy of the small one
@@ -17,8 +17,11 @@ export function sharpenCard() {
 const isProdWrite = p => p.now?.kind === 'prod' && p.now.isWrite
 const SHELL = 'Background command still running'
 export function says(p) {
+  const doubt = doubtLine(p)
+  return p.isUnreadable ? doubt : [doing(p), doubt].filter(Boolean).join(' · ')
+}
+function doing(p) {
   if (isProdWrite(p)) return '⚠ Looks like a write on PROD'
-  if (p.isUnreadable) return UNREADABLE
   if (p.isMaybeWaiting && p.status !== 'waiting') return maybeLine(p)
   if (isShellBusy(p)) return SHELL
   if (p.status === 'working') return p.now?.text || 'Working'
@@ -66,7 +69,7 @@ function drawFiles(p) {
 function drawProof(p, data) {
   const line = $('#card .proof'), text = proofLine(p, data.now), ask = $('#card .check'), key = 'check:' + p.id, stamp = p.proof?.editedAt || 0, status = statusOf(key, stamp)
   line.hidden = !text && !p.canAskCheck; line.dataset.state = p.proof?.state || ''; set(line.children[0], text); line.children[0].title = p.proof?.command || ''
-  ask.hidden = !!toolName(p) || (!p.canAskCheck && !status); ask.disabled = isTaken(status)
+  ask.hidden = !!toolName(p) || (!p.canAskCheck && !status); ask.disabled = office.isStale || isTaken(status)
   set(ask, sayAsk(status, 'Ask it to check'))
   ask.onclick = () => { if (sendOnce(key, { askCheck: p.id }, stamp)) detail() }
 }
@@ -75,7 +78,7 @@ export function postSign(w, p, d) { const sign = w.tag.children[1], text = signF
 const isMaybe = p => !!p.isMaybeWaiting && p.blocker?.kind !== 'you'
 // The few words over somebody who is not moving
 function signFor(p, d) {
-  if (p.isUnreadable) return 'Log not readable'
+  if (p.isUnreadable) return unreadLabel(p)
   if (isMaybe(p)) return 'May be waiting'
   const b = p.blocker; if (!b) return isShellBusy(p) ? SHELL : hasStoppedOnFailure(p) ? 'Check failed' : ''
   if (b.kind === 'you') return 'Needs you'
@@ -92,7 +95,7 @@ export function drawAlerts() {
   if (!alerts) return set($('#why'), '')
   // A click is spent once the reading shows another state
   if (sent.has('alerts') && sent.get('alerts').stamp !== alerts.isOn) sent.delete('alerts')
-  box.setAttribute('aria-checked', alerts.isOn); box.disabled = !alerts.canChange
+  box.setAttribute('aria-checked', alerts.isOn); box.disabled = office.isStale || !alerts.canChange
   set($('#why'), alerts.canChange ? ALERTS_SAID[statusOf('alerts', alerts.isOn)] || '' : "Alerts can't be changed: check the settings file")
 }
 // Not disabled while on its way, so the keyboard focus stays on it

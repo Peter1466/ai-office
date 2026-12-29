@@ -3,7 +3,7 @@ import { buildRoom } from './world.js'
 import { showPlates } from './glass.js'
 import { seatPeople } from './seats.mjs'
 import { Cat } from './person.js'
-import { $, set, office, workers, taken, isStill, watched, settle } from './state.js'
+import { $, set, office, workers, taken, isStill, watched, settle, ago, waited } from './state.js'
 import { renderer, scene, camera, orbit, daylight, fitSun, fitDisplay, fitFog, frameAll, glide, keepInside, setLighter, focusOn } from './view.js'
 import { player, youTag, keys, movePlayer, resetPlayer } from './player.js'
 import { writeHeader, sharpenCard, tags, detail, postSign, drawAlerts, showWanted } from './hud.js'
@@ -127,26 +127,45 @@ onView(isList => {
 // The remembered view is taken from the first reading only, so a later one never undoes your choice
 let isViewKnown = false
 
+// Old news looks old: after a failed reading, or when none has come for a while to a page in sight
+const STALE = 15000, GRACE = 2000
+let readAt = 0, shownAt = 0, isShown = true, isFailed = false
+function checkStale() {
+  const quiet = Date.now() - readAt, isStale = !office.isDemo && !!reading && (isFailed || isShown && quiet > STALE && Date.now() - shownAt > GRACE)
+  // A hidden page keeps what it said, as nothing is read for it
+  if (!isShown) return
+  $('#stale').hidden = !isStale; if (isStale) set($('#stale span'), `Last read ${quiet < 60000 ? ago(quiet) : waited(quiet)} ago.`)
+  if (isStale === office.isStale) return
+  office.isStale = isStale; document.body.classList.toggle('stale', isStale)
+  if (!office.data) return
+  drawPanel(); drawAlerts(); drawList(); if (office.openId) detail()
+}
+setInterval(checkStale, 1000)
+
 // The demo lives in this page only, and gives way as soon as a real session appears
 let reading = null
 function setDemo(isOn) {
   office.isDemo = isOn; if (!isOn) leaveDemo(); $('#demo').hidden = !isOn; set($('#demo span'), 'made-up data')
   // Nobody walks from the demo into the real office, or the other way
   office.selected = null
+  checkStale()
   render(isOn ? { ...showcase(Date.now() - 14 * 60000), selected: 'all' } : reading)
 }
 onDemo(() => setDemo(true)); $('#demo button').onclick = () => setDemo(false)
 
-;({ wake, setPaused } = startLoop(renderer, renderer.domElement, frame, rate, setLighter, isSeen => parent.postMessage({ isSeen }, '*')))
+;({ wake, setPaused } = startLoop(renderer, renderer.domElement, frame, rate, setLighter, isSeen => {
+  if (isSeen) shownAt = Date.now()
+  isShown = isSeen; parent.postMessage({ isSeen }, '*')
+}))
 addEventListener('focus', () => { setBehind(false); parent.postMessage({ isFocused: true }, '*') }); addEventListener('blur', () => parent.postMessage({ isFocused: false }, '*'))
 addEventListener('message', e => {
   if (e.source !== parent) return
   if (typeof e.data?.isBehind === 'boolean') return setBehind(e.data.isBehind)
   if (e.data?.people) {
-    reading = e.data
+    reading = e.data; readAt = Date.now(); isFailed = false; checkStale()
     if (!isViewKnown) { isViewKnown = true; setList(!!e.data.isList) }
     if (!office.isDemo) render(e.data); else if (e.data.sessions.length) setDemo(false)
   } else if (e.data?.report) takeReport(e.data.report)
-  else if (e.data?.answered) { settle(e.data.answered.key, e.data.answered.status); drawPanel(); if (office.data) drawAlerts(); if (office.openId) detail() } else if (e.data?.error) set($('#counts'), 'Lost touch with the office: ' + e.data.error)
+  else if (e.data?.answered) { settle(e.data.answered.key, e.data.answered.status); drawPanel(); if (office.data) drawAlerts(); if (office.openId) detail() } else if (e.data?.error) { set($('#counts'), 'Lost touch with the office: ' + e.data.error); isFailed = true; checkStale() }
 })
 parent.postMessage({ ready: true }, '*')
