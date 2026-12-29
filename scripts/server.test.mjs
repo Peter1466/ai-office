@@ -1391,3 +1391,35 @@ test('a live chat the show setting leaves out is called hidden, not ended', () =
   assert.equal(officeState(out.id).isHidden, false)
   configure(BASE)
 })
+
+// Where people sit in the page
+const seating = async () => {
+  const { seatPeople } = await import('../game/seats.mjs')
+  let plan = [], chairs = new Map()
+  const seen = new Map()
+  const person = (id, session) => ({ id, lead: id === session, session, task: 'Task of ' + session })
+  return (people, gone = []) => {
+    const here = new Map([...chairs].filter(([id]) => people.some(p => p.id === id)))
+    ;({ plan, chairs } = seatPeople(plan, here, people, [...new Set(people.map(p => p.session))], seen, gone))
+    for (const [id, c] of chairs) seen.set(id, c)
+    return Object.fromEntries([...chairs].map(([id, c]) => [id, `${plan.indexOf(c.row)}.${c.col}`]))
+  }
+}
+const teamOf = (lead, ...mates) => [lead, ...mates].map(id => ({ id, lead: id === lead, session: lead, task: 'Task of ' + lead }))
+
+test('a teammate who went home gets the same desk back, and nobody new takes it', async () => {
+  const seat = await seating(), first = seat(teamOf('a', 'a1', 'a2'))
+  const without = seat(teamOf('a', 'a2', 'a3'), ['a1'])
+  assert.notEqual(without.a3, first.a1)
+  assert.equal(seat(teamOf('a', 'a1', 'a2', 'a3'))['a1'], first.a1)
+})
+
+test('a lead who went home gets the same room back, whoever arrived meanwhile', async () => {
+  const seat = await seating(), first = seat([...teamOf('a', 'a1'), ...teamOf('b', 'b1')])
+  const without = seat(teamOf('b', 'b1', 'b2'), ['a'])
+  assert.notEqual(without.b2, first.a)
+  seat([...teamOf('b', 'b1'), ...teamOf('c', 'c1')], ['a'])
+  const back = seat([...teamOf('a', 'a1'), ...teamOf('b', 'b1'), ...teamOf('c', 'c1')])
+  assert.equal(back.a, first.a)
+  assert.notEqual(back.c, first.a)
+})

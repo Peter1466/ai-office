@@ -7,6 +7,7 @@ To update: `paseo plugin update ai-office`
 ## 0.3.0
 
 - **Lighter:** less work for the graphics card, and a slow computer gets a simpler picture until it keeps up again.
+- **Glass rooms for leads.** A lead with a team sits at a bigger desk behind glass, next to that team, with the session's name on the wall.
 
 ## 0.2.0
 

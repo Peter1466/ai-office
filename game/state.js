@@ -41,5 +41,5 @@ export const watched = needs => (needs || []).filter(n => !n.isOther)
 export const names = ids => ids.map(id => office.data.people.find(p => p.id === id)?.name).filter(Boolean).join(', ')
 
 // The latest reading of the office, the room built for it, the game clock and whose card is open
-export const office = { data: null, selected: null, room: null, rows: 0, now: 0, openId: null, isDemo: false }
+export const office = { data: null, selected: null, room: null, plan: [], shape: '', now: 0, openId: null, isDemo: false }
 export const workers = new Map(), taken = new Map()

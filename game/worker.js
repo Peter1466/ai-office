@@ -6,18 +6,28 @@ import { scene } from './view.js'
 import { $, office, workers, taken, isStill } from './state.js'
 import { meet } from './player.js'
 import { cardScreen } from './hud.js'
+import { COLS } from './seats.mjs'
 
 const PLAY = 75, BREAK = 25 // seconds of games, then a sit-down
 const TRIP = { read: 'shelf', web: 'web', team: 'team', prod: 'prod', staging: 'staging' }
 
 export class Worker {
-  constructor(p, slot, isNew) {
-    this.id = p.id; this.slot = slot; this.p = p; this.body = new Person(p.id, { isShortHair: p.lead }); scene.add(this.body.g)
+  constructor(p, chair, isNew) {
+    this.id = p.id; this.chair = chair; this.p = p; this.body = new Person(p.id, { isShortHair: p.lead }); scene.add(this.body.g)
     this.place = 'desk'; this.trips = []; this.until = 0; this.seen = new Set(p.log.map(e => e.id)); this.drawn = 0
     this.tag = document.createElement('button'); this.tag.className = 'tag'; this.tag.innerHTML = '<b></b><small hidden></small>'; this.tag.onclick = () => meet(this); $('#tags').append(this.tag)
     if (isNew) { this.body.pos.copy(office.room.door); this.go('desk') } else this.sitNow()
   }
+  get slot() { return office.plan.indexOf(this.chair.row) * COLS + this.chair.col }
   get desk() { return office.room.desks[this.slot] }
+  clearDesk() { this.desk.shine(0, 'off'); for (const s of [this.desk.scr, this.desk.steps]) { s.key = null; s.ctx.fillStyle = '#0b1114'; s.ctx.fillRect(0, 0, s.w, s.h); s.t.needsUpdate = true } }
+  // Given another chair in the same room: walk over to it
+  move(chair) {
+    const old = this.desk, isSeated = this.place === 'desk' && this.body.pos.distanceTo(old.seat) < .1
+    this.clearDesk(); this.chair = chair; if (this.place !== 'desk') return
+    if (isSeated) this.body.pos.copy(old.side)
+    this.go('desk')
+  }
   sitNow() { this.release(); this.place = 'desk'; this.target = null; this.body.path = []; this.body.pos.copy(this.desk.seat); this.body.face = this.body.g.rotation.y = this.desk.face; this.body.carry(null) }
   release() { if (this.spot) { taken.delete(this.spot); this.spot = null } }
   go(place) {
@@ -82,6 +92,6 @@ export class Worker {
     paintScreen(this.desk.scr, this.p, t, isStill); paintSteps(this.desk.steps, this.p)
     if (this.id === office.openId) paintScreen(cardScreen, this.p, t, isStill)
   }
-  remove() { this.release(); this.desk.shine(0, 'off'); for (const s of [this.desk.scr, this.desk.steps]) { s.key = null; s.ctx.fillStyle = '#0b1114'; s.ctx.fillRect(0, 0, s.w, s.h); s.t.needsUpdate = true } scene.remove(this.body.g); dropBaked(this.body.g); this.tag.remove(); workers.delete(this.id) }
+  remove() { this.release(); this.clearDesk(); scene.remove(this.body.g); dropBaked(this.body.g); this.tag.remove(); workers.delete(this.id) }
 }
 

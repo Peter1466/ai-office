@@ -1,8 +1,10 @@
 // Puts the office together: takes each reading from the panel and moves everything on, frame by frame.
-import { buildRoom, COLS } from './world.js'
+import { buildRoom } from './world.js'
+import { showPlates } from './glass.js'
+import { seatPeople } from './seats.mjs'
 import { Cat } from './person.js'
 import { $, set, office, workers, taken, isStill, watched, settle } from './state.js'
-import { renderer, scene, camera, orbit, daylight, fitSun, fitDisplay, fitFog, frameAll, glide, keepInside, setLighter } from './view.js'
+import { renderer, scene, camera, orbit, daylight, fitSun, fitDisplay, fitFog, frameAll, glide, keepInside, setLighter, focusOn } from './view.js'
 import { player, youTag, keys, movePlayer, resetPlayer } from './player.js'
 import { writeHeader, sharpenCard, tags, detail, postSign } from './hud.js'
 import { drawPanel, takeReport, onDemo, leaveDemo, drawUpdate } from './inbox.js'
@@ -14,17 +16,19 @@ import { nabil } from './nabil.js'
 
 const cat = new Cat(); scene.add(cat.g)
 
-function setRoom(n) {
-  if (n === office.rows) return
+const shapeOf = plan => plan.map(r => r.isRoom ? 'R' : 'o').join('')
+function setRoom(plan) {
+  const shape = shapeOf(plan); if (shape === office.shape) return
   let room = office.room
   if (room) { scene.remove(room.g); room.g.traverse(o => { o.geometry?.dispose(); if (o.isInstancedMesh || o.isBatchedMesh) o.dispose(); o.skeleton?.dispose(); if (o.material?.map) { o.material.map.dispose(); o.material.emissiveMap?.dispose(); o.material.dispose() } }) }
-  office.rows = n; room = office.room = buildRoom(n); scene.add(room.g); taken.clear()
+  office.shape = shape; room = office.room = buildRoom(plan); scene.add(room.g); taken.clear()
   fitSun(room.D)
   for (const w of workers.values()) w.sitNow()
   resetPlayer(); cat.path = []; cat.g.position.set(-2, 0, room.D - 1.6); daylight(); frameAll(true)
+  if (office.openId) focusOn(office.openId)
 }
 
-const desks = new Map()
+const seen = new Map()
 // Nabil comes to tell you about something that needs you, once for each
 let known = null
 function announce(d, isSwitch) {
@@ -34,18 +38,21 @@ function announce(d, isSwitch) {
 
 function render(d) {
   const isSwitch = d.selected !== office.selected; office.data = d
-  if (isSwitch) { for (const w of [...workers.values()]) w.remove(); desks.clear(); office.selected = d.selected }
+  if (isSwitch) { for (const w of [...workers.values()]) w.remove(); office.selected = d.selected }
   const here = new Set(d.people.map(p => p.id))
   for (const w of workers.values()) if (!here.has(w.id)) w.isLeaving = true
   // Somebody who went home keeps the desk, and walks back to it
-  for (const w of workers.values()) desks.set(w.id, w.slot)
-  // Whoever is coming back is seated first, so nobody new takes the desk on the way
-  const used = new Set([...workers.values()].map(w => w.slot)), slots = new Map()
-  const fresh = d.people.filter(p => !workers.has(p.id)).sort((a, b) => desks.has(b.id) - desks.has(a.id))
-  for (const h of d.home || []) if (desks.has(h.id)) used.add(desks.get(h.id))
-  for (const p of fresh) { let s = desks.get(p.id); if (s === undefined || used.has(s)) for (s = 0; used.has(s); s++); used.add(s); slots.set(p.id, s) }
-  setRoom(Math.max(1, isSwitch ? 0 : office.rows, Math.ceil((Math.max(-1, ...used) + 1) / COLS)))
-  for (const p of d.people) { const w = workers.get(p.id); if (w) { w.isLeaving = false; w.take(p) } else workers.set(p.id, new Worker(p, slots.get(p.id), !isSwitch)) }
+  if (isSwitch) seen.clear()
+  for (const [id, w] of workers) seen.set(id, w.chair)
+  const { plan, chairs } = seatPeople(isSwitch ? [] : office.plan, new Map([...workers].map(([id, w]) => [id, w.chair])), d.people, d.sessions.map(s => s.id), seen, (d.home || []).map(h => h.id))
+  office.plan = plan
+  // A new shape seats everyone at once; otherwise whoever got another chair walks to it
+  const moved = [...workers.values()].filter(w => { const c = chairs.get(w.id); return c.row !== w.chair.row || c.col !== w.chair.col })
+  const isRebuilt = shapeOf(plan) !== office.shape
+  for (const w of moved) if (isRebuilt) w.chair = chairs.get(w.id); else w.move(chairs.get(w.id))
+  setRoom(plan); if (moved.length) nabil.draw()
+  plan.forEach((r, i) => { if (r.isRoom) office.room.dress(i, r.name, !here.has(r.lead)) })
+  for (const p of d.people) { const w = workers.get(p.id); if (w) { w.isLeaving = false; w.take(p) } else workers.set(p.id, new Worker(p, chairs.get(p.id), !isSwitch)) }
   for (const p of d.people) postSign(workers.get(p.id), p, d)
   const { title, counts } = writeHeader(d)
   drawUpdate(d.update); drawPanel(); announce(d, isSwitch)
@@ -79,7 +86,7 @@ function frame(ms) {
     cat.frame(t, dt, room); room.outside.frame(t, dt); room.runProps(t)
     room.lounge.frame(t, dt, { pong: at.pong.map(playerOf), foosball: at.foosball.map(playerOf), arcade: at.arcade.map(w => w.spot) })
   }
-  fitFog(); glide(dt); isCameraMoving = orbit.update(); keepInside(); renderer.render(scene, camera); tags(youTag, player.pos, nabil)
+  fitFog(); glide(dt); isCameraMoving = orbit.update(); keepInside(); showPlates(room.rooms, camera.position); renderer.render(scene, camera); tags(youTag, player.pos, nabil)
 }
 
 const isAnyoneMoving = () => nabil.body.isWalking || [...workers.values()].some(w => w.body.isWalking || w.isPlaying)
