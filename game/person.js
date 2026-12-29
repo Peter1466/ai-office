@@ -7,6 +7,8 @@ import { CHRISTMAS, wearSantaHat } from './christmas.js'
 
 const SKIN = ['#ffd2b0', '#f7bd90', '#dd9c6b', '#b57747', '#8a5533', '#ffdcc0'], HAIR = ['#24170f', '#6b3d1f', '#c2561f', '#f2c33c', '#8b9097', '#a32c22']
 const SHIRT = ['#e8432f', '#2f8fe0', '#ffc21f', '#8a5bd6', '#2fae5b', '#ec5a9a', '#fdfbf2', '#ff8a2a'], PANTS = ['#2f4f9e', '#8a6038', '#3b3f4a', '#3f8a4a']
+// A Codex person's clothes: a dark indigo hoodie and a ">_" badge, readable from across the room
+const HOODIE = '#2b2d5e', HOOD_LINING = '#454a8c', BADGE = '#ffd166'
 const STYLES = [0, 1, 2, 3, 5, 6], SHORT = 4, INK = '#1d1714', WHITE = '#fbf7ec', DARK = '#22282b', EYE = '#ffffff', LIP = '#7a2f24', SHOE = ['#2a2422', '#6b3f22']
 export const hash = s => { let h = 7; for (const c of s) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h }
 
@@ -42,6 +44,20 @@ function dressTorso(body, top, shirt, pants, skin, girth) {
     for (const s of [-1, 1]) part(body, soft(.085, .03, .05, .012), WHITE, s * .052, .54, .112 * girth, null, [.55, 0, s * -.5])
     part(body, soft(.05, .25, .022, .01), DARK, 0, .37, .143 * girth, null, [-.07, 0, 0])
   }
+}
+function dressHoodie(body, girth) {
+  part(body, ring(.092, .04), HOODIE, 0, .555, -.008, [1.05, .95, 1], [Math.PI / 2, 0, 0])
+  part(body, soft(.29, .19, .1, .048), HOOD_LINING, 0, .47, -.135 * girth)
+  part(body, soft(.23, .085, .05, .024), HOODIE, 0, .17, .112 * girth)
+  part(body, soft(.22, .15, .026, .012), BADGE, 0, .35, .145 * girth)
+  const on = (x, y, w, tilt = 0) => part(body, soft(w, .027, .016, .007), INK, x, y, .145 * girth + .017, null, [0, 0, tilt])
+  on(-.045, .374, .082, -.65); on(-.045, .326, .082, .65); on(.047, .304, .074)
+}
+// The same badge on the outside of each sleeve, which is what shows when they sit with their back to you
+function patchSleeve(arm, s) {
+  part(arm, soft(.022, .1, .125, .01), BADGE, s * .072, -.085, 0)
+  const on = (x, y, w, tilt = 0) => part(arm, soft(.012, .018, w, .005), INK, s * .086, -.085 + y, -s * x, null, [s * tilt, 0, 0])
+  on(-.025, .016, .048, -.65); on(-.025, -.016, .048, .65); on(.028, -.03, .042)
 }
 const box0 = () => shape('unit', () => new THREE.BoxGeometry(1, 1, 1))
 
@@ -88,17 +104,19 @@ function makeHead(head, skin, hair, style, look, hasPhones, jaw, hasGlasses) {
 
 export class Person {
   constructor(id, look = {}) {
-    const h = hash(id), skin = look.skin || SKIN[h % 6], hair = HAIR[(h >>> 4) % 6], shirt = look.shirt || SHIRT[(h >>> 8) % 8], pants = PANTS[(h >>> 11) % 4], style = look.isShortHair ? SHORT : STYLES[(h >>> 13) % 6]
+    const h = hash(id), skin = look.skin || SKIN[h % 6], hair = HAIR[(h >>> 4) % 6], shirt = look.isCodex ? HOODIE : look.shirt || SHIRT[(h >>> 8) % 8], pants = PANTS[(h >>> 11) % 4], style = look.isShortHair ? SHORT : STYLES[(h >>> 13) % 6]
     const jaw = (h >>> 24) % 3, hasGlasses = !look.cap && (h >>> 26) % 4 === 0, girth = (h >>> 28) % 3 === 0 ? 1.14 : 1, shoe = SHOE[(h >>> 19) % 2]
-    const top = look.cap ? 1 : (h >>> 21) % 4, isLongSleeve = top === 1 || top === 2
+    const top = look.cap || look.isCodex ? 1 : (h >>> 21) % 4, isLongSleeve = top === 1 || top === 2
     this.g = new THREE.Group(); this.body = new THREE.Group(); this.g.add(this.body)
     dressTorso(this.body, top, shirt, pants, skin, girth)
+    if (look.isCodex) dressHoodie(this.body, girth)
     this.head = joint(this.body, 0, .6, 0); this.head.scale.setScalar(1.14)
     const hasPhones = look.hasPhones ?? ((h >>> 17) % 4 === 0 && !look.cap)
     this.eyes = makeHead(this.head, skin, hair, style, look, hasPhones, jaw, hasGlasses)
     if (CHRISTMAS && (look.hasHat ?? (!look.cap && !hasPhones && style !== 2 && style !== 3 && (h >>> 5) % 2 === 0))) wearSantaHat(this.head)
     this.arms = [-1, 1].map(s => {
       const a = joint(this.body, s * .232, .49, 0); part(a, ball(.067), shirt, 0, -.005, 0); part(a, pill(.062, .12), shirt, s * .008, -.095, 0)
+      if (look.isCodex) patchSleeve(a, s)
       a.elbow = joint(a, s * .012, -.2, 0); part(a.elbow, pill(isLongSleeve ? .058 : .05, .1), isLongSleeve ? shirt : skin, 0, -.065, 0)
       if (!isLongSleeve) part(a, ring(.056, .012), shirt, s * .012, -.18, 0, null, [Math.PI / 2, 0, 0])
       part(a.elbow, ball(.061), skin, 0, -.183, .004, [.85, 1.05, 1]); part(a.elbow, ball(.026, 8, 6), skin, s * -.038, -.17, .04)

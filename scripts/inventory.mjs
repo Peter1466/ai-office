@@ -59,6 +59,11 @@ for (const [rows, parked, isNight] of [[1, 4, false], [3, 12, true], [6, 24, fal
   result[`${Array.isArray(rows) ? 'glass rooms in ' + rows.length : rows} rows, ${parked} parked, ${isNight ? 'night' : 'day'}`] = fingerprint(scene)
 }
 
+// The same id as Codex: only the clothes differ, in the hoodie and badge colours
+const colours = isCodex => { const scene = new THREE.Scene(); scene.add(new Person('p1', { isCodex }).g); return Object.keys(fingerprint(scene)).map(k => k.split(' ').at(-1)) }
+const worn = hue => [colours(false).includes(hue), colours(true).includes(hue)].join()
+if (worn('2b2d5e') !== 'false,true' || worn('ffd166') !== 'false,true') { console.log('FAIL  only a Codex person wears the hoodie and badge'); process.exit(1) }
+
 if (isWrite) { fs.writeFileSync(golden, JSON.stringify(result)); console.log('baseline saved') }
 else {
   const base = JSON.parse(fs.readFileSync(golden, 'utf8')); let bad = 0

@@ -39,9 +39,11 @@ export function showcase(at) {
   const team = [['Lead · Opus', 'Add the checkout page'], ['Sonnet Builder', 'Build the cart API'], ['Sonnet Designer', 'Draw the empty states'], ['Opus Architect', 'Review the data model'], ['Sonnet Tester', 'Write the checkout tests'], ['Sonnet Security', 'Check the login flow'], ['Haiku Writer', 'Update the docs'], ['Sonnet Verifier', 'Run the release checks']]
   const demo = office(12, false, at); demo.sessions = [{ id: 's', name: 'Demo shop', project: 'shop' }]; demo.warnings = demo.warnings.slice(1, 3)
   demo.people.forEach((p, i) => { p.name = team[i % team.length][0] + (i < team.length ? '' : ' 2'); p.task = team[i % team.length][1] })
+  // Two of them are Codex, which wears its own hoodie and reports no cost
+  for (const [i, name] of [[5, 'GPT-6 Security'], [9, 'GPT-6 Builder']]) Object.assign(demo.people[i], { tool: 'codex', name, model: 'gpt-6-astra', cost: undefined, canAskCheck: false })
   // A second session, so the picture shows who leads whom
   Object.assign(demo.people[8], { lead: true, task: 'Payments page' }); demo.people[0].task = 'Demo shop checkout'
-  for (const n of demo.needs) if (!n.isOther) { n.who = demo.people.find(p => p.id === n.person).name; n.session = 'Demo shop' }
+  for (const n of demo.needs) if (!n.isOther) { n.who = demo.people.find(p => p.id === n.person).name; n.session = 'Demo shop'; n.tool = demo.people.find(p => p.id === n.person).tool }
   // One of each thing the panel can show about a question, a chat and a pull request
   const others = demo.needs.filter(n => n.isOther)
   Object.assign(demo.needs.find(n => n.kind === 'reply' && !n.isOther), { text: 'Want me to open the pull request as a draft?', isOffer: true, canDismiss: true })
