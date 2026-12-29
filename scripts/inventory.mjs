@@ -65,6 +65,9 @@ const worn = hue => [hues({}).includes(hue), hues({ agent: 'claude' }).includes(
 const thinker = new Person('p1', { agent: 'claude' }), looks = (anim, t) => { thinker.anim = anim; thinker.animate(t, .03); return [thinker.spark.visible, thinker.spark.scale.x] }
 if (worn('d97757') !== 'false,true' || worn('fbf0dc') !== 'false,true') { console.log('FAIL  only an agent wears the jumper and its sparkle'); process.exit(1) }
 if (looks('type', 1)[0] || !looks('think', 1)[0] || looks('think', 1)[1] === looks('think', 1.3)[1] || looks('think', 0)[1] !== looks('think', 0)[1]) { console.log('FAIL  the sparkle twinkles only while thinking'); process.exit(1) }
+// Codex wears black and white, with no sparkle of Claude's
+const codex = hue => hues({ agent: 'codex' }).includes(hue) && !hues({ agent: 'claude' }).includes(hue)
+if (!codex('131315') || !codex('f7f7f5') || hues({ agent: 'codex' }).includes('fbf0dc') || new Person('p1', { agent: 'codex' }).spark) { console.log('FAIL  a Codex agent wears the black hoodie and white prompt'); process.exit(1) }
 
 if (isWrite) { fs.writeFileSync(golden, JSON.stringify(result)); console.log('baseline saved') }
 else {

@@ -1,7 +1,7 @@
 {
   "id": "ai-office",
   "name": "AI Office",
-  "description": "See your Claude Code sessions as people in a 3D office, even ones you started outside Paseo, and which are waiting on you",
+  "description": "See your Claude Code and Codex sessions as people in a 3D office, even ones you started outside Paseo, and which are waiting on you",
   "media": [
     "docs/office.png",
     "docs/needs-you.png",

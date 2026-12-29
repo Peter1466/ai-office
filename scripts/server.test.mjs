@@ -10,6 +10,7 @@ const HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'office test-'))
 process.on('exit', () => fs.rmSync(HOME, { recursive: true, force: true }))
 process.env.CLAUDE_CONFIG_DIR = path.join(HOME, 'claude')
 process.env.PASEO_HOME = path.join(HOME, 'paseo')
+process.env.CODEX_HOME = path.join(HOME, 'codex')
 process.env.AGENT_OFFICE_CACHE = path.join(HOME, 'cache', 'pulls.json')
 process.env.AGENT_OFFICE_SETTINGS = path.join(HOME, 'config', 'settings.json')
 const STANDING = '11111111-2222-3333-4444-555555555555'
@@ -1477,6 +1478,280 @@ test('a chat outside Paseo names its app and folder, and only the folder when ps
     assert.deepEqual(await placed(chat(), 2), [unknown, unknown])
   } finally { process.env.PATH = was }
 })
+
+const codexRow = (type, payload, minutes = 1) => ({ timestamp: ago(minutes), type, payload })
+const event = (type, extra, minutes) => codexRow('event_msg', { type, ...extra }, minutes)
+const ended = (item, minutes = 1) => event('item_completed', { item, started_at_ms: Date.now() - minutes * MINUTE - 2000, completed_at_ms: Date.now() - minutes * MINUTE }, minutes)
+const codexRan = (id, command, exit_code, aggregated_output = '', minutes) => ended({ type: 'CommandExecution', id, command: ['/bin/zsh', '-lc', command], cwd: 'file:///tmp/demo-codex', status: exit_code ? 'failed' : 'completed', exit_code, aggregated_output }, minutes)
+const changed = (id, file, minutes) => ended({ type: 'FileChange', id, status: 'completed', changes: { [file]: { type: 'update', unified_diff: '@@ -1 +1 @@\n-old line\n+new line\n' } } }, minutes)
+const spent = (total, input, cached, output) => event('token_count', { info: { total_token_usage: { total_tokens: total }, last_token_usage: { input_tokens: input, cached_input_tokens: cached, output_tokens: output } } })
+const prompted = text => [event('task_started', {}, 5), codexRow('turn_context', { model: 'gpt-6-astra', cwd: '/tmp/demo-codex' }, 5), ended({ type: 'UserMessage', id: 'u', content: [{ type: 'text', text }] }, 5)]
+
+let threads = 0
+// An open Codex chat: its lock, its log, and a stand-in lsof that names the holder of each lock
+function makeThread(rows, { pid = process.pid, meta = {}, isLogged = true, name } = {}) {
+  const id = `01c0dex0-0000-7000-8000-${String(++threads).padStart(12, '0')}`, home = process.env.CODEX_HOME
+  const lock = path.join(home, 'thread-writer-locks', id + '.lock'), file = path.join(home, 'sessions', '2026', '01', '02', `rollout-2026-01-02T03-04-05-${id}.jsonl`)
+  write(lock, '')
+  if (isLogged) write(file, lines([codexRow('session_meta', { id, cwd: '/tmp/demo-codex', source: 'cli', thread_source: 'user', timestamp: ago(30), ...meta }, 30), ...rows]))
+  if (name) fs.appendFileSync(path.join(home, 'session_index.jsonl'), lines([{ id, thread_name: name }]))
+  fs.appendFileSync(path.join(HOME, 'codex-bin', 'holders'), `p${pid}\nf3\nn${lock}\n`)
+  return { id, file, lock, add: (...more) => fs.appendFileSync(file, lines(more)) }
+}
+// Runs with the stand-in lsof, and leaves no Codex chat behind
+async function withCodex(run, { isWithoutLsof } = {}) {
+  const bin = path.join(HOME, 'codex-bin'), was = process.env.PATH
+  write(path.join(bin, 'holders'), '')
+  write(path.join(bin, 'lsof'), `#!/bin/sh\n/bin/cat '${path.join(bin, 'holders')}'\n`)
+  fs.chmodSync(path.join(bin, 'lsof'), 0o755)
+  write(path.join(bin, 'gh'), '#!/bin/sh\nexit 1\n')
+  fs.chmodSync(path.join(bin, 'gh'), 0o755)
+  process.env.PATH = isWithoutLsof ? path.join(HOME, 'nothing-here') : `${bin}:${was}`
+  try { await run() } finally {
+    process.env.PATH = was
+    fs.rmSync(process.env.CODEX_HOME, { recursive: true, force: true })
+  }
+}
+const codexRead = id => officeRpc.output.parse(officeState(id || 'all'))
+const codexPeople = () => codexRead().people.filter(p => p.tool === 'codex')
+async function untilCodex(check, read = codexRead) {
+  for (let i = 0; i < 500 && !check(read()); i++) await sleep(20)
+  return read()
+}
+
+test('an open Codex chat is one a live process holds, with a log, started by a person', () => withCodex(async () => {
+  // Without nicknames the chat's own title shows as it is
+  configure({ ...BASE, nicknames: {} })
+  assert.deepEqual(codexPeople(), [])
+  const open = makeThread(prompted('Start'), { name: 'Nightly demo codex chat' })
+  makeThread(prompted('Start'), { pid: 999999999 })
+  makeThread([], { isLogged: false })
+  makeThread(prompted('Start'), { meta: { thread_source: 'subagent' } })
+  makeThread(prompted('Start'), { meta: { source: { subagent: 'review' }, thread_source: undefined } })
+  await untilCodex(r => r.people.some(p => p.id === open.id))
+  assert.deepEqual(codexPeople().map(p => [p.id, p.task, p.tool]), [[open.id, 'Nightly demo codex chat', 'codex']])
+  assert.ok(codexRead().sessions.some(s => s.id === open.id && s.project === 'demo-codex'))
+  fs.rmSync(open.lock)
+  assert.deepEqual(codexPeople(), [])
+}))
+
+test('without lsof a Codex chat shows while its log was written lately', () => withCodex(async () => {
+  configure(BASE)
+  const fresh = makeThread(prompted('Start')), quiet = makeThread(prompted('Start')), old = new Date(Date.now() - 20 * MINUTE)
+  fs.utimesSync(quiet.file, old, old)
+  await untilCodex(r => r.people.some(p => p.id === fresh.id))
+  assert.deepEqual(codexPeople().map(p => p.id), [fresh.id])
+}, { isWithoutLsof: true }))
+
+test('a Codex log shows its steps once each, its files, its check, its tokens and its pull request', () => withCodex(async () => {
+  configure(BASE)
+  const script = (id, minutes) => codexRow('response_item', { type: 'custom_tool_call', name: 'exec', call_id: id, input: 'invented' }, minutes)
+  const scripted = (id, minutes) => codexRow('response_item', { type: 'custom_tool_call_output', call_id: id, output: [] }, minutes)
+  const s = makeThread([...prompted('Fix the sum'), script('c1', 4), changed('e1', '/tmp/demo-codex/sum.go', 4), scripted('c1', 4),
+    script('c2', 3), codexRan('x1', 'go test ./...', 1, 'FAIL demo', 3), scripted('c2', 3), codexRan('x2', 'gh pr create --fill', 0, 'https://github.com/octo/demo-codex/pull/4\n', 2),
+    spent(1100, 1000, 800, 100), spent(1100, 1000, 800, 100), script('c3', 0)])
+  inPaseo(s)
+  // A long turn whose start is no longer in the part of the log that is read
+  const midTurn = makeThread([script('m1', 0)])
+  const lead = r => r.people.find(p => p.id === s.id)
+  await untilCodex(r => lead(r)?.tokens && lead(r).proof)
+  const p = lead(codexRead())
+  assert.equal(codexPeople().find(x => x.id === midTurn.id)?.status, 'working')
+  assert.equal(p.name.split(' · ')[1], 'GPT-6 Astra')
+  assert.deepEqual([p.status, p.now.text, p.tools, p.canAskCheck], ['working', 'Running a script', 3, false])
+  assert.deepEqual([p.files.map(f => f.path), p.fileCount], [['sum.go'], 1])
+  assert.deepEqual([p.proof.state, p.proof.command], ['failed', 'go test ./...'])
+  assert.deepEqual([p.tokens, p.context.used], [{ input: 200, cached: 800, output: 100 }, 1000])
+  assert.deepEqual(p.log.map(e => e.state), ['ok', 'failed', 'ok'])
+  const { openedBy } = await load('scan.ts')
+  assert.deepEqual([...openedBy(s.id, s.file).urls.keys()], ['https://github.com/octo/demo-codex/pull/4'])
+  s.add(scripted('c3', 0), ended({ type: 'AgentMessage', id: 'm', phase: 'final_answer', content: [{ type: 'Text', text: 'Should I also rename it?' }] }, 0), event('task_complete', {}, 0))
+  const after = await untilCodex(r => lead(r).status !== 'working' && r.needs.some(n => n.person === s.id))
+  const [need] = after.needs.filter(n => n.person === s.id)
+  assert.deepEqual([need.tool, need.kind, need.text, need.answer, need.agentId], ['codex', 'reply', 'Should I also rename it?', 'none', 'agent-' + s.id])
+  assert.deepEqual([lead(after).status, lead(after).tool, lead(after).canAskCheck], ['waiting', 'codex', false])
+}))
+
+const codexCall = (name, id, input, minutes = 1) => codexRow('response_item', { type: 'function_call', name, call_id: id, arguments: JSON.stringify(input) }, minutes)
+const codexQuestion = { id: 'door', header: 'Door colour', question: 'Which colour should the door be?', options: [{ label: 'Red', description: 'Warm' }, { label: 'Green', description: 'Calm' }] }
+const asking = () => makeThread([...prompted('Start'), codexCall('request_user_input', 'call-q', { questions: [codexQuestion] })])
+const needFor = (s, check = () => true) => untilCodex(r => r.needs.some(n => n.person === s.id && check(n))).then(r => r.needs.find(n => n.person === s.id))
+
+test('a Codex team is one room, and a teammate whose turn ended reads as done', () => withCodex(async () => {
+  configure(BASE)
+  const lead = makeThread([...prompted('Start'), codexCall('spawn_agent', 'sp', { task_name: 'count_tests' }), codexRow('response_item', { type: 'function_call_output', call_id: 'sp', output: '{}' }), codexCall('wait_agent', 'wa', {})])
+  const spawn = { source: { subagent: { thread_spawn: { parent_thread_id: lead.id, agent_path: '/root/count_tests', agent_nickname: 'Ada', agent_role: null } } }, thread_source: 'subagent', session_id: lead.id }
+  const mate = makeThread([event('task_started', {}), codexRow('turn_context', { model: 'gpt-6-astra' }), codexRan('m1', 'go test ./...', 0, 'ok'), changed('m2', '/tmp/demo-codex/mate.go')], { meta: spawn })
+  const team = r => r.people.filter(p => p.session === lead.id)
+  const busy = team(await untilCodex(r => team(r).length === 2 && team(r)[1].files.length))
+  assert.deepEqual(busy.map(p => [p.lead, p.tool, p.status]), [[true, 'codex', 'working'], [false, 'codex', 'thinking']])
+  assert.deepEqual([busy[0].now.text, busy[0].now.kind, busy[0].blocker.kind], ['Waiting for the team', 'team', 'agent'])
+  assert.deepEqual([busy[1].name, busy[1].role, busy[1].task, busy[1].files.map(f => f.path)], ['GPT-6 Helper', 'agent · Ada', 'count tests', ['mate.go']])
+  assert.equal(codexRead().sessions.filter(x => [lead.id, mate.id].includes(x.id)).length, 1)
+  mate.add(event('task_complete', {}, 0))
+  assert.equal(team(await untilCodex(r => team(r)[1]?.status === 'done'))[1].status, 'done')
+}))
+
+test('a Codex question shows its options but takes no answer from the panel yet', () => withCodex(async () => {
+  configure(BASE)
+  const s = asking()
+  inPaseo(s)
+  const need = await needFor(s)
+  assert.deepEqual([need.tool, need.kind, need.text, need.context, need.options, need.answer], ['codex', 'question', codexQuestion.question, 'Door colour', ['Red', 'Green'], 'none'])
+  s.add(codexRow('response_item', { type: 'function_call_output', call_id: 'call-q', output: '{}' }, 0))
+  assert.equal((await untilCodex(r => !r.needs.some(n => n.person === s.id))).needs.filter(n => n.person === s.id).length, 0)
+}))
+
+test('a Codex answer goes by header to the exact call, or not at all', () => withCodex(async () => {
+  configure(BASE)
+  const { codexAnswers } = await load('attention.ts')
+  codexAnswers.isOn = true
+  try {
+    const run = async ({ itemId = 'call-q', header = 'Door colour' } = {}) => {
+      const s = asking()
+      inPaseo(s)
+      const need = await needFor(s), request = { id: 'p1', kind: 'question', input: { questions: [{ ...codexQuestion, header }] }, metadata: { itemId } }
+      const { paseo, sent } = fakePaseo({ pendingPermissions: [request] })
+      return { ...await answer({ needId: need.id, option: 1 }, paseo), sent }
+    }
+    const good = await run()
+    assert.equal(good.status, 'sent')
+    assert.deepEqual(good.sent[0].response.updatedInput, { answers: { 'Door colour': 'Green' } })
+    for (const wrong of [{ itemId: 'call-other' }, { itemId: undefined, header: 'Door colour ' + 'x' }, { header: 'Window colour' }]) {
+      const { status, sent } = await run(wrong)
+      assert.deepEqual([status === 'sent', sent.length], [false, 0], JSON.stringify(wrong))
+    }
+    const unnamed = asking()
+    inPaseo(unnamed)
+    const need = await needFor(unnamed), { paseo, sent } = fakePaseo({ pendingPermissions: [{ id: 'p2', kind: 'question', input: { questions: [codexQuestion] } }] })
+    assert.deepEqual([(await answer({ needId: need.id, option: 0 }, paseo)).status, sent.length], ['refused', 0], 'no call id, so no telling which question')
+  } finally { codexAnswers.isOn = false }
+}))
+
+test('a Codex call asking to leave the sandbox is only a maybe outside Paseo, and a permission inside it', () => withCodex(async () => {
+  configure(BASE)
+  const escalated = id => codexRow('response_item', { type: 'custom_tool_call', name: 'exec', call_id: id, input: 'const r = await tools.exec_command({cmd:"npm install left-pad",sandbox_permissions:"require_escalated"});' }, 1)
+  const outside = makeThread([...prompted('Start'), escalated('g1')]), inside = makeThread([...prompted('Start'), escalated('g2')])
+  const plain = makeThread([...prompted('Start'), codexRow('response_item', { type: 'custom_tool_call', name: 'exec', call_id: 'g3', input: 'tools.exec_command({cmd:"ls"})' })])
+  inPaseo(inside, { requiresAttention: true, attentionReason: 'permission' })
+  const person = (r, s) => r.people.find(p => p.id === s.id)
+  const state = await untilCodex(r => [outside, inside, plain].every(s => person(r, s)?.now))
+  // Paseo has not been asked here, so its chat is as much a maybe as the other
+  assert.deepEqual([outside, inside, plain].map(s => person(state, s).isMaybeWaiting), [true, false, false])
+  assert.deepEqual([person(state, outside).status, person(state, outside).blocker], ['working', null])
+  assert.equal(person(state, outside).place.folder, 'demo-codex')
+  assert.equal(state.needs.filter(n => n.person === outside.id || n.person === plain.id).length, 0)
+  const held = state.needs.find(n => n.person === inside.id)
+  assert.deepEqual([held.text, held.context, held.isOther], ['Allow this? Running a script', 'npm install left-pad', false])
+  outside.add(codexRow('response_item', { type: 'custom_tool_call_output', call_id: 'g1', output: [] }, 0))
+  assert.equal(person(await untilCodex(r => !person(r, outside).isMaybeWaiting), outside).isMaybeWaiting, false)
+}))
+
+test('a Codex log in a shape not known yet is shown as unreadable, and stays at its desk', () => withCodex(async () => {
+  // A chat whose folder is unknown has no name the "show" setting could match
+  configure({ ...BASE, show: [] })
+  const older = makeThread([event('task_started', {}, 30), event('exec_command_end', { command: ['ls'] }, 30), event('task_complete', {}, 30)])
+  const newer = makeThread([codexRow('turn_frame', { steps: [] }, 30)])
+  const headless = makeThread([], { isLogged: false })
+  write(headless.file, lines([{ kind: 'header' }]))
+  const good = makeThread([...prompted('Start'), event('task_complete', {}, 30)]), fresh = makeThread([])
+  const all = [older, newer, headless, good, fresh], long = new Date(Date.now() - 30 * MINUTE)
+  await untilCodex(r => all.every(s => r.people.some(p => p.id === s.id) || r.home.some(h => h.id === s.id)))
+  for (const s of all) fs.utimesSync(s.file, long, long)
+  const state = await untilCodex(r => r.home.some(h => h.id === good.id))
+  const shown = s => state.people.find(p => p.id === s.id)
+  assert.deepEqual([older, newer, headless].map(s => [shown(s)?.isUnreadable, shown(s)?.now]), [[true, null], [true, null], [true, null]])
+  assert.ok(state.home.some(h => h.id === good.id) && state.home.some(h => h.id === fresh.id), 'a readable idle chat still goes home')
+}))
+
+test('a long wait on a Codex teammate is not a stuck step', () => withCodex(async () => {
+  configure(BASE)
+  const s = makeThread([...prompted('Start'), codexCall('wait_agent', 'wa', {}, 30)])
+  const person = r => r.people.find(p => p.id === s.id)
+  const state = await untilCodex(r => person(r)?.now)
+  assert.deepEqual([person(state).now.text, person(state).blocker], ['Waiting for the team', null])
+}))
+
+test('the time a Codex question waits is not counted as work', () => withCodex(async () => {
+  configure(BASE)
+  const s = makeThread([...prompted('Start'), codexCall('request_user_input', 'call-w', { questions: [codexQuestion] }, 5),
+    codexRow('response_item', { type: 'function_call_output', call_id: 'call-w', output: '{}' }, 0), spent(10, 8, 0, 2)])
+  const person = r => r.people.find(p => p.id === s.id)
+  assert.ok(person(await untilCodex(r => person(r)?.tokens?.output === 2)).busyMs < MINUTE)
+}))
+
+test('a Codex question outside Paseo is announced as Codex', () => withCodex(async () => {
+  configure({ ...BASE, notify: true })
+  const sent = [], notifications = { send: async input => (sent.push(input), { status: 'sent' }) }
+  const passes = async () => { for (let i = 0; i < 3; i++) { await sleep(150); await notifyPass(notifications) } }
+  stopNotify()
+  await passes()
+  sent.length = 0
+  const s = asking()
+  await needFor(s)
+  await passes()
+  assert.deepEqual(sent.map(n => n.body), ['A Codex chat has a question'])
+  stopNotify()
+  configure(BASE)
+}))
+
+const escalatedCall = (id, minutes = 1) => codexRow('response_item', { type: 'custom_tool_call', name: 'exec', call_id: id, input: 'tools.exec_command({cmd:"touch /tmp/demo-out",sandbox_permissions:"require_escalated"});' }, minutes)
+const approval = { id: 'permission-exec-1', kind: 'tool', name: 'CodexBash', title: 'Run command: touch', description: 'May I write outside? API_KEY=abcd1234SECRETVALUE', input: { command: 'touch /tmp/demo-out' } }
+// A daemon that answers for every agent with what the test says it holds
+function fakeDaemon(state) {
+  return { agents: { ref: () => ({ get pendingPermissions() { return state.pending }, refresh: async () => { state.asked++; if (state.isDown) throw new Error('down') } }) } }
+}
+
+test('an approval a Codex chat waits on in Paseo comes from the daemon, not from its record', () => withCodex(async () => {
+  configure(BASE)
+  const { watchPaseo } = await load('approvals.ts')
+  const person = (r, s) => r.people.find(p => p.id === s.id), needsFor = (r, s) => r.needs.filter(n => n.person === s.id)
+  const open = async (daemon, rows = [escalatedCall('a1')]) => {
+    watchPaseo(fakeDaemon(daemon))
+    const s = makeThread([...prompted('Start'), ...rows])
+    inPaseo(s)
+    await untilCodex(r => person(r, s)?.now)
+    return s
+  }
+  try {
+    const waiting = { pending: [approval], asked: 0 }, s = await open(waiting)
+    const state = await untilCodex(r => needsFor(r, s).length)
+    const [need] = needsFor(state, s)
+    assert.deepEqual([need.kind, need.tool, need.answer, need.context, need.isOther, need.agentId], ['permission', 'codex', 'none', 'touch /tmp/demo-out', false, 'agent-' + s.id])
+    assert.match(need.text, /May I write outside/)
+    assert.doesNotMatch(need.text, /SECRETVALUE/)
+    assert.deepEqual([person(state, s).status, person(state, s).blocker.kind, person(state, s).isMaybeWaiting], ['waiting', 'you', false])
+    for (let i = 0; i < 5; i++) codexRead()
+    assert.equal(waiting.asked, 1, 'asked at most every few seconds')
+    // Once the call has its result, nothing is pending and the need goes
+    s.add(codexRow('response_item', { type: 'custom_tool_call_output', call_id: 'a1', output: [] }, 0))
+    waiting.pending = []
+    assert.equal(needsFor(await untilCodex(r => person(r, s).status !== 'waiting'), s).length, 0)
+
+    const approved = { pending: [], asked: 0 }, t = await open(approved)
+    const running = await untilCodex(r => approved.asked && !person(r, t).isMaybeWaiting)
+    assert.deepEqual([person(running, t).isMaybeWaiting, needsFor(running, t).length, person(running, t).status], [false, 0, 'working'])
+
+    const down = { pending: [approval], asked: 0, isDown: true }, u = await open(down)
+    const unsure = await untilCodex(() => down.asked)
+    assert.deepEqual([person(unsure, u).isMaybeWaiting, needsFor(unsure, u).length], [true, 0])
+
+    // A change to files asks too, without the words "require_escalated" in the log
+    const patch = { pending: [{ id: 'permission-patch', kind: 'tool', title: 'Apply a change' }], asked: 0 }
+    const v = await open(patch, [codexRow('response_item', { type: 'custom_tool_call', name: 'exec', call_id: 'p1', input: 'tools.apply_patch("x")' })])
+    assert.equal(needsFor(await untilCodex(r => needsFor(r, v).length), v)[0]?.text, 'Apply a change')
+  } finally { watchPaseo(null) }
+}))
+
+test('a Codex chat that does not ask the person is never waiting on them', () => withCodex(async () => {
+  configure(BASE)
+  const context = extra => codexRow('turn_context', { model: 'gpt-6-astra', ...extra }, 2)
+  const auto = makeThread([...prompted('Start'), context({ approvals_reviewer: 'auto_review' }), escalatedCall('b1')])
+  const never = makeThread([...prompted('Start'), context({ approval_policy: 'never' }), escalatedCall('b2')])
+  const asks = makeThread([...prompted('Start'), context({ approvals_reviewer: 'user', approval_policy: 'on-request' }), escalatedCall('b3')])
+  const state = await untilCodex(r => [auto, never, asks].every(s => r.people.find(p => p.id === s.id)?.now))
+  assert.deepEqual([auto, never, asks].map(s => state.people.find(p => p.id === s.id).isMaybeWaiting), [false, false, true])
+}))
 
 test('a send that may have arrived is not offered again', async () => {
   configure(BASE)

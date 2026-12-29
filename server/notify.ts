@@ -25,7 +25,7 @@ export function syncNotify(notifications) {
 }
 
 function listNews({ needs, warnings, people }) {
-  const news = needs.filter(n => !n.agentId && !n.isOld).map(n => ({ key: n.id, body: `A Claude chat ${NEEDS[n.kind]}` }))
+  const news = needs.filter(n => !n.agentId && !n.isOld).map(n => ({ key: n.id, body: `A ${n.tool === 'codex' ? 'Codex' : 'Claude'} chat ${NEEDS[n.kind]}` }))
   for (const w of warnings) {
     if (!WARNINGS[w.kind]) continue
     const agentId = people.find(p => p.id === w.people[0])?.agentId
