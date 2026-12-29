@@ -86,17 +86,24 @@ function frame(ms) {
     cat.frame(t, dt, room); room.outside.frame(t, dt); room.runProps(t)
     room.lounge.frame(t, dt, { pong: at.pong.map(playerOf), foosball: at.foosball.map(playerOf), arcade: at.arcade.map(w => w.spot) })
   }
+  // The dots beat with the frames: an endless CSS animation keeps the whole screen being drawn
+  if (!isStill) document.body.classList.toggle('beat', t % 2 < 1)
   fitFog(); glide(dt); isCameraMoving = orbit.update(); keepInside(); showPlates(room.rooms, camera.position); renderer.render(scene, camera); tags(youTag, player.pos, nabil)
 }
 
 const isAnyoneMoving = () => nabil.body.isWalking || [...workers.values()].some(w => w.body.isWalking || w.isPlaying)
-// Frames a second: full while you or the camera move, half while somebody walks or plays, a third while
+// Once a second while another app is in front: enough for a second screen, close to nothing for the battery
+const BEHIND = 1
+let isBehind = false, wake = () => {}
+function setBehind(isOn) { isBehind = isOn; if (!isOn) wake() }
+// Frames a second: full while you or the camera move, half while somebody walks or plays, a quarter while
 // everyone sits (the slow cat does not count), low when nobody works there, and barely any when motion is turned off
 function rate(ms) {
+  if (isBehind && ms - inputAt >= 1000) return BEHIND
   if (keys.size || player.isWalking || isCameraMoving || ms - inputAt < 1000) return 60
-  return isStill ? 4 : !workers.size ? 12 : isAnyoneMoving() ? 30 : 20
+  return isStill ? 4 : !workers.size ? 12 : isAnyoneMoving() ? 30 : 15
 }
-const touch = () => { inputAt = performance.now() }
+const touch = () => { inputAt = performance.now(); wake() }
 for (const type of ['pointerdown', 'pointerup', 'wheel', 'keydown', 'resize']) addEventListener(type, touch, { capture: true, passive: true })
 addEventListener('pointermove', e => { if (e.buttons) touch() }, { capture: true, passive: true })
 
@@ -110,9 +117,11 @@ function setDemo(isOn) {
 }
 onDemo(() => setDemo(true)); $('#demo button').onclick = () => setDemo(false)
 
-startLoop(renderer, renderer.domElement, frame, rate, setLighter)
+wake = startLoop(renderer, renderer.domElement, frame, rate, setLighter, isSeen => parent.postMessage({ isSeen }, '*'))
+addEventListener('focus', () => { setBehind(false); parent.postMessage({ isFocused: true }, '*') }); addEventListener('blur', () => parent.postMessage({ isFocused: false }, '*'))
 addEventListener('message', e => {
   if (e.source !== parent) return
+  if (typeof e.data?.isBehind === 'boolean') return setBehind(e.data.isBehind)
   if (e.data?.people) {
     reading = e.data
     if (!office.isDemo) render(e.data); else if (e.data.sessions.length) setDemo(false)

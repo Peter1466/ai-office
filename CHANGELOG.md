@@ -4,11 +4,28 @@ To update: `paseo plugin update ai-office`
 
 **From 0.1.0:** run `paseo plugin update agent-office`. Your copy keeps the id `agent-office`, shows the new name, and keeps your settings. Only if you want the new id too: `paseo plugin remove agent-office`, then `paseo plugin install git:Peter1466/ai-office`.
 
+## 0.5.0
+
+- **In the sidebar:** an AI Office row with the number of things that need you. It opens the office full screen, as does **Open AI Office** in the Command Center.
+- **Other agents** that Paseo runs, such as OpenCode or Copilot, get a desk. You see whether they work, wait for you or stopped with an error, and you answer them in their chat.
+- **Ask it to fix:** for failing checks or merge conflicts, one click asks the idle Claude chat that opened the pull request.
+- **Alerts switch:** turn notifications on or off in the office, without editing the settings file.
+
 ## 0.4.0
 
 - **Codex agents work in the office too,** next to your Claude ones, from Paseo or a terminal. They wear a black hoodie. You see their step, files, checks, pull requests and team.
 - **Codex needs you:** questions, replies and approvals held by Paseo show in the list, and you answer them in the chat. For an approval outside Paseo the office can only say the chat may be waiting.
-- Not for Codex yet: answering from the office, **Ask it to check**, and the team workflow.
+- Not for Codex yet: answering from the office, **Ask it to check**, the team workflow, and Windows.
+- **Windows:** the files and checks of Claude chats now show, since Windows paths are read correctly. Every change is tested on macOS and Windows too.
+- **Fixed:** an office that opens out of sight kept reading the logs.
+
+## 0.3.2
+
+**Much lighter on the battery**
+
+- **Another app in front:** the office slows to one picture a second and reads the logs every 5 seconds, not every second. It wakes at once when you come back.
+- **Office not on screen:** nothing is drawn and nothing is read.
+- **Office in front of you:** the pulsing dot on names no longer makes the whole window redraw at full speed. While everyone sits at their desk, the office draws a quarter fewer pictures and about half the shadows.
 
 ## 0.3.1
 

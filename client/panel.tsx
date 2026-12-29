@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { View } from "react-native";
 import { answerRpc, askCheckRpc, askFixRpc, dismissRpc, officeRpc, setAlertsRpc, summaryRpc } from "../shared/office";
 import { page } from "./page";
+import { isWindowBehind, watchWindow } from "./web";
 
 export function OfficePanel({ params, theme, navigation }: PluginAgentPanelProps) {
   return <OfficeView agentId={params.agentId} theme={theme} navigation={navigation} />;
@@ -19,6 +20,8 @@ function OfficeView({ agentId, theme, navigation }: { agentId: string } & Pick<P
   const frame = useRef<HtmlFrameHandle>(null);
   const [session, setSession] = useState("");
   const [isReady, setIsReady] = useState(false);
+  const [isSeen, setIsSeen] = useState(true);
+  const [isBehind, setIsBehind] = useState(isWindowBehind);
   const readOffice = useRpc(officeRpc);
   const readSummary = useRpc(summaryRpc);
   const sendAnswer = useRpc(answerRpc);
@@ -28,12 +31,19 @@ function OfficeView({ agentId, theme, navigation }: { agentId: string } & Pick<P
   const sendAlerts = useRpc(setAlertsRpc);
   // What is on its way, so one click is never sent twice
   const sending = useRef(new Set<string>());
-  const { data, error } = useQuery({
+  const { data, error, refetch } = useQuery({
     queryKey: ["office", agentId, session],
-    queryFn: () => readOffice({ agentId, session, isPanel: true }),
-    refetchInterval: 1000,
+    queryFn: () => readOffice({ agentId: agentId, session, isPanel: true }),
+    // Nothing is read for a view nobody sees, and less while another app is in front
+    refetchInterval: !isSeen ? false : isBehind ? 5000 : 1000,
     retry: false,
   });
+
+  // The focus moves in and out of the page's frame first, so the window is asked a moment later
+  const checkWindow = () => { setTimeout(() => setIsBehind(isWindowBehind()), 50); };
+  useEffect(() => watchWindow(checkWindow), []);
+  useEffect(() => { if (isReady) frame.current?.postMessage({ isBehind }); }, [isBehind, isReady]);
+  useEffect(() => { if (isReady && isSeen && !isBehind) void refetch(); }, [isBehind, isReady, isSeen, refetch]);
 
   useEffect(() => {
     if (!isReady) return;
@@ -117,6 +127,8 @@ function OfficeView({ agentId, theme, navigation }: { agentId: string } & Pick<P
         onMessage={(message) => {
           if (typeof message !== "object" || message === null) return;
           if ("ready" in message) setIsReady(true);
+          if ("isSeen" in message) setIsSeen(message.isSeen === true);
+          if ("isFocused" in message) checkWindow();
           if ("session" in message && typeof message.session === "string") setSession(message.session);
           if ("open" in message && typeof message.open === "string") openChat(message.open);
           if ("url" in message && typeof message.url === "string") openPr(message.url);

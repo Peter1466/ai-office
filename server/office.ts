@@ -59,14 +59,29 @@ function modelName(id = '', isShort = false) {
   return family && [family[0].toUpperCase() + family.slice(1), !isShort && version].filter(Boolean).join(' ')
 }
 
-const isShown = s => isShownName(s.name)
+// A Codex chat was named after its folder before it had a title, and a "show" setting may still say the folder
+const isShown = s => isShownName(s.name) || (s.tool === 'codex' && !!s.cwd && isShownName(base(s.cwd)))
 const nick = name => { const n = String(name ?? '').trim(); return mask(nicknameOf(n) || n) || 'Untitled session' }
 
-// Both tools' open chats, oldest first; a Codex one is busy while its log has an unfinished turn
-function liveSessions() {
-  const codex = codexSessions().map(s => ({ ...s, status: follow(s.file, false).isBusy ? 'busy' : 'idle' }))
-  return [...claudeSessions(), ...codex].sort((a, b) => (a.startedAt || 0) - (b.startedAt || 0))
+let hasWarnedCodex = false
+function warnCodex(error) {
+  if (!hasWarnedCodex) console.warn(`AI Office: a Codex chat could not be read and is left out. ${mask(error?.message || error)}`)
+  hasWarnedCodex = true
 }
+// Nothing of Codex's may empty the office, and one bad log may not hide the other chats
+function codexChats(records) {
+  try {
+    return codexSessions().flatMap(s => {
+      try {
+        const t = follow(s.file, false).dropTurnBefore(s.lockedAt)
+        // Paseo's title is the one the person sees on a chat it holds
+        return [{ ...s, name: records.get(s.sessionId)?.title || s.name, status: t.isBusy ? 'busy' : 'idle' }]
+      } catch (error) { warnCodex(error); return [] }
+    })
+  } catch (error) { warnCodex(error); return [] }
+}
+// Both tools' open chats, oldest first; a Codex one is busy while its log has an unfinished turn
+const liveSessions = (records = new Map()) => [...claudeSessions(), ...codexChats(records)].sort((a, b) => (a.startedAt || 0) - (b.startedAt || 0))
 const logOf = s => s.tool === 'codex' ? s.file : sessionFile(s.sessionId)
 const crewFiles = s => (s.crew || []).map(c => c.jsonl)
 // Codex marks no teammate as finished, so its log says when its turn ended
@@ -96,7 +111,7 @@ function leadOf(s, file, number) {
     : s.status === 'busy' ? (now ? 'working' : 'thinking') : 'idle'
   return person(t, {
     id: s.sessionId, session: s.sessionId, lead: true, tool: s.tool || 'claude', name: ['Lead' + number, modelName(t.model)].filter(Boolean).join(' · '), role: 'Team lead',
-    task: nick(s.name), status, startedAt: s.startedAt || t.born || 0, project: s.cwd ? base(s.cwd) : '',
+    task: nick(s.name), status, startedAt: s.startedAt || t.born || 0, project: s.cwd ? mask(base(s.cwd)) : '',
     isShellRunning: isShell && !isShellOver, isShellOver,
   })
 }
@@ -231,9 +246,9 @@ const teamTallies = (s, file) => {
 
 // The reading, and whether the first pass over the logs or GitHub is still under way
 function readOffice(want, isCounting = false) {
-  const live = liveSessions(), sessions = live.filter(isShown), now = Date.now()
+  const records = paseoRecords(), live = liveSessions(records), sessions = live.filter(isShown), now = Date.now()
   const chosen = want === 'all' ? sessions : sessions.filter(s => s.sessionId === want)
-  const records = paseoRecords(), people = [], needs = [], asking = new Set()
+  const people = [], needs = [], asking = new Set()
   // Remembered before the dismissed ones go, so a job does not bring a dismissed question back
   const unanswered = found => { found.forEach(n => asking.add(n.person)); return found.filter(n => !isDismissed(n)) }
   let isScanning = false
@@ -257,7 +272,8 @@ function readOffice(want, isCounting = false) {
       // An old reply raises no sign and keeps nobody at a desk
       const fresh = asked.filter(n => !n.isOld)
       for (const p of mine) {
-        const tally = fileOf(p)
+        // Nothing that is counted comes from a whole log, so a count reads none
+        const tally = !isCounting && fileOf(p)
         p.agentId = record?.id || ''
         p.tool = s.tool || 'claude'
         // Codex never logs that it waits for an approval, so outside Paseo an unanswered request for one is only a hint
@@ -279,7 +295,7 @@ function readOffice(want, isCounting = false) {
       const cost = record?.sessionMetrics?.find(m => m.label === 'Cost')?.value
       if (cost) mine[0].cost = String(cost)
       // Its files are read in the background, for the pull requests it opened
-      isScanning ||= !openedBy(s.sessionId, file, crewFiles(s)).isRead
+      isScanning ||= !isCounting && !openedBy(s.sessionId, file, crewFiles(s)).isRead
       people.push(...mine); needs.push(...asked.map(n => ({ ...n, isOther: false })))
     } catch { /* one unreadable session must not empty the office */ }
   }
@@ -325,10 +341,13 @@ function readOffice(want, isCounting = false) {
     // Somebody waiting on the person is shown as that and nothing else, with the question as the step
     people: [...people.filter(p => !gone.has(p)), ...seated].map(({ t, isShellOver, ...p }) => {
       const need = p.blocker?.kind === 'you' && needs.find(n => n.person === p.id)
-      return need ? { ...p, status: 'waiting', now: p.now || { kind: 'ask', text: need.text, at: need.at } } : p
+      if (!need) return p
+      // Codex logs the wrapper of a step, which says nothing while the person is asked
+      const asking = { kind: 'ask', text: need.text, at: need.at }
+      return { ...p, status: 'waiting', now: p.tool === 'codex' ? { ...p.now, ...asking } : p.now || asking }
     }),
-    sessions: [...sessions.map(s => ({ id: s.sessionId, name: nick(s.name), project: s.cwd ? base(s.cwd) : '', status: s.status })),
-      ...listed.map(o => ({ id: OTHER + o.agent.id, name: o.task, project: o.agent.cwd ? base(o.agent.cwd) : '' })),
+    sessions: [...sessions.map(s => ({ id: s.sessionId, name: nick(s.name), project: s.cwd ? mask(base(s.cwd)) : '', status: s.status })),
+      ...listed.map(o => ({ id: OTHER + o.agent.id, name: o.task, project: o.agent.cwd ? mask(base(o.agent.cwd)) : '' })),
       // Until Paseo has answered, the chat asked for must not read as ended
       ...(!roster && want.startsWith(OTHER) ? [{ id: want, name: 'Chat', project: '' }] : [])],
   }

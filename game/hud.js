@@ -24,7 +24,8 @@ function says(p) {
   if (p.status === 'working') return p.now?.text || 'Working'
   if (p.status === 'waiting') return p.now?.text || 'Waiting for your answer'
   if (p.status === 'thinking') return p.lastAction ? 'Just did: ' + p.lastAction.text : 'Reading the brief'
-  return p.status === 'done' ? 'Report handed in' : 'Ready for the next task'
+  if (p.status === 'done') return 'Report handed in'
+  return p.lastAction?.kind === 'error' ? p.lastAction.text : 'Ready for the next task'
 }
 const JOBS = { 'qa-tester': 'QA', 'Team lead': 'lead' }
 const jobOf = role => JOBS[role] || role.replace(/^.*:/, '').replace(/-/g, ' ')

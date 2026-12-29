@@ -6,6 +6,7 @@ import path from 'node:path'
 import os from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { isAlive, readJson } from './claude.ts'
+import { clip, mask } from './text.ts'
 
 export const CODEX = process.env.CODEX_HOME || path.join(os.homedir(), '.codex')
 const LOCKS = path.join(CODEX, 'thread-writer-locks')
@@ -32,6 +33,8 @@ function askOwners(ids) {
     asked.isBusy = false
     // lsof exits 1 when nothing is open, which is an answer; without the program there is none
     isWithoutLsof = error?.code === 'ENOENT'
+    // A stopped lsof listed only part of the holders, or none
+    if (error?.killed || error?.signal) return
     const found = new Map()
     let pid = 0
     for (const line of String(out || '').split('\n')) {
@@ -75,7 +78,7 @@ function readMeta(file) {
     const { cwd, source, thread_source, timestamp, session_id } = first.payload || {}
     const spawned = source?.subagent?.thread_spawn
     const meta = {
-      cwd, startedAt: Date.parse(timestamp) || 0, isOwnThread: (!thread_source || thread_source === 'user') && !source?.subagent,
+      cwd: typeof cwd === 'string' ? cwd : '', startedAt: Date.parse(timestamp) || 0, isOwnThread: (!thread_source || thread_source === 'user') && !source?.subagent,
       // A teammate names the chat it works for; reviewers Codex starts by itself have no such name and stay hidden
       lead: spawned ? session_id || spawned.parent_thread_id : '',
       teammate: spawned && { agentType: spawned.agent_role || 'agent', name: spawned.agent_nickname, description: path.basename(spawned.agent_path || '').replace(/_/g, ' ') },
@@ -83,6 +86,29 @@ function readMeta(file) {
     metas.set(file, meta)
     return meta
   } finally { fs.closeSync(fd) }
+}
+
+// What the person first typed names a chat nothing else does; injected instructions are not logged as their messages
+const prompts = new Map()
+function firstPromptOf(file) {
+  if (prompts.has(file)) return prompts.get(file)
+  const head = Buffer.alloc(FIRST_LINE_MOST)
+  let got = 0
+  try {
+    const fd = fs.openSync(file, 'r')
+    try { got = fs.readSync(fd, head, 0, head.length, 0) } finally { fs.closeSync(fd) }
+  } catch { return '' }
+  for (const line of head.toString('utf8', 0, got).split('\n')) {
+    if (!line.includes('"UserMessage"')) continue
+    try {
+      const item = JSON.parse(line).payload.item
+      const said = item.type === 'UserMessage' && textOf(item.content).split('\n').map(l => l.trim()).find(l => l && !l.startsWith('<'))
+      if (said) { prompts.set(file, clip(mask(said), 60)); return prompts.get(file) }
+    } catch { /* half written */ }
+  }
+  // Past this much of a log there is no first message left to find
+  if (got === head.length) prompts.set(file, '')
+  return ''
 }
 
 // Codex names a chat after a while, in an index it appends to
@@ -109,19 +135,23 @@ function openThreads() {
   if (ids.length) askOwners(ids)
   return ids.flatMap(id => {
     try {
-      const pid = owners.get(id), file = findLog(id)
-      if (!file || (!isWithoutLsof && !(pid && isAlive(pid)))) return []
+      const pid = owners.get(id)
+      if (!isWithoutLsof && !(pid && isAlive(pid))) return []
+      const file = findLog(id)
+      if (!file) return []
       const stat = fs.statSync(file)
       if (isWithoutLsof && Date.now() - stat.mtimeMs > RECENTLY_WRITTEN) return []
-      return [{ id, pid, file, stat, meta: readMeta(file) }]
+      return [{ id, pid, file, stat, meta: readMeta(file), lockedAt: fs.statSync(path.join(LOCKS, id + '.lock')).mtimeMs }]
     } catch { return [] }
   })
 }
 
 export function liveSessions() {
+  // Without lsof nothing tells an open chat from a closed one, so Windows lists none
+  if (process.platform === 'win32') return []
   const threads = openThreads()
-  return threads.filter(t => t.meta.isOwnThread).map(({ id, pid, file, meta }) => ({
-    tool: 'codex', sessionId: id, pid, file, cwd: meta.cwd, startedAt: meta.startedAt, name: titleOf(id) || path.basename(meta.cwd || '') || 'Codex chat',
+  return threads.filter(t => t.meta.isOwnThread).map(({ id, pid, file, meta, lockedAt }) => ({
+    tool: 'codex', sessionId: id, pid, file, lockedAt, cwd: meta.cwd, startedAt: meta.startedAt, name: titleOf(id) || firstPromptOf(file) || path.basename(meta.cwd || '') || 'Codex chat',
     crew: threads.filter(t => t.meta.lead === id).sort((a, b) => a.meta.startedAt - b.meta.startedAt).map(t => ({ jsonl: t.file, meta: t.meta.teammate, stat: t.stat })),
   }))
 }
@@ -132,7 +162,10 @@ const commandOf = command => !Array.isArray(command) ? String(command ?? '') : c
 const textOf = content => Array.isArray(content) ? content.map(b => b?.text || '').join('\n') : ''
 // The command a call wants to run outside the sandbox, or nothing when it does not ask
 function readEscalation(text) {
-  if (!/require_escalated/.test(text)) return null
+  // A script that only patches runs no command, whatever its patch text says
+  if (/\bapply_patch\b/.test(text) && !/\bexec_command\b/.test(text)) return null
+  // Quotes escaped inside a script's own string are a patch's text, not the call's setting
+  if (!/sandbox_permissions["']?\s*:\s*["']require_escalated["']/.test(text)) return null
   const quoted = /"?\b(?:cmd|command)"?\s*:\s*("(?:\\.|[^"\\])*")/.exec(text)?.[1]
   try { return { command: JSON.parse(quoted) } } catch { return { command: '' } }
 }
@@ -148,7 +181,21 @@ export function createReader() {
   const questions = new Set()
   // Every turn this can read ends items; one that ended without any, or a line of an unknown kind, is another format
   let hasItem = false, isStrange = false
+  // Read from the middle of a log, the start of the turn may be in the part left out
+  let isTurnUnseen = false
   function toRows(row) {
+    const isItem = row.type === 'response_item' || (row.type === 'event_msg' && row.payload?.type === 'item_completed')
+    if (['task_started', 'task_complete', 'turn_aborted'].includes(row.payload?.type) && row.type === 'event_msg') {
+      const wasUnseen = isTurnUnseen
+      isTurnUnseen = false
+      // Its items were not seen, so this end says nothing about the format
+      if (wasUnseen && row.payload.type !== 'task_started') return [{ type: 'system', subtype: 'turn_duration', timestamp: row.timestamp }]
+    }
+    if (!isTurnUnseen || !isItem) return toEvents(row)
+    isTurnUnseen = false
+    return [{ type: 'system', subtype: 'turn_start', timestamp: row.timestamp }, ...toEvents(row)]
+  }
+  function toEvents(row) {
     if (!KNOWN_LINES.has(row.type)) isStrange = true
     const p = row.payload || {}, timestamp = row.timestamp
     const said = (content, extra = {}) => ({ type: 'assistant', timestamp, cwd: folder, message: { model, content, ...extra } })
@@ -170,7 +217,7 @@ export function createReader() {
         return [said([{ type: 'tool_use', id: p.call_id, name: 'AskUserQuestion', input: parse(p.arguments) }])]
       }
       if (p.type === 'custom_tool_call' || p.type === 'function_call') {
-        const escalation = isAskingPerson && readEscalation(String(p.input ?? p.arguments ?? ''))
+        const escalation = isAskingPerson && p.name !== 'apply_patch' && readEscalation(String(p.input ?? p.arguments ?? ''))
         const step = STEPS[p.name] || { name: 'Bash', kind: 'terminal', text: p.name === 'exec' ? 'Running a script' : 'Running a command' }
         return [{ type: 'step-started', timestamp, id: p.call_id, ...step, ...(escalation && { isEscalated: true, command: escalation.command }) }]
       }
@@ -207,5 +254,6 @@ export function createReader() {
     return []
   }
   toRows.isUnreadable = () => isStrange && !hasItem
+  toRows.startMidway = () => { isTurnUnseen = true }
   return toRows
 }

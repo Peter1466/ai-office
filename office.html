@@ -13,7 +13,7 @@ button,select{font:inherit;color:inherit}
 .tag{position:absolute;left:0;top:0;pointer-events:auto;cursor:pointer;border:0;text-align:left;background:var(--card);border-radius:10px;padding:3px 10px;width:max-content;max-width:200px;box-shadow:0 3px 10px #1f2d2c33}
 .tag b{display:flex;align-items:center;gap:6px;font-size:12.5px}
 .tag b:before,.chip:before,#card em:before{content:"";width:8px;height:8px;border-radius:50%;background:var(--s);flex:none}
-[data-status=thinking] b:before,.tag[data-status=waiting] b:before{animation:pulse 1s infinite alternate}
+.beat [data-status=thinking] b:before,.beat .tag[data-status=waiting] b:before{opacity:.35}
 .tag[data-status=waiting]{background:#b3341f;color:#fff}.tag[data-status=waiting] b:before{background:#fff}
 .tag:hover{z-index:999999!important}
 .tag.tiny:not(:hover,:focus-visible){padding:5px}.tag.tiny:not(:hover,:focus-visible) b{font-size:0;gap:0}.tag.tiny:not(:hover,:focus-visible) b:before{width:10px;height:10px}.tag.tiny:not(:hover,:focus-visible) small{display:none}
@@ -88,7 +88,7 @@ button.item{cursor:pointer}button.item:hover{background:#f7f0e0}button.item:focu
 #bottom{position:fixed;left:12px;right:12px;bottom:12px;display:flex;gap:12px;align-items:end;justify-content:end;pointer-events:none;z-index:1}
 #hint{padding:6px 13px;border-radius:9px;background:var(--accent);color:#fff6e4;font-size:12px}
 .carded #hint{display:none}
-@keyframes pulse{to{opacity:.25}}@keyframes slide{from{opacity:0;transform:translateY(10px)}}
+@keyframes slide{from{opacity:0;transform:translateY(10px)}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important}}
 /* Each line of somebody's words reads in its own direction */
 .what,.ctx,.choices,.top .task,.top .doing,#list div,#list span,.tag b,.tag small,#card h2,#card ol li span,#items pre{unicode-bidi:plaintext}

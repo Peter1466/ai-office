@@ -45,7 +45,7 @@ export function paintScreen(scr, p, t, isStill) {
       c.font = `600 34px ${SANS}`; wrap(c, UNREADABLE, w - 80, 4).forEach((l, i, all) => text(l, w / 2, h / 2 + (i - (all.length - 1) / 2) * 46, '#f2f7f5', `600 34px ${SANS}`, w - 40)); scr.t.needsUpdate = true; return
     }
     text(s === 'done' ? '✓' : new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false }), w / 2, h / 2 - 22, s === 'done' ? '#7be39b' : '#f2f7f5', `700 96px ${SANS}`, w)
-    text(p.isShellRunning ? 'Background command still running' : s === 'done' ? 'Report handed in' : 'Ready for the next task', w / 2, h / 2 + 64, '#b9d2d2', `500 28px ${SANS}`, w - 40); scr.t.needsUpdate = true; return
+    text(p.isShellRunning ? 'Background command still running' : s === 'done' ? 'Report handed in' : act?.kind === 'error' ? act.text : 'Ready for the next task', w / 2, h / 2 + 64, '#b9d2d2', `500 28px ${SANS}`, w - 40); scr.t.needsUpdate = true; return
   }
   if (s === 'waiting') {
     fill('#a83826', 0, 0, w, h); text('Needs your answer', 32, 56, '#ffe3d6', `700 30px ${SANS}`)
