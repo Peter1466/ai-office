@@ -58,13 +58,15 @@ Without settings, every running Claude Code session shows. To change that, creat
 {
   "show": ["my project"],
   "nicknames": { "my very long session name": "Website" },
-  "cannotMerge": ["my-company/app"]
+  "cannotMerge": ["my-company/app"],
+  "workflow": true
 }
 ```
 
 - `show`: only sessions whose name contains one of these. Questions from the others are still listed under "Other chats".
 - `nicknames`: a shorter name for a session.
 - `cannotMerge`: repos where someone else merges, so an approved PR there isn't shown as your move.
+- `workflow`: give every new Claude chat you start in Paseo the team workflow below. Off unless you turn it on.
 - `standingTeams`: ids of sessions whose team keeps its desks between tasks. An id is the file name of the session in `~/.claude/projects`, without `.jsonl`.
 
 ## Privacy
@@ -72,6 +74,23 @@ Without settings, every running Claude Code session shows. To change that, creat
 - It only reads your Claude Code and Paseo files, and never changes them. It keeps one small file of its own, `~/.cache/agent-office/pulls.json`, with pull request titles and links.
 - It tries to hide passwords and keys in the text it shows, but no filter catches everything. Be careful when you share your screen.
 - The only thing it contacts is GitHub, through your own `gh` login, to read pull requests.
+
+## The team workflow
+
+With `"workflow": true`, every new Claude chat in Paseo, in any project, works like this: it first picks a size.
+
+| Size | What happens |
+|---|---|
+| Small | Claude does it and runs it once |
+| Medium | Claude builds it in a git worktree; a fresh agent reviews it |
+| Large | Claude leads a team you can watch in the office: architect, builder, designer, tester, two reviewers |
+
+Before building, it checks that the work isn't already done or declined and writes down what "done" means. After building, it proves that on the final version.
+
+- A project's own rules win over it.
+- Medium and large tasks use more tokens, because more than one agent works on them.
+- Chats that are already open don't change, and a chat keeps what it started with.
+- To change the steps, copy [WORKFLOW.md](WORKFLOW.md) to `~/.config/agent-office/WORKFLOW.md` and edit it.
 
 ## Work on it with Claude
 
@@ -85,7 +104,7 @@ paseo plugin remove agent-office   # only if it is already installed
 paseo plugin install "$PWD"
 ```
 
-Then open the folder in Claude Code and type `/team <what you want>`. After a change, `npm run typecheck` and `paseo plugin reload agent-office` show it in Paseo. The repo has its own team of agents (architect, builder, designer, tester and two reviewers) in `.claude/`, so there is nothing else to install. See [CLAUDE.md](CLAUDE.md) for the rules, and [the workflow](.claude/skills/team/SKILL.md) to use the same team in your other projects.
+Then open the folder in Claude Code and type `/team <what you want>`. After a change, `npm run typecheck` and `paseo plugin reload agent-office` show it in Paseo. The repo has its own team of agents (architect, builder, designer, tester and two reviewers) in `.claude/`, so there is nothing else to install. See [CLAUDE.md](CLAUDE.md) for the rules, and copy `.claude/agents` and `.claude/skills/team` to use the same team in your other projects.
 
 ## Update or remove
 

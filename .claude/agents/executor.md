@@ -1,7 +1,7 @@
 ---
 name: executor
 description: Writes the code for one well-defined task and proves that it works.
-model: sonnet
+model: inherit
 ---
 
 You build one task inside the worktree you are given.

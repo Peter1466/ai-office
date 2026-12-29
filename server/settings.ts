@@ -5,19 +5,19 @@ import path from 'node:path'
 import os from 'node:os'
 import { z } from 'zod'
 
-const FILE = process.env.AGENT_OFFICE_SETTINGS || path.join(os.homedir(), '.config', 'agent-office', 'settings.json')
+export const SETTINGS_FILE = process.env.AGENT_OFFICE_SETTINGS || path.join(os.homedir(), '.config', 'agent-office', 'settings.json')
 const words = z.array(z.string()).default([])
-const schema = z.object({ show: words, nicknames: z.record(z.string(), z.string()).default({}), standingTeams: words, cannotMerge: words })
+const schema = z.object({ show: words, nicknames: z.record(z.string(), z.string()).default({}), standingTeams: words, cannotMerge: words, workflow: z.boolean().default(false) })
 const DEFAULTS = schema.parse({})
 
 let known = { stamp: '', values: DEFAULTS }
 // Parsed again only when the file changes, so an edit shows on the next reading; a broken file means the defaults
 export function settings() {
   let stamp = ''
-  try { const { mtimeMs, size } = fs.statSync(FILE); stamp = `${mtimeMs}:${size}` } catch { return DEFAULTS }
+  try { const { mtimeMs, size } = fs.statSync(SETTINGS_FILE); stamp = `${mtimeMs}:${size}` } catch { return DEFAULTS }
   if (stamp !== known.stamp) {
     let values = DEFAULTS
-    try { values = schema.parse(JSON.parse(fs.readFileSync(FILE, 'utf8'))) } catch { /* broken or being written */ }
+    try { values = schema.parse(JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8'))) } catch { /* broken or being written */ }
     known = { stamp, values }
   }
   return known.values

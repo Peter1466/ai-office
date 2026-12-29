@@ -564,3 +564,16 @@ test('joined updates and aliased deletes are writes', () => {
     assert.equal(databaseOf(`mysql -h ${PROD} -e "${sql}"`).isWrite, true, sql)
   assert.equal(databaseOf(`mysql -h ${PROD} -e "select a.* from a join b on a.id = b.id"`).isWrite, false)
 })
+
+test('the workflow goes to new Claude chats only when it is turned on, and keeps their own prompt', async () => {
+  const { addWorkflow } = await load('workflow.ts')
+  const chat = { provider: 'claude', systemPrompt: 'Be brief.' }, own = path.join(path.dirname(process.env.AGENT_OFFICE_SETTINGS), 'WORKFLOW.md')
+  try {
+    for (const off of [undefined, {}, { workflow: false }]) { configure(off); assert.equal(addWorkflow(chat), chat) }
+    configure({ workflow: true })
+    assert.match(addWorkflow(chat).systemPrompt, /^Be brief\.\n\n[^]*Make a worktree/)
+    assert.equal(addWorkflow({ provider: 'codex' }).systemPrompt, undefined)
+    write(own, 'My own steps.')
+    assert.equal(addWorkflow(chat).systemPrompt, 'Be brief.\n\nMy own steps.')
+  } finally { fs.rmSync(own, { force: true }); configure(BASE) }
+})

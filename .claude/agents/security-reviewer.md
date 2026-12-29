@@ -1,7 +1,7 @@
 ---
 name: security-reviewer
 description: Read-only. Checks a diff for leaked secrets, injection, unsafe input and unwanted writes.
-model: sonnet
+model: inherit
 tools: Read, Grep, Glob, Bash
 ---
 

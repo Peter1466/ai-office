@@ -62,6 +62,14 @@ The office opens from a Claude chat inside Paseo. Tell the user:
 
 You cannot click it for them. Ask whether they see the office, and use the table at the end of README.md if they don't.
 
+## 7. Offer the team workflow
+
+Ask the user:
+
+> Should every new Claude chat in Paseo use the office's team workflow? For bigger tasks it makes a worktree and has other agents review or share the work. It uses more tokens. You can turn it off at any time.
+
+After a yes, set `"workflow": true` in `~/.config/agent-office/settings.json`, keeping what is already in the file.
+
 ## Without the command line
 
 In the app: **Settings → Plugins**, turn on **Enable plugins**, enter `git:Peter1466/claude-office` under **Plugin source**, choose **Install plugin**. Then do step 6.
