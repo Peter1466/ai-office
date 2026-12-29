@@ -15,20 +15,36 @@ const SECRETS = [
   named(String.raw`(?:pass(?:word|wd)?|pwd|token|secret|api[_-]?key)(?:\\*["'])?\s*[:=]\s*`, 'gi'),
   named(String.raw`\b[A-Z][A-Z0-9_]*_(?:KEY|TOKEN|SECRET|PASSWORD|PWD)S?(?:\\*["'])?\s*[:=]\s*`, 'g'),
   named(String.raw`(?:secret[_-]?access[_-]?key|access[_-]?key(?:[_-]?id)?|private[_-]?key|secret[_-]?key)(?:\\*["'])?\s*[:=]\s*`, 'gi'),
-  named(String.raw`--(?:password|token|secret|api[_-]?key|access[_-]?key|secret[_-]?key|private[_-]?key)(?:=|[ \t]+)(?!-)`, 'gi'),
+  named(String.raw`--(?:[\w-]{0,40}-)?(?:password|token|secret|api[_-]?key|access[_-]?key|secret[_-]?key|private[_-]?key)(?:=|[ \t]+)(?!-)`, 'gi'),
   [/(\bcurl\b[^\n]*?\s(?:-u|--user)[ =]*)(?:(["'])([^"'\n:]*:)[^"'\n]*\2|([^\s"':]+:)[^\s"']+)/g, (_, head, quote, quoted, bare) => head + (quote ? `${quote}${quoted}•••${quote}` : `${bare}•••`)],
   [/(X-Amz-(?:Signature|Security-Token|Credential)=)[^&\s"']+/gi, '$1•••'],
   named(String.raw`\bmysql\w*\b[^\n]*?\s-p(?=\S)`, 'g'),
   named(String.raw`\bidentified\s+by\s+`, 'gi'),
   [/(\bbearer\s+)[\w.~+/=-]{16,}/gi, '$1•••'],
-  [/(:\/\/[^\s:@/]+:)[^\s@/]+(?=@)/g, '$1•••'],
+  [/(:\/\/[^\s:@/]*:)[^\s@/]+(?=@)/g, '$1•••'],
+  // The same with a slash or @ in the password, which must be short to stay fast
+  [/(:\/\/[^\s:@/]+:)[^\s"'?#]{1,200}(?=@)/g, '$1•••'],
   [/(https?:\/\/)[^\s/@:"']{8,}(?=@)/g, '$1•••'],
+  // A Go data source name, which has no scheme; in quotes its password may hold spaces
+  [/(["'])([\w.-]{1,64}:)[^"'\n]{1,200}(?=@(?:tcp6?|udp|unix)\()/g, '$1$2•••'],
+  [/(^|[\s"'=(])([\w.-]{1,64}:)[^\s"']{1,200}(?=@(?:tcp6?|udp|unix)\()/g, '$1$2•••'],
   [/(hooks\.slack\.com\/services\/)[\w/]+/g, '$1•••'],
-  [/\b(gh[pousr]_|github_pat_|xox[abposr]-|xapp-|sk-)[A-Za-z0-9_-]{16,}/g, '$1•••'],
+  [/\b(gh[pousr]_|github_pat_|glpat-|npm_|xox[abposr]-|xapp-|sk-|[rs]k_live_|AIza)[A-Za-z0-9_-]{16,}/g, '$1•••'],
   [/\b(AKIA|ASIA)[A-Z0-9]{12,}/g, '$1•••'],
   [/\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}/g, '•••'],
 ]
 export const mask = text => SECRETS.reduce((s, [re, to]) => s.replace(re, to), String(text ?? ''))
+
+// Markdown as plain words: the marks go, and a table row reads as a short list
+export const plainWords = text => String(text ?? '')
+  .replace(/^[ \t]*(```|~~~)[^\n]*$/gm, '')
+  .replace(/^(?=[^\n]*-{2})(?=[^\n]*\|)[ \t|:-]+$/gm, '')
+  .replace(/^[ \t]*\|(.*?)\|?[ \t]*$/gm, (_, row) => row.split('|').map(c => c.trim()).filter(Boolean).join(', '))
+  .replace(/^[ \t]*(#{1,6}|>)[ \t]+/gm, '')
+  .replace(/!?\[([^\]\n]*)\]\([^)\s]*\)/g, '$1')
+  .replace(/(?<![\w/*])\*\*(?=\S)([^\n]*?\S)\*\*(?![\w/*])/g, '$1')
+  .replace(/(?<![\w/*])\*(?=[^\s*])([^*\n]*?[^\s*])\*(?![\w/*])/g, '$1')
+  .replace(/`+([^`\n]+)`+/g, '$1')
 
 export const screenLines = (text, max, fromEnd) => {
   const all = mask(text).slice(fromEnd ? -8000 : 0, fromEnd ? undefined : 8000).replace(/\x1b\[[0-9;]*m/g, '').replace(/\t/g, '  ').split('\n').filter(l => l.trim())

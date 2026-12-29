@@ -27,8 +27,9 @@ Add a repository secret `PRIVATE_NAMES`: one name per line (company, people, int
 
 A pull request that changes a file listed under `files` in `package.json` needs a higher `version` and a `## x.y.z` section in `CHANGELOG.md`. If users will not notice the change, add the label `no-release`.
 
+After a merge, the same checks run on `main`. When they pass and the version is new, the `release` job publishes `v<version>` on GitHub with that CHANGELOG.md section as its text. A merge that keeps the version publishes nothing.
+
 ## Upkeep
 
 - The Paseo version used by `load` is pinned in `.github/paseo/`. To move it, change the version there and run `npm install --package-lock-only --ignore-scripts`.
-- `scripts/boot.mjs` lets one known warning pass (NaN radius from `game/christmas.js`). Remove that allowance once the warning is fixed.
 - A pull request runs its own copy of the workflow and scripts, so read changes to `.github/` and `scripts/` with care.

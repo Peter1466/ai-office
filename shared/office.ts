@@ -16,19 +16,32 @@ const blocker = z.object({ kind: z.enum(["you", "agent", "stuck"]), text: z.stri
 const need = z.object({
   id: z.string(), person: z.string(), agentId: z.string(), who: z.string(), session: z.string(),
   kind: z.enum(["question", "plan", "permission", "reply"]),
-  text: z.string(), context: z.string(), options: z.array(z.string()), at: z.number(), isOther: z.boolean().default(false),
+  text: z.string(), context: z.string(), options: z.array(z.string()), at: z.number(),
+  descriptions: z.array(z.string()).default([]),
+  // What the panel may send: one of the options, a short text, or nothing, which leaves only opening the chat
+  answer: z.enum(["options", "text", "none"]).default("none"), isOther: z.boolean().default(false),
 });
 
+// Whether a check (test, build, lint) ran after the last edit; a fact from the log, never a judgement
+const proof = z.object({ state: z.enum(["passed", "failed", "stale", "none", "unknown"]), command: z.string(), checkedAt: z.number(), editedAt: z.number() });
+const file = z.object({ path: z.string(), at: z.number(), via: z.enum(["edit", "shell"]) });
+// Tokens held in the conversation now, and at the last time it was compacted
+const context = z.object({ used: z.number(), compactions: z.number(), tokensBeforeCompaction: z.number().optional() });
+
 const warning = z.object({
-  id: z.string(), kind: z.enum(["same-file", "pr-exists", "prod-write", "stuck", "failing"]),
+  id: z.string(), kind: z.enum(["same-file", "prod-write", "stuck", "failing"]),
   text: z.string(), people: z.array(z.string()), url: z.string().optional(), at: z.number(),
 });
 
 export const officeRpc = defineRpc({
   name: "office.state",
-  input: z.object({ agentId: z.string(), session: z.string() }),
+  input: z.object({ agentId: z.string(), session: z.string(), isPanel: z.boolean().default(false) }),
   output: z.object({
     now: z.number(), selected: z.string(), left: z.number(),
+    // Leads who went home: no desk, still listed with their chat
+    home: z.array(z.object({ id: z.string(), name: z.string(), task: z.string(), agentId: z.string(), at: z.number(), last: z.string() })).default([]),
+    // Set when a newer version is published
+    update: z.object({ current: z.string(), latest: z.string() }).nullable().default(null),
     needs: z.array(need).default([]), warnings: z.array(warning).default([]),
     prs: z.array(z.object({
       number: z.number(), title: z.string(), url: z.string(),
@@ -39,6 +52,7 @@ export const officeRpc = defineRpc({
       next: z.string().optional(), turn: z.enum(["you", "agent", "reviewer", "ci", "nobody"]).optional(),
       reviewers: z.array(z.string()).optional(), updatedAt: z.number().optional(),
     })),
+    isHidden: z.boolean().default(false),
     sessions: z.array(z.object({ id: z.string(), name: z.string(), project: z.string() })),
     people: z.array(z.object({
       id: z.string(), lead: z.boolean(), name: z.string(), role: z.string(), task: z.string(),
@@ -48,6 +62,8 @@ export const officeRpc = defineRpc({
       agentId: z.string().default(""), blocker: blocker.nullable().default(null),
       tokens: z.object({ input: z.number(), cached: z.number(), output: z.number() }).optional(),
       cost: z.string().optional(), busyMs: z.number().optional(),
+      proof: proof.nullable().default(null), canAskCheck: z.boolean().default(false), context: context.nullable().default(null),
+      files: z.array(file).default([]), fileCount: z.number().default(0),
     })),
   }),
 });
@@ -57,4 +73,18 @@ export const summaryRpc = defineRpc({
   name: "office.summary",
   input: z.object({ session: z.string() }),
   output: z.object({ text: z.string() }),
+});
+
+// Answers a waiting question on the user's click; the server finds the real question again and never trusts the page's text
+export const answerRpc = defineRpc({
+  name: "office.answer",
+  input: z.object({ needId: z.string(), option: z.number().int().min(0).optional(), text: z.string().max(2000).optional() }),
+  output: z.object({ status: z.enum(["sent", "gone", "refused", "busy", "failed", "unsure"]) }),
+});
+
+// Asks an agent's chat, on the user's click, to run its checks and show the output; the words are fixed on the server
+export const askCheckRpc = defineRpc({
+  name: "office.ask_check",
+  input: z.object({ person: z.string() }),
+  output: z.object({ status: z.enum(["sent", "gone", "refused", "busy", "failed", "unsure"]) }),
 });

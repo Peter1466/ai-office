@@ -1,7 +1,7 @@
 // The text around the 3D view: name tags, the side card, the team list and the header.
 import * as THREE from 'three'
 import { fit } from './screen.js'
-import { $, set, office, workers, LABEL, ago, canChat, openChat, watched } from './state.js'
+import { $, set, office, workers, LABEL, ago, canChat, openChat, watched, send, sendOnce, statusOf, isTaken, SAID } from './state.js'
 import { camera, renderer, frameAll, focusOn } from './view.js'
 
 // The side card gets its own drawing at the sharpness of the display, not a stretched copy of the small one
@@ -23,11 +23,51 @@ function says(p) {
 const JOBS = { 'qa-tester': 'QA', 'Team lead': 'lead' }
 const jobOf = role => JOBS[role] || role.replace(/^.*:/, '').replace(/-/g, ' ')
 const since = ms => { const m = Math.max(1, Math.round(ms / 60000)); return m < 60 ? m + 'm' : Math.floor(m / 60) + 'h' }
+// Whether a check ran after the last edit, in words that only say what the log shows
+function proofLine(p, now) {
+  const proof = p.proof; if (!proof) return ''
+  if (proof.state === 'passed') { const m = Math.floor((now - proof.checkedAt) / 60000); return m < 1 ? 'Checked just now' : `Checked ${since(now - proof.checkedAt)} ago` }
+  return { failed: 'Check failed', stale: 'Edited since the last check', none: 'No check seen', unknown: "Can't tell if this was checked" }[proof.state]
+}
+// A failed check is only worth a sign once the agent has stopped
+const hasStoppedOnFailure = p => p.proof?.state === 'failed' && p.status !== 'working' && p.status !== 'thinking'
+function chatLine(c) {
+  if (!c) return ''
+  const times = c.compactions === 1 ? 'once' : `${c.compactions} times`
+  return `${count(c.used)} tokens in this chat${c.compactions ? `, compacted ${times}` : ''}`
+}
+const short = path => path.split('/').slice(-3).join('/')
+function fileRow(f) {
+  const li = document.createElement('li'), name = document.createElement('span'); name.textContent = short(f.path); li.title = f.path; li.append(name)
+  if (f.via === 'shell') { const how = document.createElement('small'); how.textContent = 'by a command'; li.append(how) }
+  return li
+}
+const FIRST = 5
+// Rebuilt only when the list changes, so the folded part stays as you left it
+function drawFiles(p) {
+  const box = $('#card .files'), files = p.files || [], total = Math.max(p.fileCount || 0, files.length), key = p.id + total + JSON.stringify(files.map(f => f.path))
+  box.hidden = !total; if (box.dataset.key === key) return
+  const isOpen = box.dataset.person === p.id && !!box.querySelector('details')?.open; box.dataset.key = key; box.dataset.person = p.id
+  const head = document.createElement('h3'), list = rows => { const ul = document.createElement('ul'); ul.append(...rows.map(fileRow)); return ul }
+  head.textContent = total === 1 ? '1 file changed' : `${total} files changed`; box.replaceChildren(head, list(files.slice(0, FIRST)))
+  if (total <= FIRST) return
+  const more = document.createElement('details'), title = document.createElement('summary'); more.open = isOpen
+  title.textContent = `${total - Math.min(FIRST, files.length)} more`; more.append(title, list(files.slice(FIRST)))
+  if (total > files.length) { const rest = document.createElement('small'); rest.textContent = `${total - files.length} older not listed`; more.append(rest) }
+  box.append(more)
+}
+function drawProof(p, data) {
+  const line = $('#card .proof'), text = proofLine(p, data.now), ask = $('#card .check'), key = 'check:' + p.id, stamp = p.proof?.editedAt || 0, status = statusOf(key, stamp)
+  line.hidden = !text && !p.canAskCheck; line.dataset.state = p.proof?.state || ''; set(line.children[0], text); line.children[0].title = p.proof?.command || ''
+  ask.hidden = !p.canAskCheck && !status; ask.disabled = isTaken(status)
+  set(ask, status === 'gone' ? 'No longer there' : status === 'refused' ? 'Open the chat to ask' : SAID[status] || 'Ask it to check')
+  ask.onclick = () => { if (sendOnce(key, { askCheck: p.id }, stamp)) detail() }
+}
 // Written once for each reading, not on every frame
-export function postSign(w, p, d) { const sign = w.tag.children[1], text = signFor(p, d); w.tag.dataset.blocker = p.blocker?.kind || ''; sign.hidden = !text; set(sign, text) }
+export function postSign(w, p, d) { const sign = w.tag.children[1], text = signFor(p, d); w.tag.dataset.blocker = p.blocker?.kind || (text ? 'check' : ''); sign.hidden = !text; set(sign, text) }
 // The few words over somebody who is not moving
 function signFor(p, d) {
-  const b = p.blocker; if (!b) return ''
+  const b = p.blocker; if (!b) return hasStoppedOnFailure(p) ? 'Check failed' : ''
   if (b.kind === 'you') return 'Needs you'
   if (b.kind === 'stuck') return 'Stuck ' + since(d.now - b.since)
   const on = (b.on || []).map(id => d.people.find(q => q.id === id)).filter(Boolean)
@@ -37,19 +77,31 @@ const count = n => n < 1000 ? String(n) : n < 1e6 ? Math.round(n / 1000) + 'k' :
 const spent = p => p.cost || p.tokens && `${count(p.tokens.input + p.tokens.cached)} tokens in, ${count(p.tokens.output)} out`
 // Returns what the wall board shows above the pull requests
 export function writeHeader(d) {
-  const n = s => s === 'waiting' && d.needs ? watched(d.needs).length : d.people.filter(p => p.status === s).length
+  const n = s => s === 'waiting' && d.needs ? new Set(watched(d.needs).map(x => x.person)).size : d.people.filter(p => p.status === s).length
   for (const k of ['working', 'thinking', 'waiting', 'idle', 'done']) { const c = $(`#chips [data-status=${k}]`); c.hidden = !n(k); set(c, `${n(k)} ${k === 'waiting' && n(k) > 1 ? 'need you' : LABEL[k].toLowerCase()}`) }
-  const title = d.selected === 'all' ? 'Everyone in the office' : d.sessions.find(s => s.id === d.selected)?.name || 'This session has ended'
+  const title = d.selected === 'all' && !d.isHidden ? 'Everyone in the office' : d.sessions.find(s => s.id === d.selected)?.name || (d.isHidden ? 'Hidden by your show setting' : 'This session has ended')
   const counts = [`${d.people.length} in`, `${n('working') + n('thinking')} busy`, n('waiting') && `${n('waiting')} ${n('waiting') > 1 ? 'need' : 'needs'} you`, d.left && `${d.left} went home`].filter(Boolean).join(' · ')
-  set($('#title'), title); set($('#counts'), d.left ? `${d.left} finished and went home` : '')
-  const pick = $('#pick'), opts = [['all', 'Everyone (all live sessions)'], ...d.sessions.map(s => [s.id, `${s.name} (${s.project})`])], key = JSON.stringify(opts)
+  set($('#title'), title); set($('#counts'), d.left ? `${d.left} went home` : '')
+  const pick = $('#pick'), opts = [['all', 'Everyone (all live sessions)'], ...d.sessions.map(s => [s.id, `${s.name} (${s.project})`])]
+  if (d.selected !== 'all' && !d.sessions.some(s => s.id === d.selected)) opts.push([d.selected, d.isHidden ? 'Hidden chat' : 'Ended session'])
+  const key = JSON.stringify(opts)
   if (pick.dataset.key !== key) { pick.dataset.key = key; pick.replaceChildren(...opts.map(([v, t]) => new Option(t, v))) }
   if (document.activeElement !== pick) pick.value = d.selected
   const list = $('#list'), rowsById = new Map([...list.children].map(e => [e.dataset.id, e]))
+  const rowOf = id => {
+    let li = rowsById.get(id); rowsById.delete(id)
+    if (!li) { li = document.createElement('button'); li.dataset.id = id; li.innerHTML = '<b></b><em></em><div></div><span></span><small></small>'; list.append(li) }
+    return li
+  }
   for (const p of d.people) {
-    let li = rowsById.get(p.id); rowsById.delete(p.id)
-    if (!li) { li = document.createElement('button'); li.dataset.id = p.id; li.innerHTML = '<b></b><em></em><div></div><span></span>'; li.onclick = () => show(p.id); list.append(li) }
-    li.dataset.status = p.status; set(li.children[0], p.name); set(li.children[1], `${p.role} · ${LABEL[p.status]}`); set(li.children[2], p.task); set(li.children[3], says(p))
+    const li = rowOf(p.id); li.onclick = () => show(p.id)
+    li.disabled = false; li.dataset.status = p.status; set(li.children[0], p.name); set(li.children[1], `${p.role} · ${LABEL[p.status]}`); set(li.children[2], p.task); set(li.children[3], says(p))
+    const proof = li.children[4]; proof.dataset.state = p.proof?.state || ''; set(proof, proofLine(p, d.now)); proof.hidden = !p.proof
+  }
+  for (const h of d.home || []) {
+    const li = rowOf(h.id), isChat = canChat(h.agentId); li.onclick = () => isChat && openChat(h.agentId)
+    li.dataset.status = 'done'; set(li.children[0], h.name); set(li.children[1], `Went home · ${ago(d.now - h.at)} ago`); set(li.children[2], h.task); set(li.children[3], h.last); li.disabled = !isChat
+    const link = li.children[4]; link.dataset.state = 'chat'; set(link, isChat ? 'Open chat' : ''); link.hidden = !isChat
   }
   for (const li of rowsById.values()) li.remove()
   return { title, counts }
@@ -65,13 +117,12 @@ function placeTag(el, pos, up) {
 }
 // Front tags keep their place; the ones behind move up until nothing overlaps.
 function spreadTags(list) {
-  const put = []
+  const put = [], head = $('#head').getBoundingClientRect(), overlapping = a => put.find(b => Math.abs(a.x - b.x) < (a.w + b.w) / 2 + 3 && a.y > b.y - b.h - 3 && a.y - a.h < b.y + 3)
+  const isUnderHead = a => a.x - a.w / 2 < head.right && a.y - a.h < head.bottom
   for (const a of list.filter(Boolean).sort((p, q) => q.y - p.y)) {
-    for (let i = 0; i < 12; i++) {
-      const hit = put.find(b => Math.abs(a.x - b.x) < (a.w + b.w) / 2 + 3 && a.y > b.y - b.h - 3 && a.y - a.h < b.y + 3)
-      if (!hit) break
-      a.y = hit.y - hit.h - 4
-    }
+    for (let i = 0, hit; i < 12 && (hit = overlapping(a)); i++) a.y = hit.y - hit.h - 4
+    // One that would end up behind the header goes just below it instead
+    if (isUnderHead(a)) { a.y = head.bottom + a.h + 4; for (let i = 0, hit; i < 12 && (hit = overlapping(a)); i++) a.y = hit.y + a.h + 4 }
     put.push(a); a.el.style.transform = `translate(${a.x - a.w / 2}px,${a.y - a.h}px)`; a.el.style.zIndex = Math.round(a.y) + 100
   }
 }
@@ -83,21 +134,30 @@ export function tags(youTag, you, barista) {
   }
   spreadTags([...list, placeTag(barista.tag, barista.body.pos, 1.95), placeTag(youTag, you, 1.9)])
 }
-export function show(id) { office.openId = id; focusOn(id); $('#card').hidden = false; $('#card ol').scrollTop = 0; document.body.classList.add('carded'); detail() }
-export function closeCard() { if (!office.openId) return; office.openId = null; $('#card').hidden = true; document.body.classList.remove('carded'); if (office.room) frameAll() }
+let opener = null
+export function show(id) { if (!office.openId) opener = document.activeElement; office.openId = id; focusOn(id); $('#card').hidden = false; $('#card').scrollTop = 0; document.body.classList.add('carded'); detail(); $('#card .close').focus({ preventScroll: true }) }
+export function closeCard() {
+  if (!office.openId) return
+  const isHeld = $('#card').contains(document.activeElement)
+  office.openId = null; $('#card').hidden = true; document.body.classList.remove('carded')
+  if (isHeld && opener?.isConnected) opener.focus({ preventScroll: true })
+  if (office.room) frameAll()
+}
 export function detail() {
   const data = office.data, p = data.people.find(p => p.id === office.openId); if (!p) return closeCard()
   $('#card').dataset.status = p.status; set($('#card h2'), p.name); set($('#card em'), LABEL[p.status]); set($('#card .role'), [p.role, p.model.replace(/^claude-/, '')].filter(Boolean).join(' · ')); set($('#card .task'), p.task)
   set($('#card .doing'), says(p)); set($('#card .facts'), [spent(p), p.busyMs && `${ago(p.busyMs)} working`, `${p.tools} actions`, `here for ${ago(data.now - p.startedAt)}`, p.now && `this step ${ago(data.now - p.now.at)}`].filter(Boolean).join(' · '))
   const blocked = $('#card .blocked'); blocked.hidden = !p.blocker; if (p.blocker) set(blocked, /\d/.test(p.blocker.text) ? p.blocker.text : `${p.blocker.text} · ${since(data.now - p.blocker.since)}`)
   $('#card .chat').hidden = !canChat(p.agentId); $('#card .chat').onclick = () => openChat(p.agentId)
+  drawProof(p, data); drawFiles(p)
+  const chat = $('#card .context'); chat.hidden = !p.context; set(chat, chatLine(p.context))
   $('#card ol').replaceChildren(...p.log.slice().reverse().map(e => {
     const li = document.createElement('li'), s = document.createElement('span'), m = document.createElement('small')
     li.dataset.kind = e.kind; li.className = e.state || ''; s.textContent = e.text; li.title = new Date(e.at).toLocaleTimeString([], { hour12: false })
     m.textContent = e.state === 'running' ? 'now' : e.state === 'failed' ? 'failed' : e.kind === 'prod' || e.kind === 'staging' ? `${e.kind} ${e.isWrite ? 'write' : 'read'}` : e.took > 999 ? ago(e.took) : ''; li.append(s, m); return li
   }))
 }
-$('#pick').onchange = e => { parent.postMessage({ session: e.target.value }, '*'); e.target.blur() }
+$('#pick').onchange = e => { send({ session: e.target.value }); if (!e.target.matches(':focus-visible')) e.target.blur() }
 $('#card .close').onclick = closeCard
 $('#fit').onclick = () => office.room && frameAll()
 

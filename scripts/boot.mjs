@@ -24,9 +24,7 @@ process.on('exit', () => {
   try { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5 }) } catch {}
 })
 const errors = []
-// Already on main: a snow drift in game/christmas.js has NaN points. Remove this once it is fixed
-const isKnown = text => text.startsWith('THREE.BufferGeometry.computeBoundingSphere(): Computed radius is NaN')
-const report = text => isKnown(text) ? console.log('note  known warning: NaN radius (game/christmas.js)') : errors.push(text)
+const report = text => errors.push(text)
 let step = 'starting Chrome'
 const fail = why => { console.log(`FAIL  ${why}`); for (const e of new Set(errors)) console.log('      ' + e.slice(0, 300)); process.exit(1) }
 setTimeout(() => fail(`no result after 60 s, while ${step}`), 60_000)

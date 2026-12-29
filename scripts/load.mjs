@@ -29,10 +29,10 @@ try {
   try {
     cli('plugin', 'install', 'file://' + repo)
   } catch (e) { console.log(e.stdout, e.stderr) }
-  const plugin = JSON.parse(cli('plugin', 'ls', '--json')).find(p => p.id === 'agent-office')
+  const plugin = JSON.parse(cli('plugin', 'ls', '--json')).find(p => p.id === 'ai-office')
   isRunning = plugin?.status === 'running'
-  console.log(isRunning ? 'ok    agent-office is running' : `FAIL  agent-office is ${plugin ? plugin.status + ': ' + (plugin.error || '') : 'not installed, see the error above'}`)
-  if (!isRunning && plugin) console.log(cli('plugin', 'logs', 'agent-office'))
+  console.log(isRunning ? 'ok    ai-office is running' : `FAIL  ai-office is ${plugin ? plugin.status + ': ' + (plugin.error || '') : 'not installed, see the error above'}`)
+  if (!isRunning && plugin) console.log(cli('plugin', 'logs', 'ai-office'))
 } catch (e) {
   console.log(`FAIL  ${e.message}`, e.stdout || '', e.stderr || '')
 } finally {

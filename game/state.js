@@ -11,13 +11,35 @@ const turnRank = p => isDone(p) ? 9 : p.turn ? Object.keys(TURN).indexOf(p.turn)
 export const byTurn = (a, b) => turnRank(a) - turnRank(b) || b.number - a.number
 // The panel around this page checks every request before it opens anything
 export const canChat = agentId => !!(office.data?.canOpen && agentId)
-export const openChat = agentId => parent.postMessage({ open: agentId }, '*')
+export const openChat = agentId => send({ open: agentId })
 export const isGithub = url => !!url?.startsWith('https://github.com/')
-export const openUrl = url => parent.postMessage({ url }, '*')
+export const openUrl = url => send({ url })
+// Everything asked of the panel goes through here, so a demo sends nothing
+let noteShown = 0
+export function send(message) {
+  if (!office.isDemo) return parent.postMessage(message, '*')
+  set($('#demo span'), 'Nothing is sent in a demo'); clearTimeout(noteShown); noteShown = setTimeout(() => set($('#demo span'), 'made-up data'), 4000)
+}
+// What became of each thing sent on your click, so nothing is sent twice; a new stamp makes it askable again
+export const sent = new Map(), SAID = { sending: 'Sending…', sent: 'Sent', gone: 'Already answered', refused: 'Open the chat to answer', failed: 'Could not send. Try again', busy: 'It is working. Try again when it stops', unsure: 'It may have arrived. Open the chat', demo: 'Demo: nothing was sent' }
+export const statusOf = (key, stamp = 0) => sent.get(key)?.stamp === stamp ? sent.get(key).status : ''
+// A failed send and a busy agent can both be tried again
+export const isTaken = status => !!status && status !== 'failed' && status !== 'busy'
+export function sendOnce(key, message, stamp = 0) {
+  if (isTaken(statusOf(key, stamp))) return false
+  sent.set(key, { status: office.isDemo ? 'demo' : 'sending', stamp }); send(message); return true
+}
+// Being busy passes, so its note does not stay
+const BUSY_SHOWN = 8000
+export function settle(key, status) {
+  const entry = sent.get(key); if (!entry) return
+  entry.status = status
+  if (status === 'busy') setTimeout(() => sent.get(key) === entry && sent.delete(key), BUSY_SHOWN)
+}
 // Needs of the watched teams; other chats are listed apart and interrupt nobody
 export const watched = needs => (needs || []).filter(n => !n.isOther)
 export const names = ids => ids.map(id => office.data.people.find(p => p.id === id)?.name).filter(Boolean).join(', ')
 
 // The latest reading of the office, the room built for it, the game clock and whose card is open
-export const office = { data: null, selected: null, room: null, rows: 0, now: 0, openId: null }
+export const office = { data: null, selected: null, room: null, rows: 0, now: 0, openId: null, isDemo: false }
 export const workers = new Map(), taken = new Map()

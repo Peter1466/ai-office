@@ -1,7 +1,46 @@
-Shows your Claude Code agents as people working in an office. Each person has a name, a role, their task and what they are doing right now. People are named after their model and job, and their screens show the real command, edit or file.
+See every Claude Code session on your computer as people in a 3D office, even ones you didn't start in Paseo, and which are waiting on you.
 
-People walk to the bookshelf for files, the globes for the internet, and the red or green cabinet for the production or staging database. When they rest they play ping-pong or foosball in pairs, use the arcade machines alone, or sit on the couch. The cabinets only show what is happening: they do not block or allow anything.
+Each session is a team lead at a desk, and its subagents are teammates. You see each one's task, its current step, and who is stuck. It works with Claude Code only today. A chat you started outside Paseo is shown, but you can't open or answer it from the office.
 
-Open it with the Office button above the message box, which also counts what needs you. The panel lists that first, with questions from your other chats in a quieter group under it, then pull requests with their next step, warnings, the day so far and the team. Click something that needs you to open its chat, a pull request to open it on GitHub, or a person to see their recent actions. Keys: N next thing that needs you, P pull requests, T team, Esc close. Use the menu at the top left to switch to another session or to all of them.
+## How it works
 
-It reads the session files in `~/.claude` and the chat records in `~/.paseo` on this machine, and never changes them. Every live session gets desks; `~/.config/agent-office/settings.json` narrows that and gives chats short names. For the pull requests on the whiteboard it asks GitHub about each one with your own `gh` login, at most once a minute and read only. It sends nothing else anywhere.
+Open it with the Office button above the message box, which also counts what needs you. The panel lists questions, plans, permission requests and replies that are waiting for you, then pull requests, warnings, the day so far and the team. Click a person to see their recent actions and the files they changed. Anyone with nothing to do for 3 minutes goes home until they are needed. With no sessions yet, See a demo fills the office with made-up people.
+
+The office reads the Claude Code session files in `~/.claude` and the chat records in `~/.paseo` on the computer that runs Paseo.
+
+## Setup
+
+- Paseo 0.22.4 or newer.
+- Claude Code, signed in.
+- For the pull request list: the GitHub CLI (`gh`), signed in. Everything else works without it.
+- Tested on macOS only. Linux and Windows have not been tried.
+
+Settings are optional and live in `~/.config/agent-office/settings.json`. You can limit which sessions show, give chats short names, name your production and staging databases, and add your own scripts that count as a check. These are off until you turn them on:
+
+- `replies`: type a reply to a chat's question from the office.
+- `notify`: a notification when an agent is stuck, stops with a failed check, or a chat outside Paseo needs you.
+- `workflow`: add a team workflow to the instructions of every new Claude chat you start in Paseo. It can use more tokens.
+
+## What you can do
+
+- Answer a question with its option buttons, when the chat is in Paseo and the question is short enough to show in full. Plans and permission requests are answered in the chat.
+- See whether tests or a build ran after an agent's last edit, and ask an idle agent to check. When the office can't tell, it says so.
+- See the next step for each pull request your agents opened.
+- Get warned when two agents change the same file, a step hangs, an agent stops with a failed check, or a command looks like a write on a production database.
+- Copy a summary of the day.
+
+## Limits
+
+- Claude Code background agents that have no live session of their own may not show.
+- Edits made through shell commands can be missing from the file list.
+- Warnings are hints. No warning does not mean nothing happened, and nothing is blocked.
+
+## Data access
+
+- It installs no Claude Code hooks and never edits your Claude settings.
+- It does not edit your Claude Code or Paseo files. It sends something to a chat only when you click an answer, send a reply or ask it to check, and then that agent's provider receives it. With `workflow` on, the provider also receives the workflow text.
+- What the panel shows, including text from your chats, is sent to the Paseo app you view it in.
+- It keeps small files of its own in `~/.cache/agent-office`: what it has read from session logs, such as changed file paths, check commands and pull request links and titles, and what it already asked or notified you about.
+- It runs `gh pr view`, read only, with your own GitHub login, for pull requests your sessions opened.
+- Once a day it reads the newest version number from GitHub. You can turn this off with `checkUpdates`. It never updates itself.
+- It tries to hide passwords and keys in the text it shows, but no filter catches everything. Be careful when you share your screen.

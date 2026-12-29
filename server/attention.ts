@@ -1,14 +1,15 @@
 // @ts-nocheck
 // What needs the person, why somebody is not moving, and what looks wrong.
 import { RECENT } from './scan.ts'
-import { base, clip, findQuestion, mask } from './text.ts'
+import { settings } from './settings.ts'
+import { base, clip, findQuestion, mask, plainWords } from './text.ts'
 
 const MINUTE = 60_000
 // A subagent with no step running and nothing written for this long is not counted as still working
 const STILL_THINKING = 2 * MINUTE
-const FAILING_STREAK = 3
-const FAILING_STILL = 10 * MINUTE
 
+// Whether the panel can show a text in full; a cut one must be read in the chat before it is answered
+const fits = (text, max) => mask(text).replace(/\s+/g, ' ').trim().length <= max
 const pendingOf = p => [...p.t.pending.values()]
 const isOver = p => p.status === 'done' || (!p.lead && p.status === 'idle')
 const isTurnOver = (p, session) => !p.t.current() && (session.status !== 'busy' || p.t.isEnded)
@@ -18,16 +19,23 @@ export const isHeld = (session, record) => /wait|input|permission/i.test(session
 // people is one session's: the lead first, then the team
 export function needsOf({ session, record, name, people }) {
   const needs = []
-  const add = (p, kind, id, at, text, context = '', options = []) => needs.push({
+  // Only a chat Paseo holds can be answered from the panel
+  const add = (p, kind, id, at, text, context = '', options = [], answer = 'none', descriptions = []) => needs.push({
     id: `${p.id}:${id}`, person: p.id, agentId: record?.id || '', who: p.name, session: name, kind,
-    text: mask(text), context: clip(mask(context), 300), options: options.map(o => clip(mask(o), 120)), at,
+    text: mask(text), context: clip(mask(context), 300), options: options.map(o => clip(mask(o), 120)), at, answer: record && fits(text, 1000) && fits(context, 300) ? answer : 'none',
+    descriptions: descriptions.map(d => clip(mask(d), 300)),
   })
   const working = people.filter(p => !isOver(p))
   for (const p of working) for (const doing of pendingOf(p)) {
     if (doing.name === 'AskUserQuestion') {
-      const all = doing.input?.questions || [], q = all[0] || {}
-      add(p, 'question', doing.id, doing.at, q.question || 'Has a question for you', all.length > 1 ? `First of ${all.length} questions` : q.header, (q.options || []).map(o => o.label || String(o)))
-    } else if (doing.name === 'ExitPlanMode') add(p, 'plan', doing.id, doing.at, 'Approve the plan?', doing.input?.plan)
+      const all = Array.isArray(doing.input?.questions) ? doing.input.questions : [], q = all[0] || {}, given = Array.isArray(q.options) ? q.options : []
+      const options = given.map(o => String(o?.label ?? o ?? ''))
+      const descriptions = given.map(o => plainWords(o?.description))
+      // A preview is only shown in the chat, and an option without a label cannot be picked here
+      const isWhole = given.every(o => o?.label && !o.preview) && options.every(o => fits(o, 120)) && descriptions.every(d => fits(d, 300))
+      add(p, 'question', doing.id, doing.at, plainWords(q.question) || 'Has a question for you', all.length > 1 ? `First of ${all.length} questions` : q.header, options,
+        all.length === 1 && !q.multiSelect && options.length && isWhole ? 'options' : 'none', descriptions)
+    } else if (doing.name === 'ExitPlanMode') add(p, 'plan', doing.id, doing.at, 'Approve the plan?', plainWords(doing.input?.plan))
   }
   if (!needs.length && isHeld(session, record) && people.length) {
     const calls = working.flatMap(p => pendingOf(p).filter(d => d.limit !== Infinity || d.input?.run_in_background).map(doing => ({ p, doing })))
@@ -40,7 +48,7 @@ export function needsOf({ session, record, name, people }) {
   const lead = people[0]
   if (lead && !needs.some(n => n.person === lead.id)) {
     const q = lead.t.question(isTurnOver(lead, session))
-    if (q) { const { question, context } = findQuestion(q.text); add(lead, 'reply', q.at, q.at, question, context) }
+    if (q) { const { question, context } = findQuestion(q.text); add(lead, 'reply', q.at, q.at, plainWords(question), plainWords(context), [], settings().replies && lead.status === 'idle' ? 'text' : 'none') }
   }
   return needs
 }
@@ -65,7 +73,7 @@ export function blockerOf(p, { session, record, people }, needs, now) {
 
 // Writes and risky calls come from the background reading of each person's transcript
 export function warningsOf(people, tallyOf, now) {
-  const warnings = [], writers = new Map()
+  const warnings: any[] = [], writers = new Map()
   for (const p of people) {
     const tally = tallyOf(p)
     // A handover is not a clash: both writers have to be at work, not idle or waiting for the other
@@ -78,29 +86,12 @@ export function warningsOf(people, tallyOf, now) {
       const slow = pendingOf(p).find(d => d.at === p.blocker.since)
       warnings.push({ id: `stuck:${p.id}`, kind: 'stuck', text: `${p.name} has been on one step for ${p.blocker.text.slice(6)}: ${slow?.text || ''}`, people: [p.id], at: p.blocker.since })
     }
-    if (!isOver(p) && p.t.streak >= FAILING_STREAK && now - p.t.streakAt < FAILING_STILL)
-      warnings.push({ id: `failing:${p.id}`, kind: 'failing', text: `${p.name}: the last ${p.t.streak} steps failed`, people: [p.id], at: p.t.streakAt })
+    if (p.lead && p.status === 'idle' && p.proof?.state === 'failed')
+      warnings.push({ id: `failing:${p.id}`, kind: 'failing', text: `${p.name} stopped with a failed check: ${p.proof.command}`, people: [p.id], at: p.proof.checkedAt, checkedAt: p.proof.checkedAt })
   }
   for (const [file, all] of writers) {
     if (all.length < 2) continue
     warnings.push({ id: `same-file:${file}`, kind: 'same-file', text: `${all.map(w => w.p.name).join(' and ')} both changed ${base(file)}`, people: all.map(w => w.p.id), at: Math.max(...all.map(w => w.at)) })
   }
   return warnings.map(w => ({ ...w, text: clip(mask(w.text), 200) }))
-}
-
-export const cardOf = task => /\bcard\s+(\d+\.\d+)\b/i.exec(task || '')?.[1]
-// A PR covers a card only when its title names it, or a sentence of its body opens by declaring it
-export function isAboutCard(pr, card) {
-  const number = card.replace('.', '\\.')
-  const declared = new RegExp(`(^|\\.[ \\t]+)[ \\t#*>-]*(tracker[ \\t]+)?card[ \\t]+${number}([ \\t]+of the\\b|:|[ \\t]*\\(|\\.?[ \\t]*\\r?$)`, 'im')
-  return new RegExp(`\\bcard\\s+${number}(?!\\.?\\d)`, 'i').test(pr.title || '') || declared.test(pr.body || '')
-}
-// Only a builder can duplicate a PR: reviewing or testing a card that has one is the normal thing
-export const isBuilding = p => !p.lead && !isOver(p) && /^executor\b/.test(p.role) && !!cardOf(p.task)
-
-export function cardWarnings(builders, prs, ownUrls, now) {
-  return builders.flatMap(p => {
-    const card = cardOf(p.task), pr = prs.find(pr => !ownUrls.has(pr.url) && isAboutCard(pr, card))
-    return pr ? [{ id: `pr-exists:${p.id}:${pr.number}`, kind: 'pr-exists', text: `Card ${card} already has open PR #${pr.number}, and ${p.name} is building it`, people: [p.id], url: pr.url, at: p.startedAt || now }] : []
-  })
 }

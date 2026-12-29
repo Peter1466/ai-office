@@ -37,11 +37,11 @@ export default function contribute(client: PluginClientContext) {
 
   client.addAgentPanel({
     id: "office",
-    title: "Agent Office",
+    title: "AI Office",
     icon: "Building2",
     locations: ["workspace", "explorer"],
     Component: OfficePanel,
   });
-  client.addComposerPillItem({ id: "office", title: "Agent Office", Component: OfficePill });
+  client.addComposerPillItem({ id: "office", title: "AI Office", Component: OfficePill });
   return () => {};
 }

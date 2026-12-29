@@ -1,6 +1,6 @@
 # Setup steps for Claude
 
-You are setting up Claude Office for the user. Do the steps in order and check each one before the next. Tell the user in one short line what you are doing. Skip what is already done.
+You are setting up AI Office (https://github.com/Peter1466/ai-office) for the user: a [Paseo](https://paseo.sh) plugin that shows their Claude Code agents as people in a 3D office. It shows Claude Code agents today. Nothing needs to be cloned. Do the steps in order and check each one before the next. Tell the user in one short line what you are doing. Skip what is already done.
 
 **Ask first, every time:** before installing an app, and before turning plugins on. If the user says no, stop there and say what is left.
 
@@ -8,21 +8,26 @@ You are setting up Claude Office for the user. Do the steps in order and check e
 
 ```bash
 claude --version      # the user must also be signed in: run `claude auth status`
+git --version         # Paseo downloads the office with git
 gh auth status        # optional, only for the PR list
 paseo --version       # needs 0.22.4 or newer
 ```
 
-On macOS, if `paseo` is not found but the app is installed, use `/Applications/Paseo.app/Contents/Resources/bin/paseo` in its place below.
+On macOS, if `paseo` is not found but the app is installed, use `/Applications/Paseo.app/Contents/Resources/bin/paseo` in its place below. On Windows or Linux, if `paseo` is not found, ask the user whether the app is already installed.
+
+If Paseo is older than 0.22.4, ask to update it: `brew upgrade --cask --greedy paseo` if Homebrew installed it, otherwise https://paseo.sh/download. Then the user reopens Paseo.
+
+On Windows or Linux, first tell the user that the office has not been tried there yet.
 
 ## 2. Install Paseo, if it is missing
 
 Ask the user, then:
 
 - **macOS with Homebrew:** `brew install --cask paseo`
-- **macOS without Homebrew, Windows, Linux:** open https://paseo.sh/download and let the user install it. Use only paseo.sh or github.com/getpaseo/paseo.
-- **A server with no screen:** `npm install -g @getpaseo/cli`, then `paseo`.
+- **macOS without Homebrew, Windows, Linux:** give the user https://paseo.sh/download, let them install it, and wait. Use only paseo.sh or github.com/getpaseo/paseo.
+- **A server with no screen:** `npm install -g @getpaseo/cli`, then ask the user to run `paseo` in their own terminal, because it asks questions.
 
-Do not use `sudo` unless the user agrees. If Paseo is older than 0.22.4, ask to update it.
+Do not use `sudo` unless the user agrees.
 
 ## 3. Open Paseo
 
@@ -32,7 +37,7 @@ macOS: `open -a Paseo`. Elsewhere, ask the user to open it. On a server with no 
 paseo daemon status --json
 ```
 
-If the `paseo` command is still not available, go to "Without the command line" below.
+If it is not running after a minute, ask the user what Paseo shows. If the `paseo` command is still not available, go to "Without the command line" below.
 
 ## 4. Turn plugins on
 
@@ -44,15 +49,22 @@ Only after a yes: set `pluginsEnabled` to `true`, change nothing else in the fil
 
 ## 5. Install the office
 
+Tell the user that the office is a plugin and runs with their access. Then look at what is installed:
+
 ```bash
-paseo plugin ls
-paseo plugin install git:Peter1466/claude-office
 paseo plugin ls
 ```
 
-`agent-office` must say `running`. If it does not, read `paseo plugin logs agent-office` and fix the cause. If it was already installed, use `paseo plugin update agent-office`.
+If neither `ai-office` nor `agent-office` (its name before 0.2.0) is in the list, install it. If one is, run `paseo plugin update` with that name instead, show the user what it says before you accept anything, and use that name below.
 
-To change the code instead of only using it, run `npm install` in the clone, run `paseo plugin remove agent-office` if it is already installed, then install that folder: `paseo plugin install "$PWD"`.
+```bash
+paseo plugin install git:Peter1466/ai-office
+paseo plugin ls
+```
+
+`ai-office` must say `running`. If it does not, read `paseo plugin logs ai-office` and fix the cause.
+
+Only if the user wants to change the code: clone the repo, run `npm install` in the clone, run `paseo plugin remove ai-office` if it is already installed, then install that folder: `paseo plugin install "$PWD"`.
 
 ## 6. Show it
 
@@ -60,19 +72,33 @@ The office opens from a Claude chat inside Paseo. Tell the user:
 
 > In Paseo, open or start a Claude chat, then click **Office** above the message box.
 
+Paseo may first ask **Allow plugin in this app?** for AI Office. The office only shows after the user chooses **Allow**; that choice is theirs.
+
 You cannot click it for them. Ask whether they see the office, and use the table at the end of README.md if they don't.
 
 ## 7. Offer the team workflow
 
 Ask the user:
 
-> Should every new Claude chat in Paseo use the office's team workflow? For bigger tasks it makes a worktree and has other agents review or share the work. It uses more tokens. You can turn it off at any time.
+> Should every new Claude chat in Paseo, in any project, use the office's team workflow? For bigger tasks it makes a worktree and has other agents review or share the work. It uses more tokens. To turn it off later, set `workflow` to `false`.
 
-After a yes, set `"workflow": true` in `~/.config/agent-office/settings.json`, keeping what is already in the file.
+After a yes, set `"workflow": true` in `~/.config/agent-office/settings.json`. Create the file if it is missing, and keep what is already in it. On Windows it is `%USERPROFILE%\.config\agent-office\settings.json`.
+
+Then ask:
+
+> Should the office send you a notification when an agent is stuck, stops with a failed check, or a chat outside Paseo asks you something?
+
+After a yes, set `"notify": true` in the same file. After a no to both, don't create the file.
 
 ## Without the command line
 
-In the app: **Settings → Plugins**, turn on **Enable plugins**, enter `git:Peter1466/claude-office` under **Plugin source**, choose **Install plugin**. Then do step 6.
+First ask the user the question from step 4 and wait for a yes. Then guide them in the app:
+
+1. **Settings → Plugins:** turn on **Enable plugins**.
+2. Under **Plugin source**, enter `git:Peter1466/ai-office` and choose **Install plugin**.
+3. Check that `ai-office` shows as running.
+
+Then continue with step 6 and go on to the end.
 
 ## Finish
 

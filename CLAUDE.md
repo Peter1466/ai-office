@@ -1,4 +1,4 @@
-# Claude Office rules
+# AI Office rules
 
 This is a Paseo plugin: `server/` reads Claude Code session files, `game/` is the 3D office, `client/` is the panel around it.
 
@@ -6,8 +6,8 @@ This is a Paseo plugin: `server/` reads Claude Code session files, `game/` is th
 
 ## How work is done
 - **Follow `WORKFLOW.md`.** It says when to work alone and when to lead the team; `/team <task>` always uses the team. The roles are in `.claude/agents/`. Nothing else has to be installed.
-- **One task, one worktree**, next to the repo: `git worktree add ../claude-office-worktrees/<task> -b <type>/<task>`.
-- **Never merge, force-push, `git stash`, `git reset --hard` or `git clean`.** Commit and push only when the user asks.
+- **One task, one worktree**, next to the repo: `git worktree add ../ai-office-worktrees/<task> -b <type>/<task>`.
+- **Never merge a pull request, push to `main`, force-push, `git stash`, `git reset --hard` or `git clean`.** Commit and push only when the user asks.
 
 ## Code
 - Comments are one line and say why. No comment on a small helper.
@@ -20,6 +20,11 @@ This is a Paseo plugin: `server/` reads Claude Code session files, `game/` is th
 - Look at screenshots at normal width, 400 px, night and reduced motion.
 - Compare draw calls and idle CPU before and after with `scripts/bench.mjs`.
 
+## Releases
+- Raise `version` in `package.json` and add a section on top of `CHANGELOG.md` for every change users will notice. People who installed the office see an update note once that is on `main`.
+- Every change gets a new branch and a pull request into `main`, never a push straight to `main`. Only the owner merges it, or the lead chat when the owner asked it to, once every check is green and the change was tried in a browser.
+- Unfinished work stays on a branch: whatever is on `main` is what people get.
+
 ## Privacy
 - Session files are private. The server only reads them, and masks secrets in every text it sends to the page.
 - Never put real session text, names, tokens or company names in code, tests or screenshots. Make up fixtures.
@@ -30,4 +35,4 @@ This is a Paseo plugin: `server/` reads Claude Code session files, `game/` is th
 - `npm run typecheck`
 - `node --test scripts/server.test.mjs`
 - `node scripts/check.mjs`, `node scripts/walls.mjs`, `node scripts/bench.mjs smoke`
-- `paseo plugin reload agent-office`, then look at it in Paseo. Edits do not show before a reload.
+- `paseo plugin reload ai-office`, then look at it in Paseo. Edits do not show before a reload.

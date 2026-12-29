@@ -27,14 +27,15 @@ Logins, payments, stored data and deletion are at least medium. To save tokens, 
 4. **Build** the smallest change that does it, using what is already there. Reproduce a bug first. If you can't, report what you tried and the likely causes, not a guess dressed as a fix.
 5. **Prove it** on the final version, not an earlier one. A new test must fail without the change. No tests: run the real thing and show the output. Data: compare counts and samples with the source.
 6. **Review.** A fresh agent gets the request, the rules and every changed file, new ones included, and looks for real failures, not style, proving each one by running it. Fix, then repeat 5 and 6. After three rounds, ask the user.
-7. **Report** what changed and the result of each check. Write "not verified" next to anything you did not run. Any question comes last.
+7. **Keep a note** if the work is long, beside the worktree as `<task>.md`: decided, rejected, done, next. Read it after a restart or when the chat was compacted.
+8. **Report** what changed and the result of each check. Write "not verified" next to anything you did not run. Any question comes last.
 
 ## Leading a team
 - One builder unless the parts share no files. Two agents never edit the same file.
 - Use only the roles the task needs: architect before the build; builder, designer and tester during it; code and security reviewers after it. Use the project's own agents if it has them.
 - Every brief has the goal, the folder, the files it owns, what is known, the checks to run, and "Always".
+- If one part holds up the rest, ask the user for one extra agent for that part only, and say why. It leaves when that part is done. Don't add one when the computer itself is the slow part.
 - A report is a claim. Read the changes and run the checks yourself.
-- For long work, keep a note beside the worktree, `<task>.md`: done, decided, rejected, next. Read it after a restart.
 
 ## Always
 Commit, push, open a pull request or send a message only when the user asks. Never merge, force-push, `git stash`, `git reset --hard` or `git clean`. Never change live data without a clear yes.

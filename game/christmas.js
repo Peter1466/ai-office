@@ -207,7 +207,7 @@ export function makeWinter(D, Y) {
     const len = Math.hypot(x1 - x0, z1 - z0), n = Math.max(4, Math.ceil(len / .45)), m = 6, ux = (x1 - x0) / len, uz = (z1 - z0) / len
     const pos = [], index = [], phase = rnd() * 9
     for (let i = 0; i <= n; i++) {
-      const d = len * i / n, end = Math.min(1, Math.sqrt(Math.min(d, len - d) / .7)), swell = .5 * Math.sin(d * 1.7 + phase) + .5 * Math.sin(d * .63 + phase * 2)
+      const d = len * i / n, end = Math.min(1, Math.sqrt(Math.max(0, Math.min(d, len - d)) / .7)), swell = .5 * Math.sin(d * 1.7 + phase) + .5 * Math.sin(d * .63 + phase * 2)
       const w = wide * (1 + swell * .22) * (.3 + .7 * end), h = high * (1 + swell * .35) * end
       for (let j = 0; j <= m; j++) { const a = Math.PI * j / m; pos.push(x0 + ux * d - uz * Math.cos(a) * w, y + Math.sin(a) * h, z0 + uz * d + ux * Math.cos(a) * w) }
     }
