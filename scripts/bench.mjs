@@ -73,6 +73,8 @@ const sessions = (spec, away = []) => {
   data.people = data.people.filter(p => !away.includes(p.id))
   return data
 }
+// What the page asks of the panel; that it is seen or focused is news, not a request
+const recordRequests = () => run(`window.__sent = []; addEventListener('message', e => { if (!['people', 'marker', 'isSeen', 'isFocused'].some(k => k in e.data)) __sent.push(JSON.stringify(e.data)) })`)
 // Messages arrive in the order posted, so once a marker is back everything before it has been handled
 const delivered = (first = '') => run(`new Promise(ok => { ${first}; addEventListener('message', function done(e) { if (e.data?.marker) { removeEventListener('message', done); window.__painted().then(ok) } }); postMessage({ marker: true }, '*') })`)
 const post = data => delivered(`postMessage(${JSON.stringify(data)}, '*')`), feed = (count, isEmpty) => post(office(count, isEmpty))
@@ -213,11 +215,7 @@ if (mode === 'smoke') {
   const on = () => run(`document.querySelector('#tabs [aria-selected=true]')?.dataset.tab || 'closed'`)
   await open('#virtual'); await run('__step(2)')
   // In the bench the page is its own parent, so its requests can be read back
-<<<<<<< HEAD
-  await run(`window.__sent = []; addEventListener('message', e => { if (!e.data.people && !('isSeen' in e.data) && !('isFocused' in e.data)) __sent.push(JSON.stringify(e.data)) })`)
-=======
-  await run(`window.__sent = []; addEventListener('message', e => { if (!e.data.people && !e.data.marker) __sent.push(JSON.stringify(e.data)) })`)
->>>>>>> feat/panel-checks
+  await recordRequests()
   await feed(12); await run('__step(300)')
   const sent = async () => { await delivered(); return run(`__sent.splice(0).join(' ')`) }
   const click = sel => run(`document.querySelector(${JSON.stringify(sel)}).click(); __step(10)`)
@@ -391,11 +389,7 @@ if (mode === 'smoke') {
     return d
   }
   await open('#virtual'); await run('__step(2)')
-<<<<<<< HEAD
-  await run(`window.__sent = []; addEventListener('message', e => { if (!e.data.people && !('isSeen' in e.data) && !('isFocused' in e.data)) __sent.push(JSON.stringify(e.data)) })`)
-=======
-  await run(`window.__sent = []; addEventListener('message', e => { if (!e.data.people && !e.data.marker) __sent.push(JSON.stringify(e.data)) })`)
->>>>>>> feat/panel-checks
+  await recordRequests()
   await post(asked()); await run('__step(900)'); await openTab('needs'); await sent()
   check('an offer is labelled quietly', await text('[data-id=n7] .quiet') === 'Offer' && await run(`!document.querySelector('[data-id=n3] .quiet')`))
   const groups = () => run(`[...document.querySelectorAll('#items .group')].map(g => g.textContent + ':' + g.getAttribute('aria-expanded')).join()`)
