@@ -4,6 +4,21 @@ export const LABEL = { working: 'Working', thinking: 'Thinking', waiting: 'Needs
 export const isStill = matchMedia('(prefers-reduced-motion: reduce)').matches
 export const ago = ms => { const s = Math.max(0, Math.round(ms / 1000)); return s < 60 ? s + 's' : s < 3600 ? Math.floor(s / 60) + 'm ' + s % 60 + 's' : Math.floor(s / 3600) + 'h ' + Math.floor(s % 3600 / 60) + 'm' }
 
+// Minutes, then hours, then days: nobody reads 270 hours
+export const waited = ms => { const m = Math.floor(ms / 60000); return m < 1 ? 'now' : m < 60 ? m + 'm' : m < 2880 ? Math.floor(m / 60) + 'h' : Math.floor(m / 1440) + 'd' }
+// The key by its letter, or by its place on the keyboard when the layout writes another alphabet, such as Arabic
+export const keyOf = e => {
+  const k = e.key.toLowerCase(); if (k.length !== 1 || k < '\u0080') return k
+  return e.code.startsWith('Key') ? e.code.slice(3).toLowerCase() : e.code === 'Slash' ? '/' : k
+}
+// Only what is out of place moves, and a moved row keeps the keyboard focus
+export function orderChildren(box, want) {
+  const held = box.contains(document.activeElement) ? document.activeElement : null
+  for (const e of [...box.children]) if (!want.includes(e)) e.remove()
+  want.forEach((e, i) => { if (box.children[i] !== e) box.insertBefore(e, box.children[i] || null) })
+  if (held?.isConnected && document.activeElement !== held) held.focus({ preventScroll: true })
+}
+
 // Whose move a pull request is, most urgent first, with the colour that says it
 export const TURN = { you: ['You', '#b3341f'], agent: ['Agent', '#187a48'], reviewer: ['Reviewer', '#2c5f9e'], ci: ['CI', '#8f5b00'], nobody: ['', '#64716f'] }
 export const isDone = p => p.state === 'merged' || p.state === 'closed'
@@ -53,7 +68,11 @@ export const maybeLine = p => `May be waiting for your OK. ${canChat(p.agentId) 
 export const names = ids => ids.map(id => office.data.people.find(p => p.id === id)?.name).filter(Boolean).join(', ')
 
 // The latest reading of the office, the room built for it, the game clock and whose card is open
-export const office = { data: null, selected: null, room: null, plan: [], shape: '', now: 0, openId: null, isDemo: false }
+export const office = { data: null, selected: null, room: null, plan: [], shape: '', now: 0, openId: null, isDemo: false, isList: false, wanted: null }
+// Whoever a card can be about: somebody at a desk, or a lead who went home and has none
+export const findShown = id => { const p = office.data.people.find(p => p.id === id); if (p) return p; const h = office.data.home?.find(h => h.id === id); return h && { ...h, isAway: true } }
+// What the button that leads to a card says, as somebody at home and the list have no desk
+export const showLabel = id => office.isList || findShown(id)?.isAway ? 'Show details' : 'Show at desk'
 export const workers = new Map(), taken = new Map()
 // The same test as in office.html: the panel lies along the bottom instead of down the side
 export const isSheet = () => matchMedia('(max-width:640px), (max-width:900px) and (min-height:600px)').matches

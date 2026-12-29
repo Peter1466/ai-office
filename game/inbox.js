@@ -1,5 +1,5 @@
 // The one panel: what needs you first, then pull requests, warnings, today and the team.
-import { $, set, office, names, canChat, openChat, openUrl, isGithub, byTurn, TURN, isDone, watched, send, sent, sendOnce, statusOf, isTaken, SAID, sayAsk, isSheet, placeLine, toolName } from './state.js'
+import { $, set, office, names, canChat, openChat, openUrl, isGithub, byTurn, TURN, isDone, watched, send, sent, sendOnce, statusOf, isTaken, SAID, sayAsk, isSheet, placeLine, toolName, waited, showLabel } from './state.js'
 import { show, closeCard } from './hud.js'
 import { focusOn, reframe } from './view.js'
 
@@ -29,7 +29,7 @@ $('#update .take').onclick = e => copy(e.target, $('#update code').textContent, 
 const PAST = 10
 // What to do when there is nobody to show
 const HIDDEN = { all: 'Every chat is hidden by your `show` setting. Change it in the settings file to see them here.', one: 'This chat is hidden by your `show` setting. Choose Everyone at the top left for the other chats.' }
-const emptyOffice = d => d.isHidden ? HIDDEN[d.selected === 'all' ? 'all' : 'one'] : !d.sessions.length ? 'No Claude Code or Codex sessions yet. Run claude or codex in any project and your team walks in.' : !d.people.length && !d.home?.length ? 'This session has ended. Pick another one at the top left.' : ''
+export const emptyOffice = d => d.isHidden ? HIDDEN[d.selected === 'all' ? 'all' : 'one'] : !d.sessions.length ? 'No Claude Code or Codex sessions yet. Run claude or codex in any project and your team walks in.' : !d.people.length && !d.home?.length ? 'This session has ended. Pick another one at the top left.' : ''
 
 // Words typed but not sent yet, kept while the rows are rebuilt
 const drafts = new Map()
@@ -48,8 +48,6 @@ function row(onClick, meta, ...parts) {
 }
 // The time is filled in on every reading, so the rows are only rebuilt when their words change
 const age = (since, lead = '') => { const t = el('time'); t.dataset.since = since; t.dataset.lead = lead; return t }
-// Minutes, then hours, then days: nobody reads 270 hours
-const waited = ms => { const m = Math.floor(ms / 60000); return m < 1 ? 'now' : m < 60 ? m + 'm' : m < 2880 ? Math.floor(m / 60) + 'h' : Math.floor(m / 1440) + 'd' }
 const isNew = since => seenAt > 0 && since > seenAt
 const go = text => el('span', 'go', text)
 
@@ -100,10 +98,11 @@ const hint = n => isTerminalQuestion(n) && el('span', 'hint', 'Answer it in its 
 // Where a chat runs, for one that cannot be opened from here
 const where = n => !n.agentId && n.place && el('span', 'where', placeLine(n.place))
 function needRow(n) {
-  const isChat = canChat(n.agentId), open = () => isChat ? openChat(n.agentId) : show(n.person), label = isChat ? 'Open chat' : 'Show at desk'
+  // A background job has no desk, so without a chat it is only read
+  const isChat = canChat(n.agentId), open = isChat ? () => openChat(n.agentId) : n.kind === 'background' ? null : () => show(n.person), label = isChat ? 'Open chat' : showLabel(n.person)
   const meta = [el('em', 'ask', ASKS[n.kind]), tool(n), offer(n), el('b', '', n.who), el('i', '', n.session), isNew(n.at) && el('mark', '', 'New'), age(n.at)]
   const parts = [el('span', 'what', n.text), n.context && el('span', 'ctx', n.context), where(n), hint(n)]
-  const b = isPlain(n) ? row(open, meta, ...parts, choices(n), go(label)) : answerRow(n, meta, parts, open, label)
+  const b = isPlain(n) ? row(open, meta, ...parts, choices(n), open && go(label)) : answerRow(n, meta, parts, open, label)
   b.dataset.person = n.person; b.dataset.id = n.id; return b
 }
 // A chat the office does not show has no desk to go to, so without a chat to open it is only read
@@ -121,9 +120,11 @@ function fold(label, list, isShown, flip) {
   head.setAttribute('aria-expanded', isShown); head.onclick = () => { flip(); draw() }
   return [head, ...isShown ? list.map(n => n.isOther ? otherRow(n) : needRow(n)) : []]
 }
+// Somebody with no sessions can look around first
+export const offerDemo = () => !office.data.sessions.length && !office.data.isHidden && !office.isDemo ? [press('act', 'See a demo', () => startDemo())] : []
 function needRows(all) {
   const mine = watched(all), others = all.filter(n => n.isOther && !n.isOld), older = all.filter(n => n.isOld), rows = mine.length ? mine.map(needRow) : [el('p', 'empty', emptyOffice(office.data) || EMPTY.needs)]
-  if (!office.data.sessions.length && !office.data.isHidden && !office.isDemo) rows.push(press('act', 'See a demo', () => startDemo()))
+  rows.push(...offerDemo())
   const isShown = isOthersOpen ?? others.length <= 3
   return [...rows, ...fold('Other chats', others, isShown, () => { isOthersOpen = !isShown }), ...fold('Older', older, isOlderOpen, () => { isOlderOpen = !isOlderOpen })]
 }
@@ -158,7 +159,7 @@ function prRow(p) {
 }
 function warningRow(w) {
   const person = w.people[0], act = isGithub(w.url) ? () => openUrl(w.url) : person ? () => show(person) : null
-  return row(act, [el('em', 'warn', WARNS[w.kind]), el('b', '', names(w.people)), isNew(w.at) && el('mark', '', 'New'), age(w.at)], el('span', 'what', w.text), act && go(isGithub(w.url) ? 'Open pull request' : 'Show at desk'))
+  return row(act, [el('em', 'warn', WARNS[w.kind]), el('b', '', names(w.people)), isNew(w.at) && el('mark', '', 'New'), age(w.at)], el('span', 'what', w.text), act && go(isGithub(w.url) ? 'Open pull request' : showLabel(person)))
 }
 const ask = () => { report = office.isDemo ? { text: DEMO_DAY } : null; if (!office.isDemo) send({ summary: true }) }
 async function copy(button, text, shown) {
@@ -182,12 +183,14 @@ function todayRows() {
 
 function draw() {
   const d = office.data; if (!d) return
-  const all = items(d), open = isOpen ?? (!isSheet() || watched(all.needs).length > 0 || !d.people.length)
+  // The list view is the team, and on a small screen it takes the room the panel would open into
+  const team = $('#tabs [data-tab=team]'); team.hidden = office.isList; if (office.isList && tab === 'team') tab = 'needs'
+  const all = items(d), open = isOpen ?? (!isSheet() || !office.isList && (watched(all.needs).length > 0 || !d.people.length))
   const counts = { needs: watched(all.needs).length, prs: all.prs.filter(p => !isDone(p)).length, warnings: all.warnings.length }
   for (const b of $('#tabs').children) { const t = b.dataset.tab, n = b.querySelector('span'); b.setAttribute('aria-selected', open && t === tab); if (n) { n.hidden = !counts[t]; set(n, String(counts[t])) } }
   const isToggled = $('#body').hidden === open; $('#body').hidden = !open
   $('#list').hidden = tab !== 'team'; const box = $('#items'); box.hidden = tab === 'team'
-  const list = all[tab], key = JSON.stringify([tab, list, report, seenAt, isOthersOpen, isOlderOpen, d.canOpen, office.isDemo, [...sent], emptyOffice(d), list && names(all.warnings.flatMap(w => w.people))])
+  const list = all[tab], key = JSON.stringify([tab, list, report, seenAt, isOthersOpen, isOlderOpen, d.canOpen, office.isDemo, office.isList, (d.home || []).map(h => h.id), [...sent], emptyOffice(d), list && names(all.warnings.flatMap(w => w.people))])
   if (tab !== 'team' && key !== drawn) {
     // Coming from another tab is not the rows moving under the pointer
     const isGuarded = tab === 'needs' || tab === 'prs' && drawnTab === 'prs'

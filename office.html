@@ -28,7 +28,7 @@ button,select{font:inherit;color:inherit}
 #title{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 #chips{display:flex;flex-wrap:wrap;gap:4px 12px;margin:6px 0 0}
 .chip{display:inline-flex;align-items:center;gap:5px;color:var(--s);font-weight:600;font-size:12px}
-#counts{margin:4px 0 0;color:var(--muted);font-size:12px}#counts:empty{display:none}
+#counts{margin:4px 0 0;color:var(--muted);font-size:12px}#counts:empty{display:none}#note{margin:4px 0 0;font-size:12px;font-weight:700}#note:empty,.top .doing:empty,.away #screen{display:none}
 .row{display:flex;gap:6px;margin-top:10px;align-items:center;flex-wrap:wrap}
 .row button,.close{border:0;background:#efe7d6;border-radius:8px;padding:4px 11px;cursor:pointer;font-weight:600;font-size:12px}
 .row button:hover,.close:hover{background:#e3d7be}.row button[aria-expanded=true]{background:var(--accent);color:#fff}
@@ -88,6 +88,25 @@ button.item{cursor:pointer}button.item:hover{background:#f7f0e0}button.item:focu
 #bottom{position:fixed;left:12px;right:12px;bottom:12px;display:flex;gap:12px;align-items:end;justify-content:end;pointer-events:none;z-index:1}
 #hint{padding:6px 13px;border-radius:9px;background:var(--accent);color:#fff6e4;font-size:12px}
 .carded #hint{display:none}
+/* The plain list takes the place of the 3D view, which stays laid out so readings go on */
+.listed #view{visibility:hidden}.listed #bottom,.listed #fit{display:none}.unseen{position:absolute;width:1px;height:1px;margin:0;overflow:hidden;clip-path:inset(50%)}
+#rows{left:314px;right:384px;top:12px;bottom:12px;z-index:1;display:flex;flex-direction:column;overflow:hidden;border-radius:16px}.carded #rows{right:464px}
+.tools{display:flex;gap:8px;align-items:center;padding:8px 10px;border-bottom:1px solid var(--line);min-height:46px}
+#find{flex:1;min-width:0;border:1px solid #8a8272;border-radius:99px;padding:4px 12px;background:#fff;font:inherit;font-size:12.5px;color:var(--ink)}#find::placeholder{color:var(--muted)}
+#sort{border:0;border-radius:99px;padding:5px 12px;background:#f2b632;color:var(--ink);font-weight:700;font-size:12px;white-space:nowrap;cursor:pointer}
+#scroll{overflow:auto;min-height:0;flex:1}
+#groups h2{margin:0;padding:6px 14px;background:#f4ecdb;border-bottom:1px solid var(--line);font-size:12px;color:var(--muted);unicode-bidi:plaintext}#groups ul{list-style:none;margin:0;padding:0}
+#groups button{display:flex;flex-direction:column;justify-content:center;width:100%;height:50px;border:0;border-bottom:1px solid var(--line);background:none;padding:0 14px;text-align:left;cursor:pointer;box-shadow:inset 3px 0 var(--s);scroll-margin:4px}
+#groups .mate button{padding-left:34px}#groups button:hover{background:#f7f0e0}#groups button:focus-visible{outline-offset:-3px}#groups button[aria-current=true]{background:#efe7d6}
+#groups button>span{display:flex;align-items:baseline;gap:8px;min-width:0;white-space:nowrap}#groups b,#groups i,#groups .does{overflow:hidden;text-overflow:ellipsis}#groups b{flex:none;max-width:45%;unicode-bidi:plaintext}#groups i{font-style:normal;color:var(--muted);font-size:12px;min-width:0}#groups time{margin-left:auto;color:var(--muted);font-size:12px}
+#groups em{flex:none;font-style:normal;font-weight:700;font-size:11px;border-radius:99px;padding:0 7px;background:color-mix(in srgb,var(--s) 12%,#fff);color:var(--s)}#groups [data-status=waiting] em{background:var(--s);color:#fff}
+#groups .does{display:block;color:var(--muted);font-size:12px;unicode-bidi:plaintext}
+[data-status=ready]{--s:#4d5857}[data-status=stuck]{--s:#8f5b00}[data-status=gone]{--s:#64716f}#groups [data-status=gone] b{color:var(--muted)}
+#nobody:not(:empty){padding:6px 0}#nobody .act{display:block;margin:0 auto 10px}
+@media(max-width:1199px){#rows{left:12px;top:calc(var(--head,150px) + 24px)}}
+@media(min-width:641px) and (max-width:900px) and (max-height:599px){#rows,.carded #rows{right:324px}}
+@media(max-width:640px),(max-width:900px) and (min-height:600px){#rows,.carded #rows{left:12px;right:12px;bottom:calc(var(--side,50px) + 24px)}}
+.listed #screen{display:none}
 @keyframes slide{from{opacity:0;transform:translateY(10px)}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important}}
 /* Each line of somebody's words reads in its own direction */
@@ -110,14 +129,15 @@ button.item{cursor:pointer}button.item:hover{background:#f7f0e0}button.item:focu
 <section class="panel" id="head"><h1 id="title">AI Office</h1>
 <select id="pick" aria-label="Which session to watch"><option>Opening the office…</option></select>
 <div id="chips"><span class="chip" data-status="working" hidden></span><span class="chip" data-status="thinking" hidden></span><span class="chip" data-status="waiting" hidden></span><span class="chip" data-status="shell" hidden></span><span class="chip" data-status="idle" hidden></span><span class="chip" data-status="done" hidden></span></div>
-<p id="counts" role="status"></p>
+<p id="counts" role="status"></p><p id="note" role="status"></p>
 <p id="demo" hidden><b>Demo</b><span role="status"></span><button>Exit demo</button></p>
 <div id="update" hidden><p><span role="status"></span><button class="how" aria-expanded="false">How to update</button><button class="later">Not now</button></p><p class="cmd" hidden><code>paseo plugin update ai-office || paseo plugin update agent-office</code><button class="take">Copy</button></p></div>
-<div class="row"><button id="fit">Whole office</button><button id="alerts" class="alerts" role="switch" aria-checked="false" aria-describedby="why" hidden>Alerts</button><span id="score"></span></div><p id="why" role="status"></p></section>
+<div class="row"><button id="fit">Whole office</button><button id="switch" aria-keyshortcuts="v" title="Plain list view (V)">List</button><button id="alerts" class="alerts" role="switch" aria-checked="false" aria-describedby="why" hidden>Alerts</button><span id="score"></span></div><p id="why" role="status"></p></section>
 <aside class="panel" id="side" aria-label="What needs you">
 <nav id="tabs" role="tablist"><button role="tab" data-tab="needs">Needs you<span hidden></span></button><button role="tab" data-tab="prs">PRs<span hidden></span></button><button role="tab" data-tab="warnings">Warnings<span hidden></span></button><button role="tab" data-tab="today">Today</button><button role="tab" data-tab="team">Team</button></nav>
 <div id="body" role="tabpanel"><div id="items"></div><div id="list" hidden></div></div></aside>
 <aside class="panel" id="card" aria-label="Agent details" hidden><div class="top"><div class="line"><h2></h2><em></em><button class="chat" hidden>Open chat</button><button class="close">Close</button></div><p class="role"></p><p class="task"></p><canvas id="screen" width="640" height="384" aria-hidden="true"></canvas><p class="doing"></p><p class="blocked" hidden></p><p class="proof" hidden><span></span><button class="check" hidden></button></p><p class="context" hidden></p><p class="facts"></p></div><section class="files" hidden></section><ol></ol></aside>
+<section class="panel" id="rows" aria-label="Everyone in view" hidden><div class="tools"><input id="find" type="text" autocomplete="off" placeholder="Filter by name, task, project or state  /" aria-label="Filter by name, task, project or state" aria-keyshortcuts="/"><span role="status"><button id="sort" hidden>Order changed. Sort now</button></span></div><p id="found" class="unseen" role="status"></p><div id="scroll"><div id="nobody"></div><div id="groups"></div></div></section>
 <div id="tags" hidden></div>
 <div id="bottom"><div id="hint"></div></div>
 <script>addEventListener('error',e=>{document.querySelector('#counts').textContent='The 3D view could not start: '+e.message})</script>

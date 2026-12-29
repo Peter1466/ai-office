@@ -6,13 +6,14 @@ import { Cat } from './person.js'
 import { $, set, office, workers, taken, isStill, watched, settle } from './state.js'
 import { renderer, scene, camera, orbit, daylight, fitSun, fitDisplay, fitFog, frameAll, glide, keepInside, setLighter, focusOn } from './view.js'
 import { player, youTag, keys, movePlayer, resetPlayer } from './player.js'
-import { writeHeader, sharpenCard, tags, detail, postSign, drawAlerts } from './hud.js'
+import { writeHeader, sharpenCard, tags, detail, postSign, drawAlerts, showWanted } from './hud.js'
 import { drawPanel, takeReport, onDemo, leaveDemo, drawUpdate } from './inbox.js'
 import { showcase } from './demo.mjs'
 import { drawBoard } from './board.js'
 import { Worker } from './worker.js'
 import { startLoop } from './loop.js'
 import { nabil } from './nabil.js'
+import { drawList, onView, setList } from './list.js'
 
 const cat = new Cat(); scene.add(cat.g)
 
@@ -40,7 +41,7 @@ function announce(d, isSwitch) {
 function renderPage(d) {
   office.data = d
   const head = writeHeader(d)
-  drawUpdate(d.update); drawPanel()
+  drawUpdate(d.update); drawPanel(); drawList()
   if (office.openId) detail()
   return head
 }
@@ -70,7 +71,8 @@ function renderScene(d, { title, counts }) {
   office.room.outside.park(d.people.length)
 }
 
-function render(d) { const head = renderPage(d); renderScene(d, head) }
+// The list view draws nothing and builds nothing in three dimensions
+function render(d) { const head = renderPage(d); if (!office.isList) renderScene(d, head); showWanted() }
 
 // Who has arrived at the places that react to them
 function arrivals() {
@@ -104,7 +106,7 @@ function frame(ms) {
 const isAnyoneMoving = () => nabil.body.isWalking || [...workers.values()].some(w => w.body.isWalking || w.isPlaying)
 // Once a second while another app is in front: enough for a second screen, close to nothing for the battery
 const BEHIND = 1
-let isBehind = false, wake = () => {}
+let isBehind = false, wake = () => {}, setPaused = () => {}
 function setBehind(isOn) { isBehind = isOn; if (!isOn) wake() }
 // Frames a second: full while you or the camera move, half while somebody walks or plays, a quarter while
 // everyone sits (the slow cat does not count), low when nobody works there, and barely any when motion is turned off
@@ -117,6 +119,14 @@ const touch = () => { inputAt = performance.now(); wake() }
 for (const type of ['pointerdown', 'pointerup', 'wheel', 'keydown', 'resize']) addEventListener(type, touch, { capture: true, passive: true })
 addEventListener('pointermove', e => { if (e.buttons) touch() }, { capture: true, passive: true })
 
+// Coming back from the list seats everyone at once, and nobody announces what you have already read there
+onView(isList => {
+  keys.clear(); setPaused(isList); office.selected = null; $('#tags').hidden = true
+  if (office.data) render(office.data)
+})
+// The remembered view is taken from the first reading only, so a later one never undoes your choice
+let isViewKnown = false
+
 // The demo lives in this page only, and gives way as soon as a real session appears
 let reading = null
 function setDemo(isOn) {
@@ -127,13 +137,14 @@ function setDemo(isOn) {
 }
 onDemo(() => setDemo(true)); $('#demo button').onclick = () => setDemo(false)
 
-;({ wake } = startLoop(renderer, renderer.domElement, frame, rate, setLighter, isSeen => parent.postMessage({ isSeen }, '*')))
+;({ wake, setPaused } = startLoop(renderer, renderer.domElement, frame, rate, setLighter, isSeen => parent.postMessage({ isSeen }, '*')))
 addEventListener('focus', () => { setBehind(false); parent.postMessage({ isFocused: true }, '*') }); addEventListener('blur', () => parent.postMessage({ isFocused: false }, '*'))
 addEventListener('message', e => {
   if (e.source !== parent) return
   if (typeof e.data?.isBehind === 'boolean') return setBehind(e.data.isBehind)
   if (e.data?.people) {
     reading = e.data
+    if (!isViewKnown) { isViewKnown = true; setList(!!e.data.isList) }
     if (!office.isDemo) render(e.data); else if (e.data.sessions.length) setDemo(false)
   } else if (e.data?.report) takeReport(e.data.report)
   else if (e.data?.answered) { settle(e.data.answered.key, e.data.answered.status); drawPanel(); if (office.data) drawAlerts(); if (office.openId) detail() } else if (e.data?.error) set($('#counts'), 'Lost touch with the office: ' + e.data.error)
