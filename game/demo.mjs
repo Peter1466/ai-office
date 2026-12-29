@@ -32,7 +32,7 @@ export const office = (count, isEmpty, at = Date.parse('2026-01-15T12:00:00Z')) 
     p.fileCount = i % 5 === 4 ? 0 : i ? 3 : 24
     p.files = Array.from({ length: Math.min(p.fileCount, 20) }, (_, k) => ({ path: `/demo/shop/src/cart/${['total', 'items', 'tax', 'coupon', 'order'][k % 5]}${k > 4 ? k : ''}.js`, at: now - k * 60000, via: k % 4 === 2 ? 'shell' : 'edit' }))
   }
-  return { now, selected: 'all', left: 0, home: [], prs, needs, warnings, canOpen: true, sessions: count ? [{ id: 's', name: 'Demo', project: 'demo' }] : [], people }
+  return { now, selected: 'all', left: 0, alerts: { isOn: false, canChange: true }, home: [], prs, needs, warnings, canOpen: true, sessions: count ? [{ id: 's', name: 'Demo', project: 'demo' }] : [], people }
 }
 // The same office with names a visitor can read
 export function showcase(at) {

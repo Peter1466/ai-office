@@ -1,7 +1,7 @@
 // The text around the 3D view: name tags, the side card, the team list and the header.
 import * as THREE from 'three'
 import { fit, screenHeight } from './screen.js'
-import { $, set, office, workers, LABEL, ago, canChat, openChat, watched, send, sendOnce, statusOf, isTaken, sayAsk, placeLine, isShellBusy, labelOf, toolName, UNREADABLE, maybeLine } from './state.js'
+import { $, set, office, workers, LABEL, ago, canChat, openChat, watched, send, sendOnce, sent, SAID, statusOf, isTaken, sayAsk, placeLine, isShellBusy, labelOf, toolName, UNREADABLE, maybeLine } from './state.js'
 import { camera, renderer, frameAll, focusOn } from './view.js'
 
 // The side card gets its own drawing at the sharpness of the display, not a stretched copy of the small one
@@ -84,6 +84,21 @@ function signFor(p, d) {
 }
 const count = n => n < 1000 ? String(n) : n < 1e6 ? Math.round(n / 1000) + 'k' : (n / 1e6).toFixed(1) + 'M'
 const spent = p => p.cost || p.tokens && `${count(p.tokens.input + p.tokens.cached)} tokens in, ${count(p.tokens.output)} out`
+// Why the last click did not change the switch
+const ALERTS_SAID = { refused: 'Could not change the settings file', failed: SAID.failed, demo: SAID.demo }
+export function drawAlerts() {
+  const alerts = office.data.alerts, box = $('#alerts'); box.hidden = !alerts
+  if (!alerts) return set($('#why'), '')
+  // A click is spent once the reading shows another state
+  if (sent.has('alerts') && sent.get('alerts').stamp !== alerts.isOn) sent.delete('alerts')
+  box.setAttribute('aria-checked', alerts.isOn); box.disabled = !alerts.canChange
+  set($('#why'), alerts.canChange ? ALERTS_SAID[statusOf('alerts', alerts.isOn)] || '' : "Alerts can't be changed: check the settings file")
+}
+// Not disabled while on its way, so the keyboard focus stays on it
+$('#alerts').onclick = () => {
+  const { isOn } = office.data.alerts; if (statusOf('alerts', isOn) === 'refused') sent.delete('alerts')
+  if (sendOnce('alerts', { alerts: !isOn }, isOn)) drawAlerts()
+}
 // Returns what the wall board shows above the pull requests
 export function writeHeader(d) {
   const n = s => s === 'waiting' && d.needs ? new Set(watched(d.needs).map(x => x.person)).size : d.people.filter(p => p.status === s && !isShellBusy(p) && !p.isUnreadable).length
@@ -97,7 +112,7 @@ export function writeHeader(d) {
   const key = JSON.stringify(opts)
   if (pick.dataset.key !== key) { pick.dataset.key = key; pick.replaceChildren(...opts.map(([v, t]) => new Option(t, v))) }
   if (document.activeElement !== pick) pick.value = d.selected
-  drawTeam(d)
+  drawTeam(d); drawAlerts()
   return { title, counts }
 }
 // Whoever needs you, then whoever is busy, then whoever is on a break

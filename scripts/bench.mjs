@@ -115,6 +115,11 @@ async function checkClient(check) {
   const stray = 'https://github.com/demo/demo/pull/999', quiet = reading.prs[0].url
   check('one that is not listed is not', await ask({ askFix: stray }) === JSON.stringify([[], [answer('fix:' + stray, 'gone')]]))
   check('nor one with nothing to fix', await ask({ askFix: quiet }) === JSON.stringify([[], [answer('fix:' + quiet, 'refused')]]))
+  check('the alerts switch is passed on', await ask({ alerts: true }) === JSON.stringify([[['office.set_alerts', { isOn: true }]], [answer('alerts', 'sent')]]))
+  reading.alerts = { isOn: false, canChange: false }; node = { type: full.addAgentPanel.Component, props }; while (typeof node.type === 'function') node = node.type(node.props)
+  const locked = find(node); if (locked.ref) locked.ref.current = frame.ref.current
+  posted.length = 0; calls.length = 0; locked.onMessage({ alerts: true })
+  check('but not when the settings cannot be written', calls.length === 0 && posted[0]?.answered.status === 'refused')
 }
 
 await send('Runtime.enable'); await send('Page.enable'); await send('Performance.enable')
@@ -503,6 +508,23 @@ if (mode === 'smoke') {
   const moved2 = fixable({ updatedAt: 1 }); moved2.prs.splice(0, 2); await run('__step(30)'); await post(moved2); await run('__step(1)'); await sent()
   await tapOn(fix(103)); check('a fix click just after the rows moved is ignored', (await sent()) === '')
   await run('__step(30)'); await tapOn(fix(103)); check('and lands once they rest', (await sent()) === `{"askFix":"${pull}"}`)
+  // Alerts outside the office
+  const alerts = (isOn, canChange = true) => ({ ...office(12), alerts: { isOn, canChange } })
+  const isChecked = () => run(`document.querySelector('#alerts').getAttribute('aria-checked')`)
+  await post(alerts(false)); await run('__step(10)'); await sent()
+  check('the alerts switch is off and labelled', await isChecked() === 'false' && await text('#alerts') === 'Alerts' && await run(`document.querySelector('#alerts').getAttribute('role') === 'switch' && !document.querySelector('#why').textContent`))
+  await run(`document.querySelector('#alerts').focus()`); const space = async () => { await send('Input.dispatchKeyEvent', { type: 'keyDown', key: ' ', code: 'Space', windowsVirtualKeyCode: 32, text: ' ' }); await send('Input.dispatchKeyEvent', { type: 'keyUp', key: ' ', code: 'Space', windowsVirtualKeyCode: 32 }); await run('__step(3)') }
+  await space(); await space()
+  check('the keyboard turns it on, once, and keeps the focus', (await sent()) === '{"alerts":true}' && await run(`document.activeElement.id`) === 'alerts')
+  await answered('alerts', 'sent'); await post(alerts(true)); await run('__step(5)')
+  check('it shows what the reading says', await isChecked() === 'true')
+  await sent(); await click('#alerts'); check('and can be turned off again', (await sent()) === '{"alerts":false}')
+  await answered('alerts', 'failed'); check('a failed change says so', await text('#why') === 'Could not send. Try again')
+  await sent(); await click('#alerts'); check('and can be tried again', (await sent()) === '{"alerts":false}')
+  await answered('alerts', 'refused'); check('a refused change says so', await text('#why') === 'Could not change the settings file')
+  await sent(); await click('#alerts'); check('and it can be asked again too', (await sent()) === '{"alerts":false}')
+  await post(alerts(false, false)); await run('__step(5)'); await click('#alerts')
+  check('it is off limits with a reason when the settings cannot be written', (await sent()) === '' && !(await isOn('#alerts')) && (await text('#why')).startsWith("Alerts can't be changed"))
   // An agent known only through Paseo is named by its provider, with nothing made up about it
   const other = () => {
     const d = office(12), who = { tool: 'other', provider: 'OpenCode' }
@@ -518,8 +540,8 @@ if (mode === 'smoke') {
   await click('#card .close'); await click('#list [data-id=p0]'); check('a Claude card still counts its actions', (await text('#card .facts')).includes('12 actions'))
   await click('#card .close')
   // An older server sends none of the new fields
-  const old = office(12); delete old.needs; delete old.warnings; delete old.canOpen; for (const p of old.prs) { delete p.next; delete p.turn; delete p.updatedAt }
-  await post(old); await run('__step(10)'); await openTab('prs'); check('old data still draws', await run(`document.querySelectorAll('#items .item').length`) === 7)
+  const old = office(12); delete old.needs; delete old.alerts; delete old.warnings; delete old.canOpen; for (const p of old.prs) { delete p.next; delete p.turn; delete p.updatedAt }
+  await post(old); await run('__step(10)'); await openTab('prs'); check('old data still draws', await run(`document.querySelectorAll('#items .item').length`) === 7 && await run(`document.querySelector('#alerts').hidden`))
   await send('Page.navigate', { url: 'file://' + await hooked() }); await sleep(1500); await run('__step(2)'); await post(other()); await run('__step(30)')
   const worn = id => run(`(() => { const all = new Set(); __office.workers.get('${id}').body.g.traverse(o => { const c = o.geometry?.attributes.color; if (!c) return; for (let i = 0; i < c.count; i++) all.add('#' + [c.getX(i), c.getY(i), c.getZ(i)].map(v => Math.round(255 * (v <= .0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - .055)).toString(16).padStart(2, '0')).join('')) }); return [...all].join() })()`)
   const grey = await worn('p5'), clay = await worn('p0')
