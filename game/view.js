@@ -81,10 +81,13 @@ export function keepInside() {
 
 export function fitFog() { scene.fog.near = camera.position.distanceTo(orbit.target) + 22; scene.fog.far = scene.fog.near + 75 }
 
-let width = 0, height = 0, density = 0
+let width = 0, height = 0, density = 0, sharpest = 2
+const pickDensity = () => Math.max(1, Math.min(devicePixelRatio, sharpest))
+// Fewer pixels for a machine that cannot keep up
+export function setLighter(isOn) { sharpest = isOn ? 1.25 : 2; renderer.setPixelRatio(pickDensity()) }
 function resize() {
   const w = innerWidth, h = innerHeight; if (!w || !h) return
-  renderer.setPixelRatio(Math.max(1, Math.min(devicePixelRatio, 2))); renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); if (office.room && !focusId) frameAll(true)
+  renderer.setPixelRatio(pickDensity()); renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); if (office.room && !focusId) frameAll(true)
 }
 // Checked on every frame, because moving to another display changes the pixel density without a resize event
 export function fitDisplay() {

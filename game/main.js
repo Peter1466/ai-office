@@ -2,7 +2,7 @@
 import { buildRoom, COLS } from './world.js'
 import { Cat } from './person.js'
 import { $, set, office, workers, taken, isStill, watched, settle } from './state.js'
-import { renderer, scene, camera, orbit, daylight, fitSun, fitDisplay, fitFog, frameAll, glide, keepInside } from './view.js'
+import { renderer, scene, camera, orbit, daylight, fitSun, fitDisplay, fitFog, frameAll, glide, keepInside, setLighter } from './view.js'
 import { player, youTag, keys, movePlayer, resetPlayer } from './player.js'
 import { writeHeader, sharpenCard, tags, detail, postSign } from './hud.js'
 import { drawPanel, takeReport, onDemo, leaveDemo, drawUpdate } from './inbox.js'
@@ -82,11 +82,12 @@ function frame(ms) {
   fitFog(); glide(dt); isCameraMoving = orbit.update(); keepInside(); renderer.render(scene, camera); tags(youTag, player.pos, nabil)
 }
 
-// Frames a second: full while you or the camera move, half while the office just goes about its day,
-// low when nobody works there, and barely any when motion is turned off
+const isAnyoneMoving = () => nabil.body.isWalking || [...workers.values()].some(w => w.body.isWalking || w.isPlaying)
+// Frames a second: full while you or the camera move, half while somebody walks or plays, a third while
+// everyone sits (the slow cat does not count), low when nobody works there, and barely any when motion is turned off
 function rate(ms) {
   if (keys.size || player.isWalking || isCameraMoving || ms - inputAt < 1000) return 60
-  return isStill ? 4 : workers.size ? 30 : 12
+  return isStill ? 4 : !workers.size ? 12 : isAnyoneMoving() ? 30 : 20
 }
 const touch = () => { inputAt = performance.now() }
 for (const type of ['pointerdown', 'pointerup', 'wheel', 'keydown', 'resize']) addEventListener(type, touch, { capture: true, passive: true })
@@ -102,7 +103,7 @@ function setDemo(isOn) {
 }
 onDemo(() => setDemo(true)); $('#demo button').onclick = () => setDemo(false)
 
-startLoop(renderer, renderer.domElement, frame, rate)
+startLoop(renderer, renderer.domElement, frame, rate, setLighter)
 addEventListener('message', e => {
   if (e.source !== parent) return
   if (e.data?.people) {

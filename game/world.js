@@ -30,8 +30,13 @@ export function box(parent, w, h, d, color, x, y, z, r = 0) {
   m.position.set(x, y, z); m.castShadow = m.receiveShadow = true; parent.add(m)
   return m
 }
+const tubeGeo = (r1, r2, h, seg) => {
+  const key = ['tube', r1, r2, h, seg].join()
+  if (!geos.has(key)) geos.set(key, new THREE.CylinderGeometry(r1, r2, h, seg))
+  return geos.get(key)
+}
 export function tube(parent, r1, r2, h, color, x, y, z, seg = 16) {
-  const m = new THREE.Mesh(new THREE.CylinderGeometry(r1, r2, h, seg), typeof color === 'string' ? mat(color) : color)
+  const m = new THREE.Mesh(tubeGeo(r1, r2, h, seg), typeof color === 'string' ? mat(color) : color)
   m.position.set(x, y, z); m.castShadow = m.receiveShadow = true; parent.add(m)
   return m
 }

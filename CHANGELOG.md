@@ -6,7 +6,7 @@ To update: `paseo plugin update ai-office`
 
 ## 0.3.0
 
-- In progress.
+- **Lighter:** less work for the graphics card, and a slow computer gets a simpler picture until it keeps up again.
 
 ## 0.2.0
 

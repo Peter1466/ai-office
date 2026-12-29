@@ -22,8 +22,9 @@ const game = bundle.outputFiles[0].text
 // Fixed randomness, draw call counting and, for screenshots, a clock that only moves when told to
 const harness = `(() => {
   let seed = 5; Math.random = () => (seed = (seed * 16807) % 2147483647) / 2147483647
-  const n = window.__n = { draws: 0, frames: 0, uploads: 0, tris: 0 }; let inFrame = false
+  const n = window.__n = { draws: 0, frames: 0, uploads: 0, tris: 0, live: 0 }; let inFrame = false
   const G = WebGL2RenderingContext.prototype
+  for (const [k, d] of [['createBuffer', 1], ['deleteBuffer', -1]]) { const f = G[k]; G[k] = function (...a) { if (d > 0 || a[0]) n.live += d; return f.apply(this, a) } }
   for (const k of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced']) { const f = G[k]; G[k] = function (...a) { n.draws++; inFrame = true; return f.apply(this, a) } }
   for (const k of ['texImage2D', 'texSubImage2D']) { const f = G[k]; G[k] = function (...a) { n.uploads++; return f.apply(this, a) } }
   const raf = window.requestAnimationFrame.bind(window)
@@ -122,6 +123,16 @@ if (mode === 'smoke') {
   const hide = hidden => run(`Object.defineProperty(document, 'hidden', { configurable: true, get: () => ${hidden} }); document.dispatchEvent(new Event('visibilitychange'))`)
   await hide(true); await run('__n.draws = 0; __step(30)'); check('nothing is drawn while hidden', await run('__n.draws') === 0)
   await hide(false); await run('__step(30)'); check('drawing resumes when shown', await run('__n.draws') > 0)
+  // Arrivals and departures must free what they put on the graphics card
+  const round = async () => { await feed(12); await run('__step(900)'); await feed(0); await run('__step(900)') }
+  await round(); const held = await run('__n.live')
+  for (let i = 0; i < 3; i++) await round()
+  const left = await run('__n.live'); check(`people leaving free their buffers (${held} then ${left})`, left <= held)
+  // Ten seconds of an office where everyone stands and waits takes fewer than 30 frames a second
+  const still = office(12); for (const p of still.people) Object.assign(p, { status: 'waiting', blocker: null })
+  await open('#virtual'); await run('__step(2)'); await post(still); await run('__step(900)')
+  const frames = await run('(() => { let n = 0; for (let i = 0; i < 600; i++) { const d = __n.draws; __step(1, 1000 / 60); n += __n.draws > d } return n })()')
+  check(`a calm office draws less often (${frames} frames in 10 s)`, frames > 0 && frames < 280)
   await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
   await open('#virtual'); await run('__step(2)'); await feed(12); await run('__n.draws = 0; __step(90)'); check('reduced motion draws, but seldom', await run('__n.draws') > 0)
 } else if (mode === 'panel') {

@@ -4,7 +4,7 @@ Runs on every pull request and on main (`.github/workflows/ci.yml`). Require the
 
 | Job | Fails when | Run it locally |
 |---|---|---|
-| `check` | install, typecheck or server tests fail, a generated file is stale, a walking route crosses the glass, a prop is lost, or the built page does not draw and open its panel | `npm run page`, `npx tsc --noEmit`, `node --test scripts/server.test.mjs`, `node scripts/check.mjs`, `node scripts/walls.mjs`, `node scripts/inventory.mjs`, `node scripts/boot.mjs` |
+| `check` | install, typecheck or tests fail, a generated file is stale, a walking route crosses the glass, a prop is lost, or the built page does not draw and open its panel | `npm run page`, `npx tsc --noEmit`, `node --test scripts/server.test.mjs scripts/loop.test.mjs`, `node scripts/check.mjs`, `node scripts/walls.mjs`, `node scripts/inventory.mjs`, `node scripts/boot.mjs` |
 | `load` | installing the checkout from git into a fresh Paseo daemon does not reach "running" | `node scripts/load.mjs` |
 | `rules` | a key or private name is found, or shipped files changed without a new version and CHANGELOG.md section | `node scripts/scan.mjs`, `BASE=origin/main node scripts/release.mjs` |
 
