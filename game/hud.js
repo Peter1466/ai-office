@@ -1,7 +1,7 @@
 // The text around the 3D view: name tags, the side card, the team list and the header.
 import * as THREE from 'three'
 import { fit, screenHeight } from './screen.js'
-import { $, set, office, workers, LABEL, ago, canChat, openChat, watched, send, sendOnce, statusOf, isTaken, SAID, placeLine, isShellBusy, labelOf, toolName, UNREADABLE, MAYBE } from './state.js'
+import { $, set, office, workers, LABEL, ago, canChat, openChat, watched, send, sendOnce, statusOf, isTaken, SAID, placeLine, isShellBusy, labelOf, toolName, UNREADABLE, maybeLine } from './state.js'
 import { camera, renderer, frameAll, focusOn } from './view.js'
 
 // The side card gets its own drawing at the sharpness of the display, not a stretched copy of the small one
@@ -19,7 +19,7 @@ const SHELL = 'Background command still running'
 function says(p) {
   if (isProdWrite(p)) return '⚠ Looks like a write on PROD'
   if (p.isUnreadable) return UNREADABLE
-  if (p.isMaybeWaiting && p.status !== 'waiting') return MAYBE
+  if (p.isMaybeWaiting && p.status !== 'waiting') return maybeLine(p)
   if (isShellBusy(p)) return SHELL
   if (p.status === 'working') return p.now?.text || 'Working'
   if (p.status === 'waiting') return p.now?.text || 'Waiting for your answer'

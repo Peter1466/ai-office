@@ -1,7 +1,7 @@
 {
   "name": "ai-office",
   "private": true,
-  "version": "0.3.1",
+  "version": "0.4.0",
   "files": [
     "paseo-plugin.json",
     "OVERVIEW.md",
@@ -35,7 +35,7 @@
     "node": ">=24"
   },
   "license": "MIT",
-  "description": "See your Claude Code sessions as people in a 3D office, even ones you started outside Paseo, and which are waiting on you",
+  "description": "See your Claude Code and Codex sessions as people in a 3D office, even ones you started outside Paseo, and which are waiting on you",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/Peter1466/ai-office.git"

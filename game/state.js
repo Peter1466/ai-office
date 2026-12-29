@@ -47,7 +47,7 @@ export const labelOf = p => p.isUnreadable ? 'Log not readable' : isShellBusy(p)
 export const toolName = x => x.tool === 'codex' ? 'Codex' : ''
 export const UNREADABLE = "This Codex version writes a log the office can't read yet"
 // A guess from the log, so it is said as one and never counted as needing you
-export const MAYBE = 'May be waiting for your OK. Check its terminal.'
+export const maybeLine = p => `May be waiting for your OK. ${canChat(p.agentId) ? 'Open its chat to check' : 'Check its terminal'}.`
 export const names = ids => ids.map(id => office.data.people.find(p => p.id === id)?.name).filter(Boolean).join(', ')
 
 // The latest reading of the office, the room built for it, the game clock and whose card is open
