@@ -1,0 +1,106 @@
+name: CI
+
+on:
+  pull_request:
+    # labeled and unlabeled, so that adding "no-release" runs the check again
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Generated files are committed as they are built
+        run: |
+          npm run page
+          if [ -n "$(git status --porcelain)" ]; then
+            git status --short
+            echo "::error::Generated files are stale. Run npm run page and commit the result."
+            exit 1
+          fi
+      - run: npx tsc --noEmit
+      - run: node --test scripts/server.test.mjs
+      - name: The office state matches its contract with no Claude data
+        run: node scripts/check.mjs
+      - run: node scripts/walls.mjs
+      - name: No prop was lost or moved
+        run: |
+          if ! node scripts/inventory.mjs; then
+            echo "::error::The scene differs from scripts/inventory.json. If that is intended, run node scripts/inventory.mjs --write and commit it."
+            exit 1
+          fi
+      - name: The built page draws and its panel opens
+        run: node scripts/boot.mjs
+        timeout-minutes: 2
+
+  load:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: .github/paseo/package-lock.json
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: .github/paseo
+      - name: The plugin installs from git and runs
+        run: node scripts/load.mjs
+        env:
+          PASEO_BIN: .github/paseo/node_modules/.bin/paseo
+
+  rules:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      # No npm install in this job: nothing from the registry runs next to the secret
+      - name: No keys or private names
+        run: node scripts/scan.mjs
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          PRIVATE_NAMES: ${{ secrets.PRIVATE_NAMES }}
+      - name: Shipped changes raise the version
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        run: node scripts/release.mjs
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          SKIP_RELEASE: ${{ contains(github.event.pull_request.labels.*.name, 'no-release') }}
+
+  ok:
+    if: ${{ always() }}
+    needs: [check, load, rules]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Every job passed
+        run: test "$PASSED" = true
+        env:
+          PASSED: ${{ !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && !contains(needs.*.result, 'skipped') }}
