@@ -1,11 +1,11 @@
 // @ts-nocheck
 // Where Codex keeps its open chats under ~/.codex, and its log lines as the rows the office already reads.
-import { execFile } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { isAlive, readJson } from './claude.ts'
+import { run } from './run.ts'
 import { clip, mask } from './text.ts'
 
 export const CODEX = process.env.CODEX_HOME || path.join(os.homedir(), '.codex')
@@ -29,7 +29,7 @@ function askOwners(ids) {
   const again = ids.some(id => !owners.has(id) && isNewLock(id)) ? ASK_AGAIN_WHEN_NEW : ASK_AGAIN
   if (asked.isBusy || (asked.names === names && !(isOrphaned && Date.now() - asked.at > again))) return
   asked = { names, at: Date.now(), isBusy: true }
-  execFile('lsof', ['-F', 'pn', '+d', LOCKS], { timeout: 5000 }, (error, out) => {
+  run('lsof', ['-F', 'pn', '+d', LOCKS], { timeout: 5000 }, (error, out) => {
     asked.isBusy = false
     // lsof exits 1 when nothing is open, which is an answer; without the program there is none
     isWithoutLsof = error?.code === 'ENOENT'
