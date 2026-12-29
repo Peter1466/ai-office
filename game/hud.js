@@ -1,7 +1,7 @@
 // The text around the 3D view: name tags, the side card, the team list and the header.
 import * as THREE from 'three'
 import { fit, screenHeight } from './screen.js'
-import { $, set, office, workers, LABEL, ago, canChat, openChat, watched, send, sendOnce, statusOf, isTaken, SAID, placeLine, isShellBusy } from './state.js'
+import { $, set, office, workers, LABEL, ago, canChat, openChat, watched, send, sendOnce, statusOf, isTaken, SAID, placeLine, isShellBusy, labelOf } from './state.js'
 import { camera, renderer, frameAll, focusOn } from './view.js'
 
 // The side card gets its own drawing at the sharpness of the display, not a stretched copy of the small one
@@ -81,8 +81,9 @@ const count = n => n < 1000 ? String(n) : n < 1e6 ? Math.round(n / 1000) + 'k' :
 const spent = p => p.cost || p.tokens && `${count(p.tokens.input + p.tokens.cached)} tokens in, ${count(p.tokens.output)} out`
 // Returns what the wall board shows above the pull requests
 export function writeHeader(d) {
-  const n = s => s === 'waiting' && d.needs ? new Set(watched(d.needs).map(x => x.person)).size : d.people.filter(p => p.status === s).length
+  const n = s => s === 'waiting' && d.needs ? new Set(watched(d.needs).map(x => x.person)).size : d.people.filter(p => p.status === s && !isShellBusy(p)).length
   for (const k of ['working', 'thinking', 'waiting', 'idle', 'done']) { const c = $(`#chips [data-status=${k}]`); c.hidden = !n(k); set(c, `${n(k)} ${k === 'waiting' && n(k) > 1 ? 'need you' : LABEL[k].toLowerCase()}`) }
+  const shells = d.people.filter(isShellBusy).length, chip = $('#chips [data-status=shell]'); chip.hidden = !shells; set(chip, `${shells} ${shells > 1 ? 'commands' : 'command'} still running`)
   const title = d.selected === 'all' && !d.isHidden ? 'Everyone in the office' : d.sessions.find(s => s.id === d.selected)?.name || (d.isHidden ? 'Hidden by your show setting' : 'This session has ended')
   const counts = [`${d.people.length} in`, `${n('working') + n('thinking')} busy`, n('waiting') && `${n('waiting')} ${n('waiting') > 1 ? 'need' : 'needs'} you`, d.left && `${d.left} went home`].filter(Boolean).join(' · ')
   set($('#title'), title); set($('#counts'), d.left ? `${d.left} went home` : '')
@@ -107,7 +108,7 @@ function drawTeam(d) {
   for (const p of d.people) {
     const li = rowOf(p.id); li.onclick = () => show(p.id)
     const team = p.session || ''; if (!teams.has(team)) teams.set(team, []); teams.get(team).push([p, li])
-    li.disabled = false; li.dataset.status = p.status; set(li.children[0], p.name); set(li.children[1], `${p.role} · ${LABEL[p.status]}`); set(li.children[2], p.task); set(li.children[3], says(p))
+    li.disabled = false; li.dataset.status = p.status; set(li.children[0], p.name); set(li.children[1], `${p.role} · ${labelOf(p)}`); set(li.children[2], p.task); set(li.children[3], says(p))
     const proof = li.children[4]; proof.dataset.state = p.proof?.state || ''; set(proof, proofLine(p, d.now)); proof.hidden = !p.proof || p.proof.state === 'unknown'
   }
   for (const h of d.home || []) {
@@ -144,12 +145,16 @@ function spreadTags(list) {
   const put = [], head = $('#head').getBoundingClientRect(), overlapping = a => put.find(b => Math.abs(a.x - b.x) < (a.w + b.w) / 2 + 3 && a.y > b.y - b.h - 3 && a.y - a.h < b.y + 3)
   const isUnderHead = a => a.x - a.w / 2 < head.right && a.y - a.h < head.bottom
   const isHeld = a => a.el.matches(':hover, :focus-visible') ? 1 : 0
+  const panels = [$('#side'), $('#card')].map(e => e.getBoundingClientRect()).filter(r => r.width)
+  const isUnderPanel = a => panels.some(r => a.x + a.w / 2 > r.left && a.x - a.w / 2 < r.right && a.y > r.top && a.y - a.h < r.bottom)
   // A tag being pointed at is placed first, so it does not slide away from the pointer as it opens
   for (const a of list.filter(Boolean).sort((p, q) => isHeld(q) - isHeld(p) || q.y - p.y)) {
     for (let i = 0, hit; i < 12 && (hit = overlapping(a)); i++) a.y = hit.y - hit.h - 4
     // One that would end up behind the header goes just below it instead
     if (isUnderHead(a)) { a.y = head.bottom + a.h + 4; for (let i = 0, hit; i < 12 && (hit = overlapping(a)); i++) a.y = hit.y + a.h + 4 }
     put.push(a); a.el.style.transform = `translate(${a.x - a.w / 2}px,${a.y - a.h}px)`; a.el.style.zIndex = Math.round(a.y) + 100
+    // The panel is see-through enough to show a name behind it
+    if (isUnderPanel(a)) a.el.style.visibility = 'hidden'
   }
 }
 export function tags(youTag, you, barista) {
@@ -173,7 +178,7 @@ export function closeCard() {
 }
 export function detail() {
   const data = office.data, p = data.people.find(p => p.id === office.openId); if (!p) return closeCard()
-  $('#card').dataset.status = p.status; set($('#card h2'), p.name); set($('#card em'), LABEL[p.status]); set($('#card .role'), [p.role, p.model.replace(/^claude-/, ''), placeLine(p.place)].filter(Boolean).join(' · ')); set($('#card .task'), p.task)
+  $('#card').dataset.status = p.status; set($('#card h2'), p.name); set($('#card em'), labelOf(p)); set($('#card .role'), [p.role, p.model.replace(/^claude-/, ''), placeLine(p.place)].filter(Boolean).join(' · ')); set($('#card .task'), p.task)
   set($('#card .doing'), says(p)); set($('#card .facts'), [spent(p), p.busyMs && `${ago(p.busyMs)} working`, `${p.tools} actions`, `here for ${ago(data.now - p.startedAt)}`, p.now && `this step ${ago(data.now - p.now.at)}`].filter(Boolean).join(' · '))
   const blocked = $('#card .blocked'); blocked.hidden = !p.blocker; if (p.blocker) set(blocked, /\d/.test(p.blocker.text) ? p.blocker.text : `${p.blocker.text} · ${since(data.now - p.blocker.since)}`)
   $('#card .chat').hidden = !canChat(p.agentId); $('#card .chat').onclick = () => openChat(p.agentId)

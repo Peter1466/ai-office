@@ -42,6 +42,7 @@ export const watched = needs => (needs || []).filter(n => !n.isOther && !n.isOld
 export const placeLine = place => [place?.app, place?.folder].filter(Boolean).join(' · ')
 // The turn is over but a command it started in the background is not
 export const isShellBusy = p => !!p.isShellRunning && p.status === 'idle'
+export const labelOf = p => isShellBusy(p) ? 'Command still running' : LABEL[p.status]
 export const names = ids => ids.map(id => office.data.people.find(p => p.id === id)?.name).filter(Boolean).join(', ')
 
 // The latest reading of the office, the room built for it, the game clock and whose card is open
