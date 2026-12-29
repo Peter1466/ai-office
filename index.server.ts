@@ -2,18 +2,18 @@ import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { answer, askCheck, askFix, dismiss } from "./server/answer";
 import { noteWatched } from "./server/github";
 import { setAlerts, stopNotify, syncNotify } from "./server/notify";
-import { countNeeds, officeState, officeSummary, sessionOfAgent } from "./server/office";
+import { countNeeds, officeState, officeSummary } from "./server/office";
 import { watchPaseo } from "./server/roster";
 import { addWorkflow } from "./server/workflow";
 import { answerRpc, askCheckRpc, askFixRpc, countRpc, dismissRpc, officeRpc, setAlertsRpc, summaryRpc } from "./shared/office";
 
 export default function contribute(server: PluginServerContext) {
-  server.handle(officeRpc, async ({ agentId, session, isPanel }, { paseo }) => {
+  server.handle(officeRpc, async ({ session, isPanel }, { paseo }) => {
     watchPaseo(paseo);
     if (isPanel) noteWatched();
     // Picks up the notify setting without a reload
     syncNotify(server.notifications);
-    return officeState(session || sessionOfAgent(agentId) || "all");
+    return officeState(session || "all");
   });
   server.handle(countRpc, async (_, { paseo }) => {
     watchPaseo(paseo);

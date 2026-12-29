@@ -33,7 +33,7 @@ function OfficeView({ agentId, theme, navigation }: { agentId: string } & Pick<P
   const sending = useRef(new Set<string>());
   const { data, error, refetch } = useQuery({
     queryKey: ["office", agentId, session],
-    queryFn: () => readOffice({ agentId: agentId, session, isPanel: true }),
+    queryFn: () => readOffice({ session, isPanel: true }),
     // Nothing is read for a view nobody sees, and less while another app is in front
     refetchInterval: !isSeen ? false : isBehind ? 5000 : 1000,
     retry: false,
