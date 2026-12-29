@@ -1,10 +1,13 @@
 // @ts-nocheck
 // Follows one live transcript: what somebody is doing now, and whether they are waiting to hear back.
 import fs from 'node:fs'
+import { createReader, isCodexLog } from './codex.ts'
 import { describeTool, peekAt } from './describe.ts'
 import { clip, findQuestion, isUserQueued, isUserRow, mask, resultText, screenLines, plainWords } from './text.ts'
 
 const FIRST_READ = 1024 * 1024
+// How many such parts are searched back for the model and approval policy of a long Codex turn
+const CONTEXT_PARTS = 16
 const LOG_SIZE = 40
 const MINUTE = 60_000
 // Bash is stopped or moved to the background after 10 minutes at most, so 15 is never an honest run
@@ -19,6 +22,20 @@ function limitOf(name, input = {}) {
   return name === 'Bash' ? Math.max(SHELL_LIMIT, (Number(input.timeout) || 0) + 5 * MINUTE) : TOOL_LIMIT
 }
 
+function findContext(fd, end) {
+  let carry = Buffer.alloc(0)
+  for (let to = end, left = CONTEXT_PARTS; to > 0 && left; left--) {
+    const from = Math.max(0, to - FIRST_READ), part = Buffer.alloc(to - from)
+    fs.readSync(fd, part, 0, part.length, from)
+    const data = Buffer.concat([part, carry]), cut = from ? data.indexOf(10) + 1 : 0
+    to = from
+    if (from && !cut) { carry = data; continue }
+    const line = data.subarray(cut).toString('utf8').split('\n').findLast(l => l.includes('"type":"turn_context"'))
+    if (line) return line
+    carry = data.subarray(0, cut)
+  }
+}
+
 export class Transcript {
   constructor(file) {
     this.file = file; this.reset()
@@ -30,6 +47,9 @@ export class Transcript {
     this.last = null; this.model = ''; this.tools = 0
     // said is the latest text of this turn; ask is a question from an earlier turn that nobody answered
     this.said = null; this.ask = null; this.isEnded = false; this.lastAt = 0
+    // Codex logs no busy flag, so its turns are followed here
+    this.isBusy = false; this.isDone = false; this.rowAt = 0
+    this.translate = isCodexLog(this.file) ? createReader() : null
   }
   refresh(isSidechainFile) {
     let stat
@@ -45,28 +65,40 @@ export class Transcript {
     if (stat.size === this.offset) return this
     const buf = Buffer.alloc(stat.size - this.offset)
     const fd = fs.openSync(this.file, 'r')
-    let got
-    try { got = fs.readSync(fd, buf, 0, buf.length, this.offset) } finally { fs.closeSync(fd) }
+    let got, context
+    try {
+      got = fs.readSync(fd, buf, 0, buf.length, this.offset)
+      if (skipPartial && this.translate) context = findContext(fd, this.offset + buf.indexOf(10) + 1)
+    } finally { fs.closeSync(fd) }
     this.offset += got
     let data = Buffer.concat([this.rest, buf.subarray(0, got)])
     if (skipPartial) data = data.subarray(data.indexOf(10) + 1)
+    if (skipPartial && this.translate) { this.readLine(context, isSidechainFile); this.translate.startMidway() }
     const end = data.lastIndexOf(10)
     this.rest = Buffer.from(data.subarray(end + 1))
     if (end < 0) return this
-    for (const line of data.subarray(0, end).toString('utf8').split('\n')) {
-      // A row in a shape this does not know is skipped, never fatal
-      try {
-        const row = JSON.parse(line)
-        if (!row.isSidechain || isSidechainFile) this.take(row)
-      } catch { /* not JSON, or not as expected */ }
-    }
+    for (const line of data.subarray(0, end).toString('utf8').split('\n')) this.readLine(line, isSidechainFile)
+    return this
+  }
+  // A row in a shape this does not know is skipped, never fatal
+  readLine(line, isSidechainFile) {
+    try {
+      const row = JSON.parse(line)
+      this.rowAt = Date.parse(row.timestamp) || this.rowAt
+      for (const one of this.translate ? this.translate(row) : [row]) if (!one.isSidechain || isSidechainFile) this.take(one)
+    } catch { /* not JSON, or not as expected */ }
+  }
+  // A turn the process was killed in is never ended in the log, and the chat opened again is not in it
+  dropTurnBefore(at) {
+    if (this.rowAt >= at || !(this.isBusy || this.pending.size)) return this
+    this.isBusy = false; this.pending.clear(); this.said = null
     return this
   }
   note(entry) { this.log.push(entry); if (this.log.length > LOG_SIZE) this.log.shift() }
   startTool(id, name, input, at) {
     if (!id || this.seen.has(id)) return
     this.seen.add(id); this.tools++
-    this.said = null; this.isEnded = false
+    this.said = null; this.isEnded = false; this.isDone = false
     const doing = { ...describeTool(name, input), at, id, state: 'running', peek: peekAt(name, input), name, input, limit: limitOf(name, input) }
     this.pending.set(id, doing); this.last = doing; this.note(doing)
   }
@@ -79,6 +111,14 @@ export class Transcript {
   question(isTurnOver) { return isTurnOver && this.said && findQuestion(this.said.text) ? this.said : this.ask }
   take(row) {
     const at = Date.parse(row.timestamp) || Date.now()
+    // Shown as what is happening, but not a step of its own: the commands inside are counted
+    if (row.type === 'step-started') {
+      this.isBusy = true; this.said = null; this.isEnded = false; this.isDone = false
+      const { id, kind, text, name, isEscalated, command } = row, peek = command ? peekAt('Bash', { command }) : undefined
+      return this.pending.set(id, { kind, text, at, id, state: 'running', peek, name, input: {}, limit: OPEN_ENDED.has(name) ? Infinity : SHELL_LIMIT, isEscalated })
+    }
+    if (row.type === 'step-ended') return this.pending.delete(row.id)
+    if (row.type === 'system' && row.subtype === 'turn_start') { this.isBusy = true; this.isDone = false; return this.pending.clear() }
     if (row.type === 'call-started') return this.startTool(row.toolUseId, row.name, row.input, at)
     if (row.type === 'attachment' && row.attachment?.type === 'queued_command') return this.startTurn(isUserQueued(row.attachment))
     const content = row.message?.content
@@ -107,9 +147,10 @@ export class Transcript {
       const isFromUser = isUserRow(row)
       this.startTurn(isFromUser)
       if (isFromUser || typeof content === 'string') this.pending.clear()
-    } else if (row.type === 'system' && row.subtype === 'turn_duration') this.pending.clear()
+    } else if (row.type === 'system' && row.subtype === 'turn_duration') { this.isBusy = false; this.isDone = true; this.pending.clear() }
   }
   current() { return [...this.pending.values()].at(-1) }
+  get isUnreadable() { return !!this.translate?.isUnreadable() }
 }
 
 const transcripts = new Map()

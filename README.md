@@ -1,6 +1,6 @@
 # AI Office
 
-Your Claude Code agents, working in a 3D office you can watch. It shows Claude Code agents today.
+Your Claude Code and Codex agents, working in a 3D office you can watch. Claude agents wear orange, Codex agents wear a black hoodie.
 
 ![The office](docs/office.png)
 
@@ -13,7 +13,9 @@ Every working agent is a person with a desk. Idle ones go home after 3 minutes a
 - **Warnings:** two agents editing the same file, a step that has hung, what looks like a write on a production database. They are hints, not a safety net: no warning does not mean nothing happened.
 - **Today:** what was merged, what is open and what is waiting, ready to copy.
 
-It shows **your own** agents, read from the Claude Code sessions on your computer.
+It shows **your own** agents, read from the Claude Code and Codex sessions on your computer.
+
+**What Codex can't do here yet:** you see its questions, but answer them in the chat, and there is no **Ask it to check**. Codex does not log that it waits for an approval, so for a chat outside Paseo the office can only say it *may* be waiting. The team workflow below is for Claude chats only. Codex agents do not show on Windows yet.
 
 ## Set it up with Claude
 
@@ -29,7 +31,7 @@ Claude installs [Paseo](https://paseo.sh) if you don't have it (or gives you the
 
 You need:
 
-- [Claude Code](https://code.claude.com/docs/en/setup), signed in
+- [Claude Code](https://code.claude.com/docs/en/setup) or [Codex](https://developers.openai.com/codex/cli), signed in. Both work side by side.
 - [Paseo](https://paseo.sh/download) 0.22.4 or newer. The office is a plugin that runs inside it.
 - Optional: the [GitHub CLI](https://cli.github.com), signed in, for the PR list
 
@@ -37,9 +39,9 @@ Then:
 
 1. In Paseo, open **Settings → Plugins** and turn on **Enable plugins**.
 2. Under **Plugin source**, enter `git:Peter1466/ai-office` and choose **Install plugin**.
-3. Open a Claude chat in Paseo and click **Office** above the message box.
+3. Open a Claude or Codex chat in Paseo and click **Office** above the message box.
 
-Built and tested on macOS. It has not been tried on Linux or Windows yet.
+Built and used on macOS. Every change also runs its tests on Windows and Linux, but nobody has used the office there yet.
 
 Plugins are trusted code: they run with your user's access. Read the code first if you want to; it is small.
 
@@ -56,7 +58,7 @@ Plugins are trusted code: they run with your user's access. Read the code first 
 
 ## Settings (optional)
 
-Without settings, every running Claude Code session shows. To change that, create `~/.config/agent-office/settings.json`:
+Without settings, every running Claude Code and Codex session shows. To change that, create `~/.config/agent-office/settings.json`:
 
 ```json
 {
@@ -81,10 +83,10 @@ Without settings, every running Claude Code session shows. To change that, creat
 
 ## Privacy
 
-- It reads your Claude Code and Paseo files and never edits them. It writes to a chat only when you click an answer, send a reply or click **Ask it to check**. Installs no Claude Code hooks and never edits your Claude settings.
+- It reads your Claude Code, Codex and Paseo files and never edits them. It never opens your Codex or Claude login. It writes to a chat only when you click an answer, send a reply or click **Ask it to check**. Installs no Claude Code hooks and never edits your Claude or Codex settings.
 - It keeps a few small files of its own in `~/.cache/agent-office`, readable only by you. From your session logs: the paths of changed files and their folders, the check commands it saw (passwords hidden) and whether they passed, token counts, ids and times. From GitHub: pull request links, titles, states, sizes, changed file paths and reviewer names. Also what it already asked or notified you about, and what you dismissed. No chat messages and no command output.
 - It tries to hide passwords and keys in the text it shows, but no filter catches everything. Be careful when you share your screen.
-- It looks at the names of running programs (`ps`) to say which app a chat runs in, and stores nothing from it.
+- It looks at the names of running programs (`ps`) to say which app a chat runs in, and at which program holds a Codex chat open (`lsof`), and stores nothing from it.
 - The only thing it contacts is GitHub: through your own `gh` login to read pull requests, and once a day to read the newest version number of the office. It never updates itself.
 
 ## The team workflow
@@ -135,7 +137,7 @@ On a Mac, if `paseo` is not found, use `/Applications/Paseo.app/Contents/Resourc
 | What you see | What to do |
 |---|---|
 | No Office button | Check that plugins are on, and that `paseo plugin ls` shows `ai-office` as `running` |
-| Nobody in the office | Start a Claude Code chat. Only running sessions show, and agents with nothing to do go home after 3 minutes (the Team list still shows chats that went home). **See a demo** shows made-up people |
+| Nobody in the office | Start a Claude Code or Codex chat. Only running sessions show, and agents with nothing to do go home after 3 minutes (the Team list still shows chats that went home). **See a demo** shows made-up people |
 | No pull requests | Run `gh auth status`. Only pull requests your agents opened with `gh pr create` show |
 | Something else | `paseo plugin logs ai-office` |
 

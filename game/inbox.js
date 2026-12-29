@@ -1,5 +1,5 @@
 // The one panel: what needs you first, then pull requests, warnings, today and the team.
-import { $, set, office, names, canChat, openChat, openUrl, isGithub, byTurn, TURN, isDone, watched, send, sent, sendOnce, statusOf, isTaken, SAID, isSheet, placeLine } from './state.js'
+import { $, set, office, names, canChat, openChat, openUrl, isGithub, byTurn, TURN, isDone, watched, send, sent, sendOnce, statusOf, isTaken, SAID, isSheet, placeLine, toolName } from './state.js'
 import { show, closeCard } from './hud.js'
 import { focusOn, reframe } from './view.js'
 
@@ -29,7 +29,7 @@ $('#update .take').onclick = e => copy(e.target, $('#update code').textContent, 
 const PAST = 10
 // What to do when there is nobody to show
 const HIDDEN = { all: 'Every chat is hidden by your `show` setting. Change it in the settings file to see them here.', one: 'This chat is hidden by your `show` setting. Choose Everyone at the top left for the other chats.' }
-const emptyOffice = d => d.isHidden ? HIDDEN[d.selected === 'all' ? 'all' : 'one'] : !d.sessions.length ? 'No Claude Code sessions yet. Run claude in any project and your team walks in.' : !d.people.length && !d.home?.length ? 'This session has ended. Pick another one at the top left.' : ''
+const emptyOffice = d => d.isHidden ? HIDDEN[d.selected === 'all' ? 'all' : 'one'] : !d.sessions.length ? 'No Claude Code or Codex sessions yet. Run claude or codex in any project and your team walks in.' : !d.people.length && !d.home?.length ? 'This session has ended. Pick another one at the top left.' : ''
 
 // Words typed but not sent yet, kept while the rows are rebuilt
 const drafts = new Map()
@@ -92,20 +92,24 @@ function answerRow(n, meta, parts, open, label) {
   box.tabIndex = -1; box.classList.add('full'); return box
 }
 const offer = n => n.isOffer && el('em', 'quiet', 'Offer')
+const tool = n => toolName(n) && el('em', 'quiet', toolName(n))
+// Codex outside Paseo asks a question the office can show but not answer
+const isTerminalQuestion = n => n.tool === 'codex' && n.kind === 'question' && n.answer === 'none' && !!n.place
+const hint = n => isTerminalQuestion(n) && el('span', 'hint', 'Answer it in its terminal')
 // Where a chat runs, for one that cannot be opened from here
 const where = n => !n.agentId && n.place && el('span', 'where', placeLine(n.place))
 function needRow(n) {
   const isChat = canChat(n.agentId), open = () => isChat ? openChat(n.agentId) : show(n.person), label = isChat ? 'Open chat' : 'Show at desk'
-  const meta = [el('em', 'ask', ASKS[n.kind]), offer(n), el('b', '', n.who), el('i', '', n.session), isNew(n.at) && el('mark', '', 'New'), age(n.at)]
-  const parts = [el('span', 'what', n.text), n.context && el('span', 'ctx', n.context), where(n)]
+  const meta = [el('em', 'ask', ASKS[n.kind]), tool(n), offer(n), el('b', '', n.who), el('i', '', n.session), isNew(n.at) && el('mark', '', 'New'), age(n.at)]
+  const parts = [el('span', 'what', n.text), n.context && el('span', 'ctx', n.context), where(n), hint(n)]
   const b = isPlain(n) ? row(open, meta, ...parts, choices(n), go(label)) : answerRow(n, meta, parts, open, label)
   b.dataset.person = n.person; b.dataset.id = n.id; return b
 }
 // A chat the office does not show has no desk to go to, so without a chat to open it is only read
 function otherRow(n) {
   const isChat = canChat(n.agentId), open = isChat ? () => openChat(n.agentId) : null
-  const meta = [el('em', 'quiet', ASKS[n.kind]), offer(n), el('b', '', n.session), isNew(n.at) && el('mark', '', 'New'), age(n.at, 'waiting ')]
-  const parts = [el('span', 'what', n.text), n.kind === 'background' && n.context && el('span', 'ctx', n.context), where(n)]
+  const meta = [el('em', 'quiet', ASKS[n.kind]), tool(n), offer(n), el('b', '', n.session), isNew(n.at) && el('mark', '', 'New'), age(n.at, 'waiting ')]
+  const parts = [el('span', 'what', n.text), n.kind === 'background' && n.context && el('span', 'ctx', n.context), where(n), hint(n)]
   const b = isPlain(n) ? row(open, meta, ...parts, choices(n), isChat && go('Open chat')) : answerRow(n, meta, parts, open, 'Open chat')
   b.classList.add('other'); b.dataset.id = n.id; return b
 }

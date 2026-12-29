@@ -1,13 +1,14 @@
-# Setup steps for Claude
+# Setup steps for Claude or Codex
 
-You are setting up AI Office (https://github.com/Peter1466/ai-office) for the user: a [Paseo](https://paseo.sh) plugin that shows their Claude Code agents as people in a 3D office. It shows Claude Code agents today. Nothing needs to be cloned. Do the steps in order and check each one before the next. Tell the user in one short line what you are doing. Skip what is already done.
+You are setting up AI Office (https://github.com/Peter1466/ai-office) for the user: a [Paseo](https://paseo.sh) plugin that shows their Claude Code and Codex agents as people in a 3D office. Nothing needs to be cloned. Do the steps in order and check each one before the next. Tell the user in one short line what you are doing. Skip what is already done.
 
 **Ask first, every time:** before installing an app, and before turning plugins on. If the user says no, stop there and say what is left.
 
 ## 1. Check what is there
 
 ```bash
-claude --version      # the user must also be signed in: run `claude auth status`
+claude --version      # one of these two, signed in: run `claude auth status`
+codex --version       # or `codex login status`
 git --version         # Paseo downloads the office with git
 gh auth status        # optional, only for the PR list
 paseo --version       # needs 0.22.4 or newer
@@ -17,7 +18,7 @@ On macOS, if `paseo` is not found but the app is installed, use `/Applications/P
 
 If Paseo is older than 0.22.4, ask to update it: `brew upgrade --cask --greedy paseo` if Homebrew installed it, otherwise https://paseo.sh/download. Then the user reopens Paseo.
 
-On Windows or Linux, first tell the user that the office has not been tried there yet.
+On Windows or Linux, first tell the user that the tests pass there, but nobody has used the office there yet.
 
 ## 2. Install Paseo, if it is missing
 
@@ -68,15 +69,17 @@ Only if the user wants to change the code: clone the repo, run `npm install` in 
 
 ## 6. Show it
 
-The office opens from a Claude chat inside Paseo. Tell the user:
+The office opens from a Claude or Codex chat inside Paseo. Tell the user:
 
-> In Paseo, open or start a Claude chat, then click **Office** above the message box.
+> In Paseo, open or start a Claude or Codex chat, then click **Office** above the message box.
 
 Paseo may first ask **Allow plugin in this app?** for AI Office. The office only shows after the user chooses **Allow**; that choice is theirs.
 
 You cannot click it for them. Ask whether they see the office, and use the table at the end of README.md if they don't.
 
 ## 7. Offer the team workflow
+
+Skip this step if the user has only Codex: the workflow is for Claude chats.
 
 Ask the user:
 

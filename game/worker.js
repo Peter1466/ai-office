@@ -13,7 +13,7 @@ const TRIP = { read: 'shelf', web: 'web', team: 'team', prod: 'prod', staging: '
 
 export class Worker {
   constructor(p, chair, isNew) {
-    this.id = p.id; this.chair = chair; this.p = p; this.body = new Person(p.id, { isShortHair: p.lead, agent: 'claude' }); scene.add(this.body.g)
+    this.id = p.id; this.chair = chair; this.p = p; this.body = new Person(p.id, { isShortHair: p.lead, agent: p.tool === 'codex' ? 'codex' : 'claude' }); scene.add(this.body.g)
     this.place = 'desk'; this.trips = []; this.until = 0; this.seen = new Set(p.log.map(e => e.id)); this.drawn = 0
     this.tag = document.createElement('button'); this.tag.className = 'tag'; this.tag.innerHTML = '<b></b><small hidden></small>'; this.tag.onclick = () => meet(this); $('#tags').append(this.tag)
     if (isNew) { this.body.pos.copy(office.room.door); this.go('desk') } else this.sitNow()
@@ -61,7 +61,7 @@ export class Worker {
   restPlace() {
     const now = office.now
     if (now % (PLAY + BREAK) > PLAY) return 'coffee'
-    const free = [...workers.values()].filter(w => !w.isLeaving && (w.p.status === 'idle' || w.p.status === 'done') && !w.p.isShellRunning).sort((a, b) => a.slot - b.slot), i = free.indexOf(this)
+    const free = [...workers.values()].filter(w => !w.isLeaving && (w.p.status === 'idle' || w.p.status === 'done') && !w.p.isShellRunning && !w.p.isUnreadable).sort((a, b) => a.slot - b.slot), i = free.indexOf(this)
     const games = Math.floor(now / (PLAY + BREAK)) % 2 ? ['foosball', 'pong'] : ['pong', 'foosball'], paired = Math.min(4, free.length - free.length % 2)
     return i < paired ? games[i >> 1] : i < paired + 2 ? 'arcade' : 'coffee'
   }
@@ -70,7 +70,7 @@ export class Worker {
     if (this.isLeaving) { if (this.place !== 'door') { this.body.carry(null); this.go('door') } else this.isGone = true; return }
     if (office.now < this.until) return
     if (!isBusy) {
-      this.trips = []; const want = s === 'waiting' ? 'bell' : this.p.isShellRunning ? 'desk' : this.restPlace()
+      this.trips = []; const want = s === 'waiting' ? 'bell' : this.p.isShellRunning || this.p.isUnreadable ? 'desk' : this.restPlace()
       if (this.place !== want) { this.body.carry(null); if (!this.go(want) && this.place !== 'desk') this.go('desk') }
       return
     }

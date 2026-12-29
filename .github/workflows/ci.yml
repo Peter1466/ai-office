@@ -50,6 +50,28 @@ jobs:
         run: node scripts/boot.mjs
         timeout-minutes: 2
 
+  platforms:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15-intel, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: node --test scripts/server.test.mjs scripts/loop.test.mjs
+      - name: The office state matches its contract with no Claude data
+        run: node scripts/check.mjs
+      - name: The plugin loads its page
+        run: node scripts/page.mjs
+
   load:
     runs-on: ubuntu-24.04
     timeout-minutes: 6
@@ -96,14 +118,15 @@ jobs:
 
   ok:
     if: ${{ always() }}
-    needs: [check, load, rules]
+    needs: [check, platforms, load, rules]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
+      # A job that never got a machine is none of failure, cancelled or skipped here
       - name: Every job passed
         run: test "$PASSED" = true
         env:
-          PASSED: ${{ !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && !contains(needs.*.result, 'skipped') }}
+          PASSED: ${{ join(needs.*.result, ' ') == 'success success success success' }}
 
   release:
     # Only after every check passed on main. A version that is already released is left alone

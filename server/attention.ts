@@ -9,6 +9,8 @@ const MINUTE = 60_000
 const STILL_THINKING = 2 * MINUTE
 export const OLD_AFTER = 24 * 60 * MINUTE
 const OFFER = /^(want me to|would you like me to|do you want me to)\b/i
+// Nothing is sent to a Codex chat until answering has been tried on a real one
+export const codexAnswers = { isOn: false }
 
 // Whether the panel can show a text in full; a cut one must be read in the chat before it is answered
 const fits = (text, max) => mask(text).replace(/\s+/g, ' ').trim().length <= max
@@ -19,14 +21,15 @@ export const isHeld = (session, record) => /wait|input|permission/i.test(session
   || (!!record?.requiresAttention && record.attentionReason === 'permission')
 
 // people is one session's: the lead first, then the team
-export function needsOf({ session, record, name, people, now }) {
-  const needs = []
+export function needsOf({ session, record, name, people, now, requests = [] }) {
+  const needs = [], isCodex = session.tool === 'codex'
   // Only a chat Paseo holds can be answered from the panel
   const add = (p, kind, id, at, text, context = '', options = [], answer = 'none', descriptions = []) => {
     // A reply holds nothing up, so it can grow old and be cleared
     const canDismiss = kind === 'reply'
+    if (isCodex && !codexAnswers.isOn) answer = 'none'
     needs.push({
-      id: `${p.id}:${id}`, person: p.id, agentId: record?.id || '', who: p.name, session: name, kind,
+      tool: session.tool || 'claude', id: `${p.id}:${id}`, person: p.id, agentId: record?.id || '', who: p.name, session: name, kind,
       text: mask(text), context: clip(mask(context), 300), options: options.map(o => clip(mask(o), 120)), at, answer: record && fits(text, 1000) && fits(context, 300) ? answer : 'none',
       descriptions: descriptions.map(d => clip(mask(d), 300)),
       canDismiss, isOld: canDismiss && now - at > OLD_AFTER, isOffer: canDismiss && OFFER.test(text),
@@ -43,6 +46,13 @@ export function needsOf({ session, record, name, people, now }) {
       add(p, 'question', doing.id, doing.at, plainWords(q.question) || 'Has a question for you', all.length > 1 ? `First of ${all.length} questions` : q.header, options,
         all.length === 1 && !q.multiSelect && options.length && isWhole ? 'options' : 'none', descriptions)
     } else if (doing.name === 'ExitPlanMode') add(p, 'plan', doing.id, doing.at, 'Approve the plan?', plainWords(doing.input?.plan))
+  }
+  // What Paseo says it holds for a Codex chat; questions are read from the log
+  for (const request of requests) {
+    if (request.kind === 'question' || !people.length) continue
+    const p = working.find(w => pendingOf(w).some(d => d.isEscalated)) || people[0]
+    const command = request.input?.command
+    add(p, 'permission', request.id, pendingOf(p).at(-1)?.at || now, request.description || request.title || (command ? `Allow this? ${command}` : 'Codex is waiting for your OK'), command)
   }
   if (!needs.length && isHeld(session, record) && people.length) {
     const calls = working.flatMap(p => pendingOf(p).filter(d => d.limit !== Infinity || d.input?.run_in_background).map(doing => ({ p, doing })))
