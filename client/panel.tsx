@@ -1,4 +1,4 @@
-import { openExternalUrl, type PluginAgentPanelProps, useRpc } from "@getpaseo/plugin/client";
+import { openExternalUrl, type PluginAgentPanelProps, type PluginScreenProps, useRpc } from "@getpaseo/plugin/client";
 import { HtmlFrame, type HtmlFrameHandle } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
@@ -7,6 +7,15 @@ import { answerRpc, askCheckRpc, dismissRpc, officeRpc, summaryRpc } from "../sh
 import { page } from "./page";
 
 export function OfficePanel({ params, theme, navigation }: PluginAgentPanelProps) {
+  return <OfficeView agentId={params.agentId} theme={theme} navigation={navigation} />;
+}
+
+export function OfficeScreen({ theme, navigation }: PluginScreenProps) {
+  return <OfficeView agentId="" theme={theme} navigation={navigation} />;
+}
+
+// An empty agentId shows everyone
+function OfficeView({ agentId, theme, navigation }: { agentId: string } & Pick<PluginScreenProps, "theme" | "navigation">) {
   const frame = useRef<HtmlFrameHandle>(null);
   const [session, setSession] = useState("");
   const [isReady, setIsReady] = useState(false);
@@ -18,8 +27,8 @@ export function OfficePanel({ params, theme, navigation }: PluginAgentPanelProps
   // What is on its way, so one click is never sent twice
   const sending = useRef(new Set<string>());
   const { data, error } = useQuery({
-    queryKey: ["office", params.agentId, session],
-    queryFn: () => readOffice({ agentId: params.agentId, session, isPanel: true }),
+    queryKey: ["office", agentId, session],
+    queryFn: () => readOffice({ agentId, session, isPanel: true }),
     refetchInterval: 1000,
     retry: false,
   });

@@ -72,6 +72,40 @@ const sessions = (spec, away = []) => {
 const post = data => run(`postMessage(${JSON.stringify(data)}, '*')`), feed = (count, isEmpty) => post(office(count, isEmpty))
 const open = async hash => { await send('Page.navigate', { url: `http://127.0.0.1:${server.address().port}/?${Math.random()}${hash}` }); await sleep(1500) }
 
+// The Paseo side runs in Node against stand-ins for the app, so what it registers and sends can be read back
+async function checkClient(check) {
+  const stubs = {
+    react: 'export const useState = v => [v, () => {}], useRef = v => ({ current: v }), useEffect = () => {}',
+    'react/jsx-runtime': 'export const jsx = (type, props) => ({ type, props }), jsxs = jsx, Fragment = "Fragment"',
+    'react-native': 'export const View = "View", Text = "Text"',
+    '@tanstack/react-query': 'export const useQuery = options => globalThis.__app.query(options)',
+    '@getpaseo/plugin/client': 'export const useRpc = contract => async input => globalThis.__app.call(contract.name, input), openExternalUrl = async () => {}',
+    '@getpaseo/plugin/client/ui': 'export const ComposerPill = "ComposerPill", HtmlFrame = "HtmlFrame", SidebarRow = "SidebarRow"',
+  }
+  const standIn = { name: 'app', setup: b => { b.onResolve({ filter: /^(react|react\/jsx-runtime|react-native|@tanstack\/react-query|@getpaseo\/plugin\/client(\/ui)?)$/ }, a => ({ path: a.path, namespace: 'app' })); b.onLoad({ filter: /.*/, namespace: 'app' }, a => ({ contents: stubs[a.path] })) } }
+  const file = path.join(out, 'client.mjs')
+  await build({ entryPoints: [path.join(root, 'index.client.tsx')], bundle: true, format: 'esm', platform: 'node', jsx: 'automatic', outfile: file, plugins: [standIn], nodePaths: [path.join(here, 'node_modules')] })
+  const contribute = (await import(file + '?' + Date.now())).default
+  const calls = [], queries = [], app = globalThis.__app = { reading: { needs: 3 }, call: (name, input) => (calls.push([name, input]), { status: 'sent' }), query: options => (queries.push(options), { data: app.reading }) }
+  const register = names => { const seen = {}; contribute(Object.fromEntries(names.map(n => [n, item => { seen[n] = item }]))); return seen }
+  const every = ['addAgentPanel', 'addComposerPillItem', 'addScreen', 'addSidebarHeaderItem', 'addCommandCenterItem'], full = register(every)
+  check('a screen, a sidebar row and a command are added', every.every(n => full[n]) && full.addCommandCenterItem.context === 'global' && full.addCommandCenterItem.title === 'Open AI Office')
+  const bare = register(every.slice(0, 2))
+  check('an app without them keeps the panel and the pill', !!bare.addAgentPanel && !!bare.addComposerPillItem)
+  let opened; full.addCommandCenterItem?.onSelect({ openScreen: to => { opened = to.screenId } })
+  check('the command opens the screen', !!opened && opened === full.addScreen?.id)
+  const props = { theme: { colors: {} }, host: { id: 'h' }, layout: {}, currentScreen: null, openScreen: () => {}, agentId: 'agent-1', workspaceId: 'w', params: { agentId: 'agent-1' } }
+  const render = item => { let node = { type: item?.Component, props }; while (typeof node.type === 'function') node = node.type(node.props); return node.props || {} }
+  queries.length = 0
+  const row = render(full.addSidebarHeaderItem), pill = render(full.addComposerPillItem)
+  check('the sidebar row and the pill say how many need you', row.trailing?.props.children === 3 && pill.label === 'Office · 3 need you')
+  check('and share one query, every 10 s', queries.length === 2 && queries.every(q => q.refetchInterval === 10000 && String(q.queryKey) === String(queries[0].queryKey)))
+  app.reading = { needs: 0 }; check('nothing trails the row at zero', !!full.addSidebarHeaderItem && !render(full.addSidebarHeaderItem).trailing)
+  await queries[0]?.queryFn(); check('the count is all they ask for', JSON.stringify(calls.splice(0)) === '[["office.count",{}]]')
+  app.reading = office(12); const reads = async item => { queries.length = 0; render(item); await queries[0]?.queryFn(); return calls.splice(0)[0]?.[1].agentId }
+  check('the screen reads for everyone and the panel for its chat', await reads(full.addScreen) === '' && await reads(full.addAgentPanel) === 'agent-1')
+}
+
 await send('Runtime.enable'); await send('Page.enable'); await send('Performance.enable')
 await send('Emulation.setDeviceMetricsOverride', { width: 1400, height: 900, deviceScaleFactor: 2, mobile: false })
 
@@ -201,6 +235,7 @@ if (mode === 'smoke') {
   await open('#virtual'); await run('__step(2)'); await feed(12); await run('__n.draws = 0; __step(90)'); check('reduced motion draws, but seldom', await run('__n.draws') > 0)
 } else if (mode === 'panel') {
   const check = (label, ok) => { console.log((ok ? 'ok    ' : 'FAIL  ') + label); if (!ok) errors.push(label) }
+  await checkClient(check)
   const press = async key => { await send('Input.dispatchKeyEvent', { type: 'keyDown', key }); await run('__step(3)'); await send('Input.dispatchKeyEvent', { type: 'keyUp', key }) }
   const on = () => run(`document.querySelector('#tabs [aria-selected=true]')?.dataset.tab || 'closed'`)
   await open('#virtual'); await run('__step(2)')
