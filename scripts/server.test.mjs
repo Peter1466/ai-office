@@ -2111,7 +2111,7 @@ test('a lead who went home gets the same room back, whoever arrived meanwhile', 
   assert.notEqual(back.c, first.a)
 })
 
-test('the count is the badge of the panel, and asks neither GitHub nor the update address', async t => {
+test('the count is the badge of the panel, and asks neither GitHub nor the update address', needsShell, async t => {
   configure(BASE)
   const bin = path.join(HOME, 'gh-none'), log = path.join(bin, 'calls'), was = process.env.PATH, url = 'https://github.com/octo/count/pull/1'
   write(path.join(bin, 'gh'), `#!/bin/sh\necho "$3" >> '${log}'\nexit 1\n`)
@@ -2275,7 +2275,7 @@ test('a chat of a provider without logs is found by its agent', () => {
   assert.deepEqual(['rec-other', 'rec-custom', 'rec-claude'].map(sessionOfAgent), ['paseo:rec-other', logged.id, 'ses-y'])
 })
 
-test('what Paseo said before a Codex step began says nothing about it', () => withCodex(async () => {
+test('what Paseo said before a Codex step began says nothing about it', needsCodex, () => withCodex(async () => {
   configure(BASE)
   const daemon = { pending: [], asked: 0 }
   watchPaseo(null)
@@ -2318,7 +2318,7 @@ async function withPulls(views, run, { status = 'idle', isOutside } = {}) {
 const FIX_CHECKS = url => `Find out why the checks of this pull request fail, and fix that: ${url}\nDon't change anything else.`
 const GREEN = { statusCheckRollup: [{ conclusion: 'SUCCESS', status: 'COMPLETED' }] }
 
-test('a fix is offered for failing checks and conflicts of an idle Claude chat in Paseo only', async () => {
+test('a fix is offered for failing checks and conflicts of an idle Claude chat in Paseo only', needsShell, async () => {
   configure(BASE)
   const views = { 1: {}, 2: { ...GREEN, mergeable: 'CONFLICTING' }, 3: GREEN, 4: { state: 'CLOSED' }, 5: { headRefOid: '' }, 6: { ...GREEN, reviewDecision: 'CHANGES_REQUESTED' } }
   await withPulls(views, ({ s, pulls }) => {
@@ -2328,7 +2328,7 @@ test('a fix is offered for failing checks and conflicts of an idle Claude chat i
   for (const options of [{ status: 'busy' }, { isOutside: true }]) await withPulls({ 1: {} }, ({ pulls }) => assert.equal(pulls()[0].fix, null), options)
 })
 
-test('a fix is asked for once per commit and reason, in words that carry nothing from GitHub', async () => {
+test('a fix is asked for once per commit and reason, in words that carry nothing from GitHub', needsShell, async () => {
   configure(BASE)
   await withPulls({ 1: {}, 2: { ...GREEN, mergeable: 'CONFLICTING' } }, async ({ s, urls, pulls, answer: change }) => {
     const { paseo, sent } = fakePaseo()
@@ -2357,7 +2357,7 @@ test('a fix is asked for once per commit and reason, in words that carry nothing
   })
 })
 
-test('a fix is not sent to a busy agent, to none, or for what GitHub no longer shows', async () => {
+test('a fix is not sent to a busy agent, to none, or for what GitHub no longer shows', needsShell, async () => {
   configure(BASE)
   await withPulls({ 1: {}, 2: {}, 3: {} }, async ({ urls, pulls, answer: change, gh }) => {
     const busy = fakePaseo({ status: 'running' }), held = fakePaseo({ pendingPermissions: [permission()] })
@@ -2378,7 +2378,7 @@ test('a fix is not sent to a busy agent, to none, or for what GitHub no longer s
   })
 })
 
-test('a Codex chat is not offered the fix of its pull request', () => withCodex(async () => {
+test('a Codex chat is not offered the fix of its pull request', needsShell, () => withCodex(async () => {
   configure(BASE)
   const url = 'https://github.com/octo/codexfix/pull/1', bin = path.join(HOME, 'codex-bin')
   write(path.join(bin, 'gh'), `#!/bin/sh\necho '${JSON.stringify({ number: 1, title: 't', state: 'OPEN', headRefOid: 'abc', statusCheckRollup: [{ conclusion: 'FAILURE', status: 'COMPLETED' }] })}'\n`)
@@ -2392,6 +2392,8 @@ const { setAlerts } = await load('notify.ts')
 const SILENT = { send: async () => ({ status: 'sent' }) }
 const settingsFile = process.env.AGENT_OFFICE_SETTINGS
 const onDisk = () => fs.readFileSync(settingsFile, 'utf8')
+// Windows keeps no owner and group bits, so only there they are not compared
+const hasMode = (file, mode) => process.platform === 'win32' || (fs.statSync(file).mode & 0o777) === mode
 const leftovers = dir => fs.readdirSync(dir).filter(f => f.endsWith('.tmp'))
 // Whatever a test leaves behind, the next one starts from a plain file
 function restoreSettings() {
@@ -2414,7 +2416,7 @@ test('the alerts switch changes only notify, keeps the rest, and works at once',
   assert.equal(started.mock.callCount(), 1)
   assert.equal(onDisk(), JSON.stringify({ ...kept, notify: true }, null, '\t') + '\n')
   assert.ok(fs.lstatSync(settingsFile).isSymbolicLink())
-  assert.equal(fs.statSync(real).mode & 0o777, 0o640)
+  assert.ok(hasMode(real, 0o640))
   assert.deepEqual(officeState('all').alerts, { isOn: true, canChange: true })
   const before = cleared.mock.callCount()
   assert.deepEqual(setAlerts({ isOn: false }, SILENT), { status: 'sent', isOn: false })
@@ -2431,7 +2433,7 @@ test('a settings file of one line stays one, and a missing one is made', t => {
   assert.deepEqual(officeState('all').alerts, { isOn: false, canChange: true })
   assert.equal(setAlerts({ isOn: true }, SILENT).status, 'sent')
   assert.deepEqual(JSON.parse(onDisk()), { notify: true })
-  assert.equal(fs.statSync(settingsFile).mode & 0o777, 0o600)
+  assert.ok(hasMode(settingsFile, 0o600))
 })
 
 test('a settings file that cannot be written safely is left as it is', t => {
@@ -2448,7 +2450,8 @@ test('a settings file that cannot be written safely is left as it is', t => {
   assert.equal(onDisk(), '{}')
   fs.chmodSync(settingsFile, 0o600)
   fs.chmodSync(path.dirname(settingsFile), 0o500)
-  try {
+  // A folder cannot be made read-only this way on Windows
+  if (process.platform !== 'win32') try {
     assert.equal(officeState('all').alerts.canChange, false)
     assert.equal(setAlerts({ isOn: true }, SILENT).status, 'refused')
   } finally { fs.chmodSync(path.dirname(settingsFile), 0o700) }
@@ -2498,7 +2501,7 @@ test('a failed or hung look keeps the others listed for a minute, and no longer'
   }
 })
 
-test('a kept answer opens no approval check', () => withCodex(async () => {
+test('a kept answer opens no approval check', needsCodex, () => withCodex(async () => {
   configure(BASE)
   const daemon = { pending: [approval], asked: 0 }, real = Date.now
   let ahead = 0
@@ -2522,7 +2525,7 @@ test('a kept answer opens no approval check', () => withCodex(async () => {
   } finally { Date.now = real; watchPaseo(null) }
 }))
 
-test('a look in the background forgets a conflict only when GitHub says it is gone', async t => {
+test('a look in the background forgets a conflict only when GitHub says it is gone', needsShell, async t => {
   configure(BASE)
   await withPulls({ 1: { ...GREEN, mergeable: 'CONFLICTING' } }, async ({ pulls, answer: change }) => {
     let ahead = 0
@@ -2534,7 +2537,7 @@ test('a look in the background forgets a conflict only when GitHub says it is go
   })
 })
 
-test('a conflict GitHub is still working out is tried again, and not forgotten', async () => {
+test('a conflict GitHub is still working out is tried again, and not forgotten', needsShell, async () => {
   configure(BASE)
   await withPulls({ 1: { ...GREEN, mergeable: 'CONFLICTING' }, 2: { ...GREEN, mergeable: 'CONFLICTING' } }, async ({ urls, pulls, answer: change }) => {
     const { paseo, sent } = fakePaseo()
