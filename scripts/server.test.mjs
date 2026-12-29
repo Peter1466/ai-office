@@ -30,6 +30,7 @@ configure(BASE)
 const SERVER = process.env.AGENT_OFFICE_SERVER || fileURLToPath(new URL('../server', import.meta.url))
 const load = name => import(pathToFileURL(path.join(SERVER, name)).href)
 const { officeState, officeSummary } = await load('office.ts')
+const { readWindowsPath, resolve } = await import(new URL('../server/paths.ts', import.meta.url).href)
 const { officeRpc } = await import(new URL('../shared/office.ts', import.meta.url).href)
 const { nextStep, readPr } = await load('github.ts')
 const { databaseOf } = await load('describe.ts')
@@ -345,7 +346,9 @@ test('conflicts, unanswered comments, cancelled checks and unset review decision
   is(view({ reviewDecision: 'CHANGES_REQUESTED', latestReviews: [], reviewRequests: [{ login: 'ann' }] }), 'reviewer', /review again/)
 })
 
-test('GitHub is left alone about old pull requests, and asked less when no panel is open', async t => {
+// These stand in for `gh` and `ps` with shell scripts, which Windows cannot start
+const needsShell = { skip: process.platform === 'win32' && 'the stand-in is a shell script' }
+test('GitHub is left alone about old pull requests, and asked less when no panel is open', needsShell, async t => {
   const bin = path.join(HOME, 'gh-count'), log = path.join(bin, 'calls'), was = process.env.PATH
   const answer = state => JSON.stringify({ number: 1, title: 't', state, mergedAt: state === 'MERGED' ? new Date().toISOString() : null })
   write(path.join(bin, 'gh'), `#!/bin/sh\necho "$3" >> '${log}'\ncase "$3" in */1) echo '${answer('OPEN')}';; */2) echo '${answer('MERGED')}';; *) echo '${answer('MERGED').replace(/\d{4}-/, '2020-')}';; esac\n`)
@@ -609,6 +612,15 @@ const ran = (id, command, minutes, out = 'ok', extra) => [called(id, 'Bash', { c
 const notified = (toolId, status, code, minutes) => ({ type: 'user', timestamp: ago(minutes), origin: { kind: 'task-notification' }, promptSource: 'system', message: { role: 'user', content: `<task-notification>\n<task-id>b1</task-id>\n<tool-use-id>${toolId}</tool-use-id>\n<status>${status}</status>\n<summary>Background command "x" ${status} with exit code ${code}</summary>\n</task-notification>` } })
 const shell = (id, command, diff, minutes = 1, cwd = '/repo/demo') => [{ ...called(id, 'Bash', { command }, minutes), cwd }, { ...result(id, 'ok', false, minutes), toolUseResult: { stdout: 'ok', bashEditDiff: { moreFiles: 0, ...diff } } }]
 const leadOf = async (s, ready) => (await until(s, r => r.people[0]?.tokens && (!ready || ready(r.people[0])))).people[0]
+
+test('a Windows path reads the same from a log and from a command', () => {
+  assert.equal(readWindowsPath('C:\\work\\demo\\a.go'), 'C:/work/demo/a.go')
+  assert.equal(readWindowsPath('/c/work/demo/a.go'), 'C:/work/demo/a.go')
+  assert.equal(readWindowsPath('c:/work'), 'C:/work')
+  assert.equal(readWindowsPath('/tmp/demo/a.go'), '/tmp/demo/a.go')
+  assert.equal(resolve('C:/work/demo', '../other/a.go'), 'C:/work/other/a.go')
+  assert.equal(resolve('C:/work/demo', 'D:/x/'), 'D:/x')
+})
 
 test('files are listed from edits and from shell changes that can be put down to the command', async () => {
   const s = makeSession([
@@ -1385,7 +1397,7 @@ test('everybody carries the session whose team they are', () => {
   assert.deepEqual(team.map(p => p.session), [s.id, s.id])
 })
 
-test('pull requests carry their size, and open ones of one repository name the files they share', async () => {
+test('pull requests carry their size, and open ones of one repository name the files they share', needsShell, async () => {
   const bin = path.join(HOME, 'gh-files'), was = process.env.PATH
   const answer = (number, files, state = 'OPEN') => JSON.stringify({ number, title: 't' + number, state, additions: 12, deletions: 3, changedFiles: files.length, files: files.map(p => ({ path: p })) })
   const cases = [['octo/one', 11, ['src/a.go', 'src/b.go', 'src/c.go', 'src/d.go', 'only.go']], ['octo/one', 12, ['src/a.go', 'src/b.go', 'src/c.go', 'src/d.go']], ['octo/one', 13, ['other/a.go']], ['octo/two', 14, ['src/a.go']], ['octo/one', 15, ['src/a.go'], 'MERGED']]
@@ -1446,7 +1458,7 @@ test('a blocked job in a live chat is listed only when the chat does not show th
   } finally { fs.rmSync(jobs, { recursive: true, force: true }) }
 })
 
-test('a chat outside Paseo names its app and folder, and only the folder when ps fails', async () => {
+test('a chat outside Paseo names its app and folder, and only the folder when ps fails', needsShell, async () => {
   configure(BASE)
   const bin = path.join(HOME, 'ps-bin'), was = process.env.PATH, log = path.join(bin, 'calls')
   const answers = `#!/bin/sh\necho x >> '${log}'\nprintf '%s\\n' '${process.pid} 900 /x/claude.app/Contents/MacOS/claude' '900 901 -zsh' '901 1 /Applications/Demo Editor.app/Contents/Frameworks/Helper.app/Contents/MacOS/helper'\n`
@@ -1801,7 +1813,7 @@ test('a background command started long before the end of the log still holds it
 
 test('a shell change is credited only to a command that can have made it, and shown by its repository', async () => {
   fs.mkdirSync(path.join(os.homedir(), '.cache'), { recursive: true })
-  const base = fs.mkdtempSync(path.join(os.homedir(), '.cache', 'office-paths-')), [mine, other] = ['mine', 'other'].map(n => path.join(base, n))
+  const base = fs.mkdtempSync(path.join(os.homedir(), '.cache', 'office-paths-')), [mine, other] = ['mine', 'other'].map(n => path.join(base, n).replaceAll('\\', '/'))
   for (const dir of [mine, other]) fs.mkdirSync(path.join(dir, '.git'), { recursive: true })
   try {
     const theirs = { files: [{ filePath: `${other}/copy/a.ts` }, { filePath: `${mine}/b.ts` }] }
