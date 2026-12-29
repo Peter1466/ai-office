@@ -14,6 +14,8 @@ const isSettling = e => e.detail > 0 && performance.now() - movedAt < SETTLE
 const WARNS = { 'same-file': 'Same file', 'prod-write': 'Prod write', stuck: 'Stuck', failing: 'Failing' }
 const EMPTY = { needs: 'Nothing needs you', prs: 'No pull requests yet. Those your agents open show up here, read with the GitHub CLI (gh auth login).', warnings: 'No warnings', today: 'Reading the day…' }
 const DEMO_DAY = 'Merged today\n- #106 Update the docs\n\nWaiting on you\n- Keep the old value, or take the new one?\n\nStill running\n- Build the cart API'
+const FOUND = { ok: 'OK', problem: 'Problem', off: 'Off', unknown: 'Not known' }
+const DEMO_SETUP = [{ id: 'claude', state: 'ok', title: 'Claude Code', found: '2 chats open, both read', fix: '' }, { id: 'github', state: 'problem', title: 'GitHub', found: 'gh is not signed in', fix: 'Run gh auth login in a terminal.' }]
 let startDemo = () => {}
 export const onDemo = start => { startDemo = start }
 // A newer version is one quiet line in the head panel, hidden by Not now until the page is opened again
@@ -34,7 +36,7 @@ export const emptyOffice = d => d.isHidden ? HIDDEN[d.selected === 'all' ? 'all'
 
 // Words typed but not sent yet, kept while the rows are rebuilt
 const drafts = new Map()
-let tab = 'needs', isOpen = null, isOthersOpen = null, isOlderOpen = false, isReadyOpen = true, drawn = '', drawnTab = '', report = null, at = -1, seenAt = 0
+let tab = 'needs', isOpen = null, isOthersOpen = null, isOlderOpen = false, isReadyOpen = true, drawn = '', drawnTab = '', report = null, setup = null, at = -1, seenAt = 0
 // A sandboxed frame may refuse storage, then the marker lasts as long as the page
 try { seenAt = Number(localStorage.getItem('seenAt')) || 0 } catch { /* no storage */ }
 function markSeen() { if (!office.data || office.isDemo) return; seenAt = office.data.now; try { localStorage.setItem('seenAt', seenAt) } catch { /* no storage */ } }
@@ -131,10 +133,12 @@ function fold(label, list, isShown, flip) {
 }
 // Somebody with no sessions can look around first
 export const offerDemo = () => !office.data.sessions.length && !office.data.isHidden && !office.isDemo ? [press('act', 'See a demo', () => startDemo())] : []
+// An empty office may be an empty one or a broken one, so both ways out are offered
+export const offerHelp = () => emptyOffice(office.data) ? [...offerDemo(), press('act', 'Check setup', () => showTab('setup'))] : []
 function needRows(all) {
   const done = (office.data.ready || []).map(r => ({ ...r, isReady: true })).sort((a, b) => a.at - b.at)
   const mine = watched(all), others = all.filter(n => n.isOther && !n.isOld), older = [...all.filter(n => n.isOld), ...done.filter(r => r.isOld)], rows = mine.length ? mine.map(needRow) : [el('p', 'empty', emptyOffice(office.data) || EMPTY.needs)]
-  rows.push(...offerDemo())
+  rows.push(...offerHelp())
   const isShown = isOthersOpen ?? others.length <= 3
   return [...rows, ...fold('Ready to look at', done.filter(r => !r.isOld), isReadyOpen, () => { isReadyOpen = !isReadyOpen }), ...fold('Other chats', others, isShown, () => { isOthersOpen = !isShown }), ...fold('Older', older, isOlderOpen, () => { isOlderOpen = !isOlderOpen })]
 }
@@ -185,6 +189,17 @@ async function copy(button, text, shown) {
   }
   set(button, 'Copied')
 }
+const askSetup = () => { setup = office.isDemo ? { rows: DEMO_SETUP } : null; if (!office.isDemo) send({ setup: true }) }
+// What the office found on this machine, one row for each thing it needs
+function setupRows() {
+  const again = press('act', 'Check again', () => { askSetup(); draw() }), bar = el('div', 'bar'); bar.append(el('h2', '', 'Check setup'), again); again.dataset.role = 'again'
+  if (!setup) return [bar, el('p', 'empty', 'Checking…')]
+  if (setup.error) return [bar, el('p', 'empty', 'Could not check: ' + setup.error)]
+  return [bar, ...setup.rows.map(r => {
+    const b = row(null, [el('em', r.state, FOUND[r.state]), el('b', '', r.title)], el('span', 'what', r.found), r.fix && el('span', 'ctx', r.fix))
+    b.classList.add('full', 'setup'); return b
+  })]
+}
 function prRows(prs) {
   const done = prs.filter(isDone), rows = prs.slice(0, prs.length - Math.max(0, done.length - PAST)).map(prRow)
   return done.length > PAST ? [...rows, el('p', 'empty', `${done.length - PAST} older not shown`)] : rows
@@ -205,14 +220,14 @@ function draw() {
   for (const b of $('#tabs').children) { const t = b.dataset.tab, n = b.querySelector('span'); b.setAttribute('aria-selected', open && t === tab); if (n) { n.hidden = !counts[t]; set(n, String(counts[t])) } }
   const isToggled = $('#body').hidden === open; $('#body').hidden = !open
   $('#list').hidden = tab !== 'team'; const box = $('#items'); box.hidden = tab === 'team'
-  const list = all[tab], key = JSON.stringify([tab, list, tab === 'needs' && d.ready, report, seenAt, isOthersOpen, isOlderOpen, isReadyOpen, d.canOpen, office.isDemo, office.isList, office.isStale, (d.home || []).map(h => h.id), [...sent], emptyOffice(d), list && names(all.warnings.flatMap(w => w.people))])
+  const list = all[tab], key = JSON.stringify([tab, list, tab === 'needs' && d.ready, report, setup, seenAt, isOthersOpen, isOlderOpen, isReadyOpen, d.canOpen, office.isDemo, office.isList, office.isStale, (d.home || []).map(h => h.id), [...sent], emptyOffice(d), list && names(all.warnings.flatMap(w => w.people))])
   if (tab !== 'team' && key !== drawn) {
     // Coming from another tab is not the rows moving under the pointer
     const isGuarded = tab === 'needs' || tab === 'prs' && drawnTab === 'prs'
     drawn = key; drawnTab = tab; const active = box.contains(document.activeElement) ? document.activeElement : null, held = active?.closest('[data-id]'), at = held ? -1 : [...box.children].indexOf(active)
     const caret = active?.tagName === 'INPUT' ? [active.selectionStart, active.selectionEnd] : null
     const tops = () => new Map([...box.querySelectorAll('.item[data-id]')].map(e => [e.dataset.id, e.offsetTop])), before = tops()
-    box.replaceChildren(...tab === 'today' ? todayRows() : tab === 'needs' ? needRows(list) : list.length ? tab === 'prs' ? prRows(list) : list.map(warningRow) : [el('p', 'empty', EMPTY[tab])])
+    box.replaceChildren(...tab === 'today' ? todayRows() : tab === 'setup' ? setupRows() : tab === 'needs' ? needRows(list) : list.length ? tab === 'prs' ? prRows(list) : list.map(warningRow) : [el('p', 'empty', EMPTY[tab])])
     if (isGuarded && before.size && [...tops()].some(([id, y]) => before.get(id) !== y)) movedAt = performance.now()
     if (at >= 0) box.children[at]?.focus()
     else if (active && !held && active.dataset.role) box.querySelector(`[data-role="${active.dataset.role}"]`)?.focus()
@@ -223,11 +238,13 @@ function draw() {
   if (isToggled) reframe()
 }
 export const drawPanel = draw
-export function showTab(name) { if (name === 'today' && (tab !== 'today' || !report)) ask(); tab = name; isOpen = true; closeCard(); draw() }
+export function showTab(name) { if (name === 'today' && (tab !== 'today' || !report)) ask(); if (name === 'setup') askSetup(); tab = name; isOpen = true; closeCard(); draw() }
 export function hidePanel() { isOpen = false; draw() }
 // Nothing typed, sent or summarized in a demo carries over to the real office
-export function leaveDemo() { sent.clear(); drafts.clear(); report = null; if (tab === 'today') ask() }
+export function leaveDemo() { sent.clear(); drafts.clear(); report = setup = null; if (tab === 'today') ask(); if (tab === 'setup') askSetup() }
 export function takeReport(r) { report = r; draw() }
+export function takeSetup(r) { setup = r; draw() }
+$('#open-setup').onclick = () => showTab('setup')
 export function nextNeed() {
   showTab('needs'); const rows = $('#items').querySelectorAll('.item[data-person]'); if (!rows.length) return
   at = (at + 1) % rows.length; rows[at].focus(); focusOn(rows[at].dataset.person)

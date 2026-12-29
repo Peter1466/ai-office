@@ -70,7 +70,9 @@ button.item{cursor:pointer}button.item:hover{background:#f7f0e0}button.item:focu
 .group{display:flex;align-items:center;gap:6px;width:100%;border:0;border-bottom:1px solid var(--line);background:#f4ecdb;padding:7px 14px;cursor:pointer;font-weight:700;font-size:12px;color:var(--muted)}.group span{border-radius:99px;background:#fffdf8;padding:0 7px;font-size:11px}.group:after{content:'▸';margin-left:auto}.group[aria-expanded=true]:after{content:'▾'}.group:focus-visible{outline-offset:-3px}
 .item.other{padding:8px 14px}.other .what{-webkit-line-clamp:2;font-weight:500}.meta .quiet{background:#e8dfcc;color:var(--ink)}
 .empty{margin:0;padding:20px 14px;text-align:center;color:var(--muted)}
-.bar{display:flex;gap:6px;padding:10px 14px 0}.act{border:0;background:#ece5d6;border-radius:99px;padding:5px 13px;cursor:pointer;font-weight:600;font-size:12px}.empty+.act{display:block;margin:0 auto 14px}
+.bar{display:flex;gap:6px;padding:10px 14px 0}.act{border:0;background:#ece5d6;border-radius:99px;padding:5px 13px;cursor:pointer;font-weight:600;font-size:12px}.act:disabled{opacity:.55;cursor:default}.empty~.act{display:block;margin:0 auto 14px}
+.bar h2{margin:0 auto 0 0;font-size:14px;align-self:center}.item.setup .what{margin-top:3px}
+.meta .ok,.meta .problem,.meta .off,.meta .unknown{background:#187a48}.meta .problem{background:#b3341f}.meta .off{background:#64716f}.meta .unknown{background:#8f5b00}
 #items pre{margin:0;padding:10px 14px 14px;font:inherit;white-space:pre-wrap;overflow-wrap:anywhere}
 #list button small{display:block;color:var(--p);font-weight:600}
 #list button{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);background:none;padding:10px 14px;cursor:pointer;overflow-wrap:anywhere}
@@ -135,7 +137,7 @@ button.item{cursor:pointer}button.item:hover{background:#f7f0e0}button.item:focu
 <p id="counts" role="status"></p><p id="note" role="status"></p><p id="stale" hidden><span></span> <b role="status">What you see may have changed.</b></p>
 <p id="demo" hidden><b>Demo</b><span role="status"></span><button>Exit demo</button></p>
 <div id="update" hidden><p><span role="status"></span><button class="how" aria-expanded="false">How to update</button><button class="later">Not now</button></p><p class="cmd" hidden><code>paseo plugin update ai-office || paseo plugin update agent-office</code><button class="take">Copy</button></p></div>
-<div class="row"><button id="fit">Whole office</button><button id="switch" aria-keyshortcuts="v" title="Plain list view (V)">List</button><button id="alerts" class="alerts" role="switch" aria-checked="false" aria-describedby="why" hidden>Alerts</button><span id="score"></span></div><p id="why" role="status"></p></section>
+<div class="row"><button id="fit">Whole office</button><button id="switch" aria-keyshortcuts="v" title="Plain list view (V)">List</button><button id="open-setup" title="Check setup" aria-label="Check setup">Setup</button><button id="alerts" class="alerts" role="switch" aria-checked="false" aria-describedby="why" hidden>Alerts</button><span id="score"></span></div><p id="why" role="status"></p></section>
 <aside class="panel" id="side" aria-label="What needs you">
 <nav id="tabs" role="tablist"><button role="tab" data-tab="needs">Needs you<span hidden></span></button><button role="tab" data-tab="prs">PRs<span hidden></span></button><button role="tab" data-tab="warnings">Warnings<span hidden></span></button><button role="tab" data-tab="today">Today</button><button role="tab" data-tab="team">Team</button></nav>
 <div id="body" role="tabpanel"><div id="items"></div><div id="list" hidden></div></div></aside>

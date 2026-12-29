@@ -152,6 +152,9 @@ async function checkClient(check) {
   check('opening a chat marks its finished turn looked at', chats.join() === 'agent-done' && JSON.stringify(calls) === '[["office.dismiss",{"needId":"s:1"}]]')
   calls.length = 0; marked.onMessage({ open: 'agent-1' }); await new Promise(r => setImmediate(r)); check('and no other', calls.length === 0 && chats.join() === 'agent-done,agent-1')
   check('a finished turn can be marked looked at', await ask({ dismiss: 's:1' }) === JSON.stringify([[['office.dismiss', { needId: 's:1' }]], [answer('dismiss:s:1', 'sent')]]))
+  app.call = (name, input) => (calls.push([name, input]), Promise.resolve({ status: 'sent', rows: [] }))
+  posted.length = 0; calls.length = 0; marked.onMessage({ setup: true }); await new Promise(r => setImmediate(r))
+  check('the setup check is read when asked for', JSON.stringify([calls, posted]) === '[[["office.setup",{}]],[{"setup":{"rows":[]}}]]')
   check('switching the view alone keeps nothing', await ask({ session: 'all' }) === JSON.stringify([[], []]))
   check('the alerts switch is passed on', await ask({ alerts: true }) === JSON.stringify([[['office.set_alerts', { isOn: true }]], [answer('alerts', 'sent')]]))
   reading.alerts = { isOn: false, canChange: false }; node = { type: full.addAgentPanel.Component, props }; while (typeof node.type === 'function') node = node.type(node.props)
@@ -176,6 +179,23 @@ async function checkReady(check) {
   check('Looked at is sent once', (await sent()) === '{"dismiss":"s:8"}' && await text('[data-id="s:8"] .state') === 'Sending…')
   await post({ answered: { key: 'dismiss:s:8', status: 'sent' } }); await run('__step(3)'); check('and says so', await text('[data-id="s:8"] .state') === 'Looked at')
   await click('#items .group'); check('the group folds', await run(`!document.querySelector('[data-id="s:8"]')`))
+}
+
+// The setup view draws what the server found, as text
+async function checkSetup(check) {
+  const sent = async () => { await delivered(); return run(`__sent.splice(0).join(' ')`) }
+  const text = sel => run(`document.querySelector(${JSON.stringify(sel)})?.textContent || ''`), click = sel => run(`document.querySelector(${JSON.stringify(sel)}).click(); __step(10)`)
+  await open('#virtual'); await run('__step(2)'); await recordRequests(); await post(office(12)); await run('__step(10)'); await sent()
+  await click('#open-setup')
+  check('the head button asks for the setup check', (await sent()) === '{"setup":true}' && await text('#items .empty') === 'Checking…' && await run(`!document.querySelector('#body').hidden && !document.querySelector('#tabs [aria-selected=true]')`))
+  await post({ setup: { rows: [{ id: 'github', state: 'problem', title: 'GitHub', found: '<img src=x>', fix: 'Run gh auth login in a terminal.' }, { id: 'codex', state: 'off', title: 'Codex', found: 'No folder', fix: '' }] } }); await run('__step(5)')
+  check('each row says its state in words, its finding and what to do', await run(`[...document.querySelectorAll('#items .setup')].map(r => r.textContent).join('|')`) === 'ProblemGitHub<img src=x>Run gh auth login in a terminal.|OffCodexNo folder' && await run(`!document.querySelector('#items img')`))
+  await sent(); await click('#items .act'); check('Check again asks once more', (await sent()) === '{"setup":true}' && await text('#items .empty') === 'Checking…')
+  await post({ setup: { error: 'no answer' } }); check('a failed check says so', await text('#items .empty') === 'Could not check: no answer')
+  await click('#tabs [data-tab=needs]'); check('a tab leads back', await run(`document.querySelectorAll('#items .item[data-person]').length`) === 4)
+  await post(office(0)); await run('__step(5)')
+  await sent(); check('an empty office offers the setup check', await run(`[...document.querySelectorAll('#items .act')].map(b => b.textContent).join()`) === 'See a demo,Check setup')
+  await run(`[...document.querySelectorAll('#items .act')][1].click(); __step(5)`); check('from there too', (await sent()) === '{"setup":true}')
 }
 
 // Old news looks old and sends nothing, and a doubt about somebody is said
@@ -756,6 +776,7 @@ if (mode === 'smoke') {
   const grey = await worn('p5'), clay = await worn('p0')
   check('another agent wears plain grey-blue, with no sparkle', grey.includes('#7e93aa') && !grey.includes('#d97757') && !grey.includes('#fbf0dc') && await run(`!__office.workers.get('p5').body.spark`) && clay.includes('#d97757'))
   await checkReady(check)
+  await checkSetup(check)
   await checkStale(check)
   await checkList(check)
 } else if (mode === 'readme') {

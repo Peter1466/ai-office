@@ -7,7 +7,7 @@ import { $, set, office, workers, taken, isStill, watched, settle, ago, waited }
 import { renderer, scene, camera, orbit, daylight, fitSun, fitDisplay, fitFog, frameAll, glide, keepInside, setLighter, focusOn } from './view.js'
 import { player, youTag, keys, movePlayer, resetPlayer } from './player.js'
 import { writeHeader, sharpenCard, tags, detail, postSign, drawAlerts, showWanted } from './hud.js'
-import { drawPanel, takeReport, onDemo, leaveDemo, drawUpdate } from './inbox.js'
+import { drawPanel, takeReport, takeSetup, onDemo, leaveDemo, drawUpdate } from './inbox.js'
 import { showcase } from './demo.mjs'
 import { drawBoard } from './board.js'
 import { Worker } from './worker.js'
@@ -166,6 +166,7 @@ addEventListener('message', e => {
     if (!isViewKnown) { isViewKnown = true; setList(!!e.data.isList) }
     if (!office.isDemo) render(e.data); else if (e.data.sessions.length) setDemo(false)
   } else if (e.data?.report) takeReport(e.data.report)
+  else if (typeof e.data?.setup === 'object') takeSetup(e.data.setup)
   else if (e.data?.answered) { settle(e.data.answered.key, e.data.answered.status); drawPanel(); if (office.data) drawAlerts(); if (office.openId) detail() } else if (e.data?.error) { set($('#counts'), 'Lost touch with the office: ' + e.data.error); isFailed = true; checkStale() }
 })
 parent.postMessage({ ready: true }, '*')

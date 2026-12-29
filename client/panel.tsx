@@ -3,7 +3,7 @@ import { HtmlFrame, type HtmlFrameHandle } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { View } from "react-native";
-import { answerRpc, askCheckRpc, askFixRpc, dismissRpc, officeRpc, rememberRpc, setAlertsRpc, summaryRpc } from "../shared/office";
+import { answerRpc, askCheckRpc, askFixRpc, dismissRpc, officeRpc, rememberRpc, setAlertsRpc, setupRpc, summaryRpc } from "../shared/office";
 import { page } from "./page";
 import { isWindowBehind, watchWindow } from "./web";
 
@@ -30,6 +30,7 @@ function OfficeView({ theme, navigation }: Pick<PluginScreenProps, "theme" | "na
   const sendAskFix = useRpc(askFixRpc);
   const sendAlerts = useRpc(setAlertsRpc);
   const sendRemember = useRpc(rememberRpc);
+  const readSetup = useRpc(setupRpc);
   // What is on its way, so one click is never sent twice
   const sending = useRef(new Set<string>());
   const { data, error, refetch } = useQuery({
@@ -61,6 +62,13 @@ function OfficeView({ theme, navigation }: Pick<PluginScreenProps, "theme" | "na
     readSummary({ session: data?.selected ?? session }).then(
       ({ text }) => frame.current?.postMessage({ report: { text } }),
       (failure: Error) => frame.current?.postMessage({ report: { error: failure.message } }),
+    );
+  };
+
+  const sendSetup = () => {
+    readSetup({}).then(
+      ({ rows }) => frame.current?.postMessage({ setup: { rows } }),
+      (failure: Error) => frame.current?.postMessage({ setup: { error: failure.message } }),
     );
   };
 
@@ -144,6 +152,7 @@ function OfficeView({ theme, navigation }: Pick<PluginScreenProps, "theme" | "na
           if ("open" in message && typeof message.open === "string") openChat(message.open);
           if ("url" in message && typeof message.url === "string") openPr(message.url);
           if ("summary" in message) sendSummary();
+          if ("setup" in message) sendSetup();
           if ("answer" in message && typeof message.answer === "object" && message.answer !== null) answer(message.answer);
           if ("askCheck" in message && typeof message.askCheck === "string") askCheck(message.askCheck);
           if ("askFix" in message && typeof message.askFix === "string") askFix(message.askFix);

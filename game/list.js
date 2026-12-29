@@ -1,7 +1,7 @@
 // The plain list view: everyone in view as rows, the most urgent first, without the 3D office.
 import { $, set, office, watched, canChat, openChat, send, isShellBusy, labelOf, toolName, waited, orderChildren, doubtLine } from './state.js'
 import { show, closeCard, says } from './hud.js'
-import { emptyOffice, offerDemo } from './inbox.js'
+import { emptyOffice, offerHelp } from './inbox.js'
 
 const NEW = '\u0000new'
 // The order shown, the last word on each row, and the chat view they were made for
@@ -115,7 +115,7 @@ function drawNobody(d, rows, found) {
   if (box.dataset.key === key) return
   box.dataset.key = key; box.replaceChildren()
   if (!text) return
-  box.append(Object.assign(document.createElement('p'), { className: 'empty', textContent: text }), ...rows.length ? [] : offerDemo())
+  box.append(Object.assign(document.createElement('p'), { className: 'empty', textContent: text }), ...rows.length ? [] : offerHelp())
 }
 
 export function drawList() {
