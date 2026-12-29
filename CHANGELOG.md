@@ -6,7 +6,8 @@ To update: `paseo plugin update ai-office`
 
 ## 0.3.1
 
-- **Claude agents look like Claude's:** a terracotta jumper with cream trim and a four-point sparkle, and a small sparkle that twinkles over a desk while its agent thinks. It stands still when your system asks for reduced motion.
+- **Claude agents have their own look:** a terracotta jumper with cream trim and a four-point sparkle, and a small sparkle that twinkles over a desk while its agent thinks. It stands still when your system asks for reduced motion.
+- **Team workflow:** agents no longer wait with long fixed sleeps, and the lead looks in on quiet ones. This applies only if you turned `workflow` on, and to new chats.
 
 ## 0.3.0
 
