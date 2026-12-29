@@ -29,6 +29,8 @@ export function sendOnce(key, message, stamp = 0) {
   if (isTaken(statusOf(key, stamp))) return false
   sent.set(key, { status: office.isDemo ? 'demo' : 'sending', stamp }); send(message); return true
 }
+// What a button that asks an agent's chat for something says
+export const sayAsk = (status, label) => status === 'gone' ? 'No longer there' : status === 'refused' ? 'Open the chat to ask' : SAID[status] || label
 // Being busy passes, so its note does not stay
 const BUSY_SHOWN = 8000
 export function settle(key, status) {

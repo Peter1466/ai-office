@@ -63,6 +63,7 @@ export function showcase(at) {
   demo.people[2].proof = { state: 'unknown', command: '', checkedAt: 0, editedAt: demo.now }
   for (const p of demo.prs) if (p.state === 'open' || p.state === 'draft') Object.assign(p, { additions: 24 * (p.number - 100), deletions: 4 * (p.number - 100), changedFiles: p.number - 99 })
   for (const [i, other] of [[0, 103], [2, 101]]) demo.prs[i].sameFiles = [{ number: other, files: ['src/cart/total.js', 'src/cart/coupon.js'], total: 2 }]
+  Object.assign(demo.prs[2], { fix: 'checks', fixPerson: 'p1' })
   // Whoever has a question waits for the answer rather than going off to play
   for (const p of demo.people) if (demo.needs.some(n => n.person === p.id)) p.status = 'waiting'
   for (const p of demo.prs) p.title = ['Add the checkout page', 'Cart totals', 'Fix the login redirect', 'Faster search', 'New empty states', 'Update the docs', 'Old experiment'][p.number - 101]

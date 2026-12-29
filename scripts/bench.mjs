@@ -104,6 +104,17 @@ async function checkClient(check) {
   await queries[0]?.queryFn(); check('the count is all they ask for', JSON.stringify(calls.splice(0)) === '[["office.count",{}]]')
   app.reading = office(12); const reads = async item => { queries.length = 0; render(item); await queries[0]?.queryFn(); return calls.splice(0)[0]?.[1].agentId }
   check('the screen reads for everyone and the panel for its chat', await reads(full.addScreen) === '' && await reads(full.addAgentPanel) === 'agent-1')
+  // The page only asks; these are the checks the panel makes before anything is sent
+  const url = 'https://github.com/demo/demo/pull/103', reading = office(12); Object.assign(reading.prs[2], { fix: 'checks' }); app.reading = reading
+  const posted = [], find = node => node?.type === 'HtmlFrame' ? node.props : node?.props && find(node.props.children)
+  let node = { type: full.addAgentPanel.Component, props }; while (typeof node.type === 'function') node = node.type(node.props)
+  const frame = find(node); frame.props = null; if (frame.ref) frame.ref.current = { postMessage: m => posted.push(m) }
+  const ask = async message => { posted.length = 0; calls.length = 0; frame.onMessage(message); await new Promise(r => setImmediate(r)); return JSON.stringify([calls, posted.map(m => m.answered)]) }
+  const answer = (key, status) => ({ key, status })
+  check('a listed pull request that needs a fix is asked about', await ask({ askFix: url }) === JSON.stringify([[['office.ask_fix', { url }]], [answer('fix:' + url, 'sent')]]))
+  const stray = 'https://github.com/demo/demo/pull/999', quiet = reading.prs[0].url
+  check('one that is not listed is not', await ask({ askFix: stray }) === JSON.stringify([[], [answer('fix:' + stray, 'gone')]]))
+  check('nor one with nothing to fix', await ask({ askFix: quiet }) === JSON.stringify([[], [answer('fix:' + quiet, 'refused')]]))
 }
 
 await send('Runtime.enable'); await send('Page.enable'); await send('Performance.enable')
@@ -280,6 +291,7 @@ if (mode === 'smoke') {
   check('a new question from another chat does not bring Nabil', !came)
   // Answering from the panel
   const openTab = async name => { if (await on() !== name) await click(`#tabs [data-tab=${name}]`) }
+  const tapOn = sel => run(`document.querySelector(${JSON.stringify(sel)}).dispatchEvent(new MouseEvent('click', { detail: 1, bubbles: true })); __step(1)`)
   const fresh = () => post(office(12)), text = sel => run(`document.querySelector(${JSON.stringify(sel)})?.textContent || ''`), isOn = sel => run(`!!document.querySelector(${JSON.stringify(sel)}) && !document.querySelector(${JSON.stringify(sel)}).disabled`)
   const answered = async (key, status) => { await post({ answered: { key, status } }); await run('__step(3)') }
   const type = async chars => { for (const ch of chars) { await send('Input.dispatchKeyEvent', { type: 'keyDown', key: ch, text: ch }); await send('Input.dispatchKeyEvent', { type: 'keyUp', key: ch }) } await run('__step(3)') }
@@ -420,18 +432,17 @@ if (mode === 'smoke') {
   const groups = () => run(`[...document.querySelectorAll('#items .group')].map(g => g.textContent + ':' + g.getAttribute('aria-expanded')).join()`)
   check(`old questions are folded away and not counted (${await groups()})`, await groups() === 'Other chats4:false,Older1:false' && await run(`!document.querySelector('[data-id=o4]')`) && await text('#tabs [data-tab=needs] span') === '4')
   check('a chat with no tab to open says where it runs', await text('[data-id=n3] .where') === 'GoLand · shop' && await run(`!document.querySelector('[data-id=n4] .where')`))
-  const tap = sel => run(`document.querySelector(${JSON.stringify(sel)}).dispatchEvent(new MouseEvent('click', { detail: 1, bubbles: true })); __step(1)`)
   await run('__step(30)'); await run(`[...document.querySelectorAll('#items .group')].forEach(g => g.click()); __step(1)`)
   check('a background job says so and how to reach it', await text('[data-id=o0] .ask, [data-id=o0] .quiet') === 'Background agent' && await text('[data-id=o0] .ctx') === 'claude attach 7f3a' && await text('[data-id=o0] .where') === 'docs-site')
-  await tap('[data-id=o0] .drop'); check('a click just after the rows moved is ignored', (await sent()) === '')
-  await run('__step(30)'); await tap('[data-id=o0] .drop'); await run(`document.querySelector('[data-id=o0] .drop').click()`)
+  await tapOn('[data-id=o0] .drop'); check('a click just after the rows moved is ignored', (await sent()) === '')
+  await run('__step(30)'); await tapOn('[data-id=o0] .drop'); await run(`document.querySelector('[data-id=o0] .drop').click()`)
   check('Dismiss asks once', (await sent()) === '{"dismiss":"o0"}' && !(await isOn('[data-id=o0] .drop')) && await text('[data-id=o0] .state') === 'Sending…')
   for (const [status, words] of [['sent', 'Dismissed'], ['gone', 'Already gone'], ['refused', 'This one cannot be dismissed']]) { await answered('dismiss:o0', status); check(`a dismissed row says ${words}`, await text('[data-id=o0] .state') === words && !(await isOn('[data-id=o0] .drop'))) }
   await answered('dismiss:o0', 'failed'); check('a failed dismiss can be tried again', await isOn('[data-id=o0] .drop'))
   // A question answered elsewhere pulls the next one under the pointer
   await run('__step(30)'); const gone = asked(); gone.needs.shift(); await post(gone); await run('__step(1)'); await sent()
-  await tap('[data-id=n4] ~ [data-id=n7] .reply button'); await tap('[data-id=n7] .drop'); check('no answer or dismiss lands on rows that just moved', (await sent()) === '')
-  await run('__step(30)'); await tap('[data-id=n7] .drop'); check('and they work once the rows rest', (await sent()) === '{"dismiss":"n7"}')
+  await tapOn('[data-id=n4] ~ [data-id=n7] .reply button'); await tapOn('[data-id=n7] .drop'); check('no answer or dismiss lands on rows that just moved', (await sent()) === '')
+  await run('__step(30)'); await tapOn('[data-id=n7] .drop'); check('and they work once the rows rest', (await sent()) === '{"dismiss":"n7"}')
   // A background command keeps somebody at their desk
   await post(asked()); await run('__step(600)'); await openTab('team')
   const idle = asked().people.filter(p => p.status === 'idle').length - 1
@@ -477,6 +488,21 @@ if (mode === 'smoke') {
   await click('#list [data-id=p1]'); check('the Codex card names it and does not offer to ask for a check', (await text('#card .role')).startsWith('Codex · executor') && await run(`document.querySelector('#card .check').hidden`))
   await click('#card .close'); await click('#list [data-id=p0]'); check('and a Claude card says nothing about tools', !(await text('#card .role')).includes('Codex'))
   await click('#card .close')
+  // Asking an agent to fix its pull request
+  const fixable = (patch = {}) => { const d = office(12); Object.assign(d.prs[2], { fix: 'checks', fixPerson: 'p1', ...patch }); Object.assign(d.prs[4], { fix: 'conflicts', fixPerson: 'p1' }); return d }
+  const fix = n => `[data-id="https://github.com/demo/demo/pull/${n}"] .check`, pull = 'https://github.com/demo/demo/pull/103'
+  await post(fixable()); await run('__step(10)'); await openTab('prs'); await sent()
+  check('a pull request offers to have its checks or its conflicts fixed', await text(fix(103)) === 'Ask to fix the checks' && await text(fix(105)) === 'Ask to fix the conflicts' && await run(`document.querySelectorAll('#items .check').length`) === 2)
+  await click(`[data-id="${pull}"] .go`); check('and can still be opened', (await sent()) === `{"url":"${pull}"}`)
+  await run('__step(30)'); await click(fix(103)); await run(`document.querySelector('${fix(103)}')?.click()`)
+  check('a fix is asked for once', (await sent()) === `{"askFix":"${pull}"}` && !(await isOn(fix(103))) && await text(fix(103)) === 'Sending…')
+  for (const [status, words] of [['sent', 'Sent'], ['gone', 'No longer there'], ['refused', 'Open the chat to ask']]) { await answered('fix:' + pull, status); check(`the fix button says ${words}`, await text(fix(103)) === words && !(await isOn(fix(103)))) }
+  await answered('fix:' + pull, 'failed'); check('a failed ask can be tried again', await isOn(fix(103)) && await text(fix(103)) === 'Could not send. Try again')
+  await answered('fix:' + pull, 'sent'); await post(fixable({ updatedAt: 1 })); await run('__step(10)'); check('and so can a changed pull request', await isOn(fix(103)))
+  // The rows above it go, so it lands where another one was
+  const moved2 = fixable({ updatedAt: 1 }); moved2.prs.splice(0, 2); await run('__step(30)'); await post(moved2); await run('__step(1)'); await sent()
+  await tapOn(fix(103)); check('a fix click just after the rows moved is ignored', (await sent()) === '')
+  await run('__step(30)'); await tapOn(fix(103)); check('and lands once they rest', (await sent()) === `{"askFix":"${pull}"}`)
   // An agent known only through Paseo is named by its provider, with nothing made up about it
   const other = () => {
     const d = office(12), who = { tool: 'other', provider: 'OpenCode' }

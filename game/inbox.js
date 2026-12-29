@@ -1,5 +1,5 @@
 // The one panel: what needs you first, then pull requests, warnings, today and the team.
-import { $, set, office, names, canChat, openChat, openUrl, isGithub, byTurn, TURN, isDone, watched, send, sent, sendOnce, statusOf, isTaken, SAID, isSheet, placeLine, toolName } from './state.js'
+import { $, set, office, names, canChat, openChat, openUrl, isGithub, byTurn, TURN, isDone, watched, send, sent, sendOnce, statusOf, isTaken, SAID, sayAsk, isSheet, placeLine, toolName } from './state.js'
 import { show, closeCard } from './hud.js'
 import { focusOn, reframe } from './view.js'
 
@@ -33,7 +33,7 @@ const emptyOffice = d => d.isHidden ? HIDDEN[d.selected === 'all' ? 'all' : 'one
 
 // Words typed but not sent yet, kept while the rows are rebuilt
 const drafts = new Map()
-let tab = 'needs', isOpen = null, isOthersOpen = null, isOlderOpen = false, drawn = '', report = null, at = -1, seenAt = 0
+let tab = 'needs', isOpen = null, isOthersOpen = null, isOlderOpen = false, drawn = '', drawnTab = '', report = null, at = -1, seenAt = 0
 // A sandboxed frame may refuse storage, then the marker lasts as long as the page
 try { seenAt = Number(localStorage.getItem('seenAt')) || 0 } catch { /* no storage */ }
 function markSeen() { if (!office.data || office.isDemo) return; seenAt = office.data.now; try { localStorage.setItem('seenAt', seenAt) } catch { /* no storage */ } }
@@ -85,12 +85,13 @@ function dismissal(n) {
 }
 const isPlain = n => (n.answer === 'none' || !n.answer) && !n.canDismiss
 // A row with controls cannot be one big button, so it carries its own link
-function answerRow(n, meta, parts, open, label) {
-  const link = open && press('go', label, open), actions = el('span', 'actions'); actions.append(...[link, ...dismissal(n)].filter(Boolean))
-  const box = row(null, meta, ...parts, ...controls(n), actions)
+function linkedRow(meta, parts, open, label, buttons) {
+  const link = open && press('go', label, open), actions = el('span', 'actions'); actions.append(...[link, ...buttons].filter(Boolean))
+  const box = row(null, meta, ...parts, actions)
   if (link) link.dataset.role = 'open'
   box.tabIndex = -1; box.classList.add('full'); return box
 }
+const answerRow = (n, meta, parts, open, label) => linkedRow(meta, [...parts, ...controls(n)], open, label, dismissal(n))
 const offer = n => n.isOffer && el('em', 'quiet', 'Offer')
 const tool = n => toolName(n) && el('em', 'quiet', toolName(n))
 // Codex outside Paseo asks a question the office can show but not answer
@@ -132,13 +133,23 @@ function sameLine({ number, files, total }) {
   const shown = files.slice(0, 3).map(f => f.split('/').pop())
   return `Same files as #${number}: ${shown.join(', ')}${total > shown.length ? ` and ${total - shown.length} more` : ''}`
 }
+const FIXES = { checks: 'Ask to fix the checks', conflicts: 'Ask to fix the conflicts' }
+// Asks the chat that opened it; after a later change it can be asked again
+function fixButton(p) {
+  const key = 'fix:' + p.url, stamp = p.fix + p.updatedAt, status = statusOf(key, stamp)
+  const b = press('check', sayAsk(status, FIXES[p.fix]), e => { if (!isSettling(e) && sendOnce(key, { askFix: p.url }, stamp)) draw() })
+  b.disabled = isTaken(status); b.dataset.role = 'fix'
+  return b
+}
 function prRow(p) {
   const [whose, color] = (!isDone(p) && TURN[p.turn]) || ['', ''], who = whose && el('em', 'turn', whose)
   if (who) who.style.background = color
   const next = isDone(p) ? p.state === 'merged' ? 'Merged' : 'Closed' : p.next || (p.state === 'draft' ? 'Draft' : 'Open')
-  const b = row(isGithub(p.url) ? () => openUrl(p.url) : null, [el('b', '', '#' + p.number), who, p.updatedAt && age(p.updatedAt)], el('span', 'what', next), el('span', 'ctx', p.title), sizeOf(p) && el('span', 'size', sizeOf(p)), ...isDone(p) ? [] : (p.sameFiles || []).map(s => el('span', 'same', sameLine(s))))
+  const open = isGithub(p.url) ? () => openUrl(p.url) : null, meta = [el('b', '', '#' + p.number), who, p.updatedAt && age(p.updatedAt)]
+  const parts = [el('span', 'what', next), el('span', 'ctx', p.title), sizeOf(p) && el('span', 'size', sizeOf(p)), ...isDone(p) ? [] : (p.sameFiles || []).map(s => el('span', 'same', sameLine(s)))]
+  const b = p.fix && !isDone(p) ? linkedRow(meta, parts, open, 'Open pull request', [fixButton(p)]) : row(open, meta, ...parts)
   if (isDone(p)) b.classList.add('past')
-  return b
+  b.dataset.id = p.url; return b
 }
 function warningRow(w) {
   const person = w.people[0], act = isGithub(w.url) ? () => openUrl(w.url) : person ? () => show(person) : null
@@ -173,11 +184,13 @@ function draw() {
   $('#list').hidden = tab !== 'team'; const box = $('#items'); box.hidden = tab === 'team'
   const list = all[tab], key = JSON.stringify([tab, list, report, seenAt, isOthersOpen, isOlderOpen, d.canOpen, office.isDemo, [...sent], emptyOffice(d), list && names(all.warnings.flatMap(w => w.people))])
   if (tab !== 'team' && key !== drawn) {
-    drawn = key; const active = box.contains(document.activeElement) ? document.activeElement : null, held = active?.closest('[data-id]'), at = held ? -1 : [...box.children].indexOf(active)
+    // Coming from another tab is not the rows moving under the pointer
+    const isGuarded = tab === 'needs' || tab === 'prs' && drawnTab === 'prs'
+    drawn = key; drawnTab = tab; const active = box.contains(document.activeElement) ? document.activeElement : null, held = active?.closest('[data-id]'), at = held ? -1 : [...box.children].indexOf(active)
     const caret = active?.tagName === 'INPUT' ? [active.selectionStart, active.selectionEnd] : null
     const tops = () => new Map([...box.querySelectorAll('.item[data-id]')].map(e => [e.dataset.id, e.offsetTop])), before = tops()
     box.replaceChildren(...tab === 'today' ? todayRows() : tab === 'needs' ? needRows(list) : list.length ? tab === 'prs' ? prRows(list) : list.map(warningRow) : [el('p', 'empty', EMPTY[tab])])
-    if (tab === 'needs' && before.size && [...tops()].some(([id, y]) => before.get(id) !== y)) movedAt = performance.now()
+    if (isGuarded && before.size && [...tops()].some(([id, y]) => before.get(id) !== y)) movedAt = performance.now()
     if (at >= 0) box.children[at]?.focus()
     else if (active && !held && active.dataset.role) box.querySelector(`[data-role="${active.dataset.role}"]`)?.focus()
     const again = held && box.querySelector(`[data-id="${CSS.escape(held.dataset.id)}"]`), target = again && (active.dataset.role && again.querySelector(`[data-role="${active.dataset.role}"]:not(:disabled)`) || again)

@@ -3,7 +3,7 @@ import { HtmlFrame, type HtmlFrameHandle } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { View } from "react-native";
-import { answerRpc, askCheckRpc, dismissRpc, officeRpc, summaryRpc } from "../shared/office";
+import { answerRpc, askCheckRpc, askFixRpc, dismissRpc, officeRpc, summaryRpc } from "../shared/office";
 import { page } from "./page";
 
 export function OfficePanel({ params, theme, navigation }: PluginAgentPanelProps) {
@@ -24,6 +24,7 @@ function OfficeView({ agentId, theme, navigation }: { agentId: string } & Pick<P
   const sendAnswer = useRpc(answerRpc);
   const sendAskCheck = useRpc(askCheckRpc);
   const sendDismiss = useRpc(dismissRpc);
+  const sendAskFix = useRpc(askFixRpc);
   // What is on its way, so one click is never sent twice
   const sending = useRef(new Set<string>());
   const { data, error } = useQuery({
@@ -83,6 +84,14 @@ function OfficeView({ agentId, theme, navigation }: { agentId: string } & Pick<P
     deliver(key, () => sendAskCheck({ person }));
   };
 
+  const askFix = (url: string) => {
+    const key = `fix:${url}`;
+    const found = data?.prs.find((pr) => pr.url === url);
+    if (!found) return reply(key, data ? "gone" : "failed");
+    if (!found.fix) return reply(key, "refused");
+    deliver(key, () => sendAskFix({ url }));
+  };
+
   const dismiss = (id: string) => {
     const key = `dismiss:${id}`;
     const need = data?.needs.find((n) => n.id === id);
@@ -107,6 +116,7 @@ function OfficeView({ agentId, theme, navigation }: { agentId: string } & Pick<P
           if ("summary" in message) sendSummary();
           if ("answer" in message && typeof message.answer === "object" && message.answer !== null) answer(message.answer);
           if ("askCheck" in message && typeof message.askCheck === "string") askCheck(message.askCheck);
+          if ("askFix" in message && typeof message.askFix === "string") askFix(message.askFix);
           if ("dismiss" in message && typeof message.dismiss === "string") dismiss(message.dismiss);
         }}
       />
