@@ -3,9 +3,9 @@ import { answer, askCheck, dismiss } from "./server/answer";
 import { watchPaseo } from "./server/approvals";
 import { noteWatched } from "./server/github";
 import { stopNotify, syncNotify } from "./server/notify";
-import { officeState, officeSummary, sessionOfAgent } from "./server/office";
+import { countNeeds, officeState, officeSummary, sessionOfAgent } from "./server/office";
 import { addWorkflow } from "./server/workflow";
-import { answerRpc, askCheckRpc, dismissRpc, officeRpc, summaryRpc } from "./shared/office";
+import { answerRpc, askCheckRpc, countRpc, dismissRpc, officeRpc, summaryRpc } from "./shared/office";
 
 export default function contribute(server: PluginServerContext) {
   server.handle(officeRpc, async ({ agentId, session, isPanel }, { paseo }) => {
@@ -14,6 +14,11 @@ export default function contribute(server: PluginServerContext) {
     // Picks up the notify setting without a reload
     syncNotify(server.notifications);
     return officeState(session || sessionOfAgent(agentId) || "all");
+  });
+  server.handle(countRpc, async (_, { paseo }) => {
+    watchPaseo(paseo);
+    syncNotify(server.notifications);
+    return countNeeds();
   });
   server.handle(answerRpc, async (input, { paseo }) => answer(input, paseo));
   server.handle(askCheckRpc, async (input, { paseo }) => askCheck(input, paseo));

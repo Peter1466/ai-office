@@ -19,6 +19,10 @@ const PLAIN = { show: ['demo'], nicknames: { demo: 'Demo' }, standingTeams: [STA
 const BASE = { ...PLAIN, databases: { production: ['rds.amazonaws.com'], staging: ['staging-'] } }
 // No test reaches the network: the version question is answered only by a fake
 globalThis.fetch = async () => { throw new Error('offline in tests') }
+// A gh that answers nothing, so no test can reach the real one
+fs.mkdirSync(path.join(HOME, 'no-gh'))
+fs.writeFileSync(path.join(HOME, 'no-gh', 'gh'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+process.env.PATH = `${path.join(HOME, 'no-gh')}${path.delimiter}${process.env.PATH}`
 // No argument removes the file; text is written as it is
 function configure(value) {
   const file = process.env.AGENT_OFFICE_SETTINGS
@@ -29,7 +33,7 @@ function configure(value) {
 configure(BASE)
 const SERVER = process.env.AGENT_OFFICE_SERVER || fileURLToPath(new URL('../server', import.meta.url))
 const load = name => import(pathToFileURL(path.join(SERVER, name)).href)
-const { officeState, officeSummary } = await load('office.ts')
+const { officeState, officeSummary, countNeeds } = await load('office.ts')
 const { officeRpc } = await import(new URL('../shared/office.ts', import.meta.url).href)
 const { nextStep, readPr } = await load('github.ts')
 const { databaseOf } = await load('describe.ts')
@@ -1908,4 +1912,31 @@ test('a lead who went home gets the same room back, whoever arrived meanwhile', 
   const back = seat([...teamOf('a', 'a1'), ...teamOf('b', 'b1'), ...teamOf('c', 'c1')])
   assert.equal(back.a, first.a)
   assert.notEqual(back.c, first.a)
+})
+
+test('the count is the badge of the panel, and asks neither GitHub nor the update address', async t => {
+  configure(BASE)
+  const bin = path.join(HOME, 'gh-none'), log = path.join(bin, 'calls'), was = process.env.PATH, url = 'https://github.com/octo/count/pull/1'
+  write(path.join(bin, 'gh'), `#!/bin/sh\necho x >> '${log}'\nexit 1\n`)
+  fs.chmodSync(path.join(bin, 'gh'), 0o755)
+  process.env.PATH = `${bin}:${was}`
+  const fetched = t.mock.method(globalThis, 'fetch', async () => { throw new Error('offline') })
+  // Far enough ahead that the update check is due
+  const later = Date.now() + 3 * 24 * 3600_000
+  const s = makeSession([asked('Start'), called('pr', 'Bash', { command: 'gh pr create --fill' }), result('pr', url), said('Should I merge it?')])
+  const hidden = makeSession([asked('Start'), said('Shall I send it?')], { name: 'private chat' })
+  try {
+    t.mock.method(Date, 'now', () => later)
+    for (let i = 0; i < 20; i++) { countNeeds(); await sleep(20) }
+    assert.deepEqual([fs.existsSync(log), fetched.mock.callCount()], [false, 0])
+    const { needs } = countNeeds(), all = officeState('all')
+    assert.equal(needs, all.needs.filter(n => !n.isOther && !n.isOld).length)
+    assert.ok(all.needs.some(n => n.person === hidden.id && n.isOther), 'a chat that is not counted is there')
+    for (let i = 0; i < 100 && !fs.existsSync(log); i++) await sleep(20)
+    assert.ok(fs.existsSync(log), 'the panel does ask about the same pull request')
+    assert.equal(fetched.mock.callCount(), 1)
+  } finally {
+    process.env.PATH = was
+    for (const x of [s, hidden]) fs.rmSync(path.join(process.env.CLAUDE_CONFIG_DIR, 'sessions', x.id + '.json'))
+  }
 })

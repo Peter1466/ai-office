@@ -217,7 +217,7 @@ const teamTallies = (s, file) => {
 }
 
 // The reading, and whether the first pass over the logs or GitHub is still under way
-function readOffice(want) {
+function readOffice(want, isCounting = false) {
   const live = liveSessions(), sessions = live.filter(isShown), now = Date.now()
   const chosen = want === 'all' ? sessions : sessions.filter(s => s.sessionId === want)
   const records = paseoRecords(), people = [], needs = [], asking = new Set()
@@ -275,7 +275,8 @@ function readOffice(want) {
     } catch { /* never break the office */ }
   }
   needs.push(...jobNeeds(live, asking, now).filter(n => !isDismissed(n)))
-  const { prs, isReading, isUnread } = pullRequests(chosen)
+  // A count is asked all day long, so it never reaches GitHub
+  const { prs, isReading, isUnread } = isCounting ? { prs: [], isReading: false, isUnread: false } : pullRequests(chosen)
   const warnings = warningsOf(people, fileOf, now)
   const flagged = new Set([...needs.filter(n => !n.isOld), ...warnings].flatMap(x => x.people || x.person))
   const gone = new Set(people.filter(p => isResting(p, { want, people, flagged, tally: fileOf(p), now })))
@@ -284,7 +285,7 @@ function readOffice(want) {
   const state = {
     now, selected: want, left: home.length, home,
     // Alive but left out by the "show" setting, which must not read as ended
-    isHidden: want === 'all' ? !sessions.length && live.length > 0 : !chosen.length && live.some(s => s.sessionId === want), prs, update: newVersion(),
+    isHidden: want === 'all' ? !sessions.length && live.length > 0 : !chosen.length && live.some(s => s.sessionId === want), prs, update: isCounting ? null : newVersion(),
     // The chat being looked at comes first. Longest stuck first among those holding a chat, newest first among the rest
     needs: needs.sort((a, b) => !!a.isOther - !!b.isOther || !!a.isOld - !!b.isOld || isOwn(b) - isOwn(a) || rankOf(a) - rankOf(b) || (rankOf(a) ? b.at - a.at : a.at - b.at)), warnings: warnings.sort((a, b) => b.at - a.at),
     // Somebody waiting on the person is shown as that and nothing else, with the question as the step
@@ -299,6 +300,8 @@ function readOffice(want) {
 export const officeReading = readOffice
 
 export const officeState = want => readOffice(want).state
+// What the panel's badge shows, over every chat
+export const countNeeds = () => ({ needs: readOffice('all', true).state.needs.filter(n => !n.isOther && !n.isOld).length })
 
 export const officeSummary = session => {
   const { state, isReading, isUnread } = readOffice(session || 'all')
