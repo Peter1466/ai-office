@@ -25,7 +25,10 @@ Logins, payments, stored data and deletion are at least medium. To save tokens, 
 - Use only the roles the task needs: architect before the build; builder, designer and tester during it; code and security reviewers after it. Use the project's own agents if it has them.
 - Every brief has the goal, the folder, the files it owns, what is known, the checks to run, and "Always".
 - If one part holds up the rest, ask the user for one extra agent for that part only, and say why. It leaves when that part is done. Don't add one when the computer itself is the slow part.
+- Look in on agents that go quiet. If one waits for something that has already ended, tell it to go on.
 - A report is a claim. Read the changes and run the checks yourself.
 
 ## Always
+Never wait with a long fixed sleep: a background command wakes you when it ends, so do other work meanwhile, or check a condition with short sleeps.
+
 Commit, push, open a pull request or send a message only when the user asks. Never merge, force-push, `git stash`, `git reset --hard` or `git clean`. Never change live data without a clear yes.
