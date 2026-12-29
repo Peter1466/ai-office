@@ -6,6 +6,7 @@ import { focusOn, reframe } from './view.js'
 const ASKS = { question: 'Question', plan: 'Plan to approve', permission: 'Permission', reply: 'Reply', background: 'Background agent' }
 // A dismissal reads differently from an answer
 const DISMISSED = { sent: 'Dismissed', gone: 'Already gone', refused: 'This one cannot be dismissed' }
+const LOOKED = { sent: 'Looked at', gone: 'Already gone', refused: 'Open the chat instead' }
 // A click this soon after the rows moved was aimed at whatever was there before
 const SETTLE = 500
 let movedAt = -Infinity
@@ -33,7 +34,7 @@ export const emptyOffice = d => d.isHidden ? HIDDEN[d.selected === 'all' ? 'all'
 
 // Words typed but not sent yet, kept while the rows are rebuilt
 const drafts = new Map()
-let tab = 'needs', isOpen = null, isOthersOpen = null, isOlderOpen = false, drawn = '', drawnTab = '', report = null, at = -1, seenAt = 0
+let tab = 'needs', isOpen = null, isOthersOpen = null, isOlderOpen = false, isReadyOpen = true, drawn = '', drawnTab = '', report = null, at = -1, seenAt = 0
 // A sandboxed frame may refuse storage, then the marker lasts as long as the page
 try { seenAt = Number(localStorage.getItem('seenAt')) || 0 } catch { /* no storage */ }
 function markSeen() { if (!office.data || office.isDemo) return; seenAt = office.data.now; try { localStorage.setItem('seenAt', seenAt) } catch { /* no storage */ } }
@@ -74,11 +75,11 @@ function controls(n) {
 }
 // Choices that cannot be picked here are only words
 const choices = n => n.options.length > 0 && el('span', 'choices', 'Choices: ' + n.options.join(' · '))
-function dismissal(n) {
+function dismissal(n, label = 'Dismiss', said = DISMISSED) {
   if (!n.canDismiss) return []
-  const key = 'dismiss:' + n.id, status = statusOf(key), b = press('drop', 'Dismiss', e => { if (!isSettling(e) && sendOnce(key, { dismiss: n.id })) draw() })
+  const key = 'dismiss:' + n.id, status = statusOf(key), b = press('drop', label, e => { if (!isSettling(e) && sendOnce(key, { dismiss: n.id })) draw() })
   b.disabled = office.isStale || isTaken(status); b.dataset.role = 'dismiss'
-  const note = status && el('span', 'state', DISMISSED[status] || SAID[status]); if (note) note.setAttribute('role', 'status')
+  const note = status && el('span', 'state', said[status] || SAID[status]); if (note) note.setAttribute('role', 'status')
   return [b, note]
 }
 const isPlain = n => (n.answer === 'none' || !n.answer) && !n.canDismiss
@@ -113,20 +114,29 @@ function otherRow(n) {
   const b = isPlain(n) ? row(open, meta, ...parts, choices(n), isChat && go('Open chat')) : answerRow(n, meta, parts, open, 'Open chat')
   b.classList.add('other'); b.dataset.id = n.id; return b
 }
+// A finished turn nobody has looked at: quieter than a need, and never counted with them
+function readyRow(r) {
+  const isChat = canChat(r.agentId), open = () => isChat ? openChat(r.agentId) : show(r.person)
+  const meta = [el('em', 'quiet', 'Ready'), tool(r), el('b', '', r.who), el('i', '', r.session), isNew(r.at) && el('mark', '', 'New'), age(r.at)]
+  const b = linkedRow(meta, [el('span', 'what', r.text), where(r)], open, isChat ? 'Open chat' : showLabel(r.person), dismissal({ ...r, canDismiss: true }, 'Looked at', LOOKED))
+  b.classList.add('other'); b.dataset.id = r.id; return b
+}
+const rowFor = n => n.isReady ? readyRow(n) : n.isOther ? otherRow(n) : needRow(n)
 // A heading that folds the rows under it away
 function fold(label, list, isShown, flip) {
   if (!list.length) return []
   const head = el('button', 'group', label); head.append(el('span', '', String(list.length)))
   head.setAttribute('aria-expanded', isShown); head.onclick = () => { flip(); draw() }
-  return [head, ...isShown ? list.map(n => n.isOther ? otherRow(n) : needRow(n)) : []]
+  return [head, ...isShown ? list.map(rowFor) : []]
 }
 // Somebody with no sessions can look around first
 export const offerDemo = () => !office.data.sessions.length && !office.data.isHidden && !office.isDemo ? [press('act', 'See a demo', () => startDemo())] : []
 function needRows(all) {
-  const mine = watched(all), others = all.filter(n => n.isOther && !n.isOld), older = all.filter(n => n.isOld), rows = mine.length ? mine.map(needRow) : [el('p', 'empty', emptyOffice(office.data) || EMPTY.needs)]
+  const done = (office.data.ready || []).map(r => ({ ...r, isReady: true })).sort((a, b) => a.at - b.at)
+  const mine = watched(all), others = all.filter(n => n.isOther && !n.isOld), older = [...all.filter(n => n.isOld), ...done.filter(r => r.isOld)], rows = mine.length ? mine.map(needRow) : [el('p', 'empty', emptyOffice(office.data) || EMPTY.needs)]
   rows.push(...offerDemo())
   const isShown = isOthersOpen ?? others.length <= 3
-  return [...rows, ...fold('Other chats', others, isShown, () => { isOthersOpen = !isShown }), ...fold('Older', older, isOlderOpen, () => { isOlderOpen = !isOlderOpen })]
+  return [...rows, ...fold('Ready to look at', done.filter(r => !r.isOld), isReadyOpen, () => { isReadyOpen = !isReadyOpen }), ...fold('Other chats', others, isShown, () => { isOthersOpen = !isShown }), ...fold('Older', older, isOlderOpen, () => { isOlderOpen = !isOlderOpen })]
 }
 const sizeOf = p => p.additions !== undefined && `+${p.additions} -${p.deletions || 0}, ${p.changedFiles || 0} ${p.changedFiles === 1 ? 'file' : 'files'}`
 // The other open pull requests that change the same files, with up to three of their names
@@ -195,7 +205,7 @@ function draw() {
   for (const b of $('#tabs').children) { const t = b.dataset.tab, n = b.querySelector('span'); b.setAttribute('aria-selected', open && t === tab); if (n) { n.hidden = !counts[t]; set(n, String(counts[t])) } }
   const isToggled = $('#body').hidden === open; $('#body').hidden = !open
   $('#list').hidden = tab !== 'team'; const box = $('#items'); box.hidden = tab === 'team'
-  const list = all[tab], key = JSON.stringify([tab, list, report, seenAt, isOthersOpen, isOlderOpen, d.canOpen, office.isDemo, office.isList, office.isStale, (d.home || []).map(h => h.id), [...sent], emptyOffice(d), list && names(all.warnings.flatMap(w => w.people))])
+  const list = all[tab], key = JSON.stringify([tab, list, tab === 'needs' && d.ready, report, seenAt, isOthersOpen, isOlderOpen, isReadyOpen, d.canOpen, office.isDemo, office.isList, office.isStale, (d.home || []).map(h => h.id), [...sent], emptyOffice(d), list && names(all.warnings.flatMap(w => w.people))])
   if (tab !== 'team' && key !== drawn) {
     // Coming from another tab is not the rows moving under the pointer
     const isGuarded = tab === 'needs' || tab === 'prs' && drawnTab === 'prs'

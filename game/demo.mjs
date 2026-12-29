@@ -32,7 +32,7 @@ export const office = (count, isEmpty, at = Date.parse('2026-01-15T12:00:00Z')) 
     p.fileCount = i % 5 === 4 ? 0 : i ? 3 : 24
     p.files = Array.from({ length: Math.min(p.fileCount, 20) }, (_, k) => ({ path: `/demo/shop/src/cart/${['total', 'items', 'tax', 'coupon', 'order'][k % 5]}${k > 4 ? k : ''}.js`, at: now - k * 60000, via: k % 4 === 2 ? 'shell' : 'edit' }))
   }
-  return { now, selected: 'all', left: 0, alerts: { isOn: false, canChange: true }, home: [], prs, needs, warnings, canOpen: true, sessions: count ? [{ id: 's', name: 'Demo', project: 'demo' }] : [], people }
+  return { now, selected: 'all', left: 0, ready: [], alerts: { isOn: false, canChange: true }, home: [], prs, needs, warnings, canOpen: true, sessions: count ? [{ id: 's', name: 'Demo', project: 'demo' }] : [], people }
 }
 // The same office with names a visitor can read
 export function showcase(at) {
@@ -66,6 +66,8 @@ export function showcase(at) {
   Object.assign(demo.prs[2], { fix: 'checks', fixPerson: 'p1' })
   // Whoever has a question waits for the answer rather than going off to play
   for (const p of demo.people) if (demo.needs.some(n => n.person === p.id)) p.status = 'waiting'
+  // Two turns that finished and wait to be looked at, one of them since yesterday
+  demo.ready = [[8, 'The cart API is built and its tests pass.', 6 * 60000, false], [11, 'The release checks all pass.', 30 * 3600000, true]].map(([i, text, ago, isOld]) => ({ id: 'r' + i, person: 'p' + i, agentId: 'agent-' + i, who: demo.people[i].name, session: 'Demo shop', text, at: demo.now - ago, isOld, tool: 'claude', provider: '', place: null }))
   for (const p of demo.prs) p.title = ['Add the checkout page', 'Cart totals', 'Fix the login redirect', 'Faster search', 'New empty states', 'Update the docs', 'Old experiment'][p.number - 101]
   return demo
 }

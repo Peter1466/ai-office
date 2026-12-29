@@ -144,12 +144,38 @@ async function checkClient(check) {
   check('a chosen view is kept', await ask({ remember: { session: 's' } }) === JSON.stringify([[['office.remember', { session: 's' }]], []]))
   check('and so is the list switch', await ask({ remember: { isList: true } }) === JSON.stringify([[['office.remember', { isList: true }]], []]))
   check('nothing else is passed on as a choice', await ask({ remember: { isList: 'yes', session: 7, other: 1 } }) === JSON.stringify([[], []]) && await ask({ remember: {} }) === JSON.stringify([[], []]))
+  const done = { id: 's:1', agentId: 'agent-done', person: 'p1', who: 'Worker 1', session: 'Demo', text: 'Done.', at: reading.now, tool: 'claude', provider: '', isOld: false, place: null }
+  reading.ready = [done]; const chats = []
+  node = { type: full.addAgentPanel.Component, props: { ...props, navigation: { openAgent: to => chats.push(to.agentId) } } }; while (typeof node.type === 'function') node = node.type(node.props)
+  const marked = find(node); if (marked.ref) marked.ref.current = frame.ref.current
+  calls.length = 0; marked.onMessage({ open: 'agent-done' }); await new Promise(r => setImmediate(r))
+  check('opening a chat marks its finished turn looked at', chats.join() === 'agent-done' && JSON.stringify(calls) === '[["office.dismiss",{"needId":"s:1"}]]')
+  calls.length = 0; marked.onMessage({ open: 'agent-1' }); await new Promise(r => setImmediate(r)); check('and no other', calls.length === 0 && chats.join() === 'agent-done,agent-1')
+  check('a finished turn can be marked looked at', await ask({ dismiss: 's:1' }) === JSON.stringify([[['office.dismiss', { needId: 's:1' }]], [answer('dismiss:s:1', 'sent')]]))
   check('switching the view alone keeps nothing', await ask({ session: 'all' }) === JSON.stringify([[], []]))
   check('the alerts switch is passed on', await ask({ alerts: true }) === JSON.stringify([[['office.set_alerts', { isOn: true }]], [answer('alerts', 'sent')]]))
   reading.alerts = { isOn: false, canChange: false }; node = { type: full.addAgentPanel.Component, props }; while (typeof node.type === 'function') node = node.type(node.props)
   const locked = find(node); if (locked.ref) locked.ref.current = frame.ref.current
   posted.length = 0; calls.length = 0; locked.onMessage({ alerts: true })
   check('but not when the settings cannot be written', calls.length === 0 && posted[0]?.answered.status === 'refused')
+}
+
+// Finished turns sit under the needs and count for nothing
+async function checkReady(check) {
+  const sent = async () => { await delivered(); return run(`__sent.splice(0).join(' ')`) }
+  const text = sel => run(`document.querySelector(${JSON.stringify(sel)})?.textContent || ''`), click = sel => run(`document.querySelector(${JSON.stringify(sel)}).click(); __step(10)`)
+  const done = (i, ago, patch) => ({ id: 's:' + i, person: 'p' + i, agentId: 'agent-' + i, who: 'Worker ' + i, session: 'Demo', text: 'Let me know which option you prefer.', at: office(12).now - ago, tool: 'claude', provider: '', isOld: false, place: null, ...patch })
+  const reading = () => ({ ...office(12), ready: [done(8, 60000), done(10, 3600000, { agentId: '' }), done(11, 30 * 3600000, { isOld: true })] })
+  const groups = () => run(`[...document.querySelectorAll('#items .group')].map(g => g.firstChild.textContent + ':' + g.querySelector('span').textContent).join()`)
+  await open('#virtual'); await run('__step(2)'); await recordRequests(); await post(office(12)); await run('__step(10)'); await post(reading()); await run('__step(30)'); await sent()
+  check('finished turns are listed under the needs, the old one under Older', await groups() === 'Ready to look at:2,Other chats:5,Older:1' && await run(`[...document.querySelectorAll('#items .item')].map(i => i.dataset.id).join()`) === 'n3,n4,n5,n7,s:10,s:8')
+  check('and count for nothing', await text('#tabs [data-tab=needs] span') === '4' && await text('#chips [data-status=waiting]') === '4 need you' && await run(`document.querySelector('.tag.nabil small').hidden`))
+  await click('[data-id="s:8"] .go'); check('its chat can be opened', (await sent()) === '{"open":"agent-8"}')
+  await click('[data-id="s:10"] .go'); check('without one its card is', (await sent()) === '' && await text('#card h2') === 'Worker 10'); await click('#card .close'); await run('__step(30)')
+  await click('[data-id="s:8"] .drop'); await run(`document.querySelector('[data-id="s:8"] .drop').click()`)
+  check('Looked at is sent once', (await sent()) === '{"dismiss":"s:8"}' && await text('[data-id="s:8"] .state') === 'Sending…')
+  await post({ answered: { key: 'dismiss:s:8', status: 'sent' } }); await run('__step(3)'); check('and says so', await text('[data-id="s:8"] .state') === 'Looked at')
+  await click('#items .group'); check('the group folds', await run(`!document.querySelector('[data-id="s:8"]')`))
 }
 
 // Old news looks old and sends nothing, and a doubt about somebody is said
@@ -729,6 +755,7 @@ if (mode === 'smoke') {
   const worn = id => run(`(() => { const all = new Set(); __office.workers.get('${id}').body.g.traverse(o => { const c = o.geometry?.attributes.color; if (!c) return; for (let i = 0; i < c.count; i++) all.add('#' + [c.getX(i), c.getY(i), c.getZ(i)].map(v => Math.round(255 * (v <= .0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - .055)).toString(16).padStart(2, '0')).join('')) }); return [...all].join() })()`)
   const grey = await worn('p5'), clay = await worn('p0')
   check('another agent wears plain grey-blue, with no sparkle', grey.includes('#7e93aa') && !grey.includes('#d97757') && !grey.includes('#fbf0dc') && await run(`!__office.workers.get('p5').body.spark`) && clay.includes('#d97757'))
+  await checkReady(check)
   await checkStale(check)
   await checkList(check)
 } else if (mode === 'readme') {

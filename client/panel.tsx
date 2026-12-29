@@ -53,10 +53,6 @@ function OfficeView({ theme, navigation }: Pick<PluginScreenProps, "theme" | "na
   }, [data, error, isReady, navigation]);
 
   // The page is sandboxed and only asks; everything it asks for is checked here
-  const openChat = (agentId: string) => {
-    const isListed = !!agentId && !!data && [...data.people, ...data.needs, ...data.home].some((p) => p.agentId === agentId);
-    if (isListed) navigation?.openAgent({ agentId });
-  };
   const openPr = (url: string) => {
     const isListed = !!data && [...data.prs, ...data.warnings].some((item) => item.url === url);
     if (isListed && url.startsWith("https://github.com/")) void openExternalUrl(url);
@@ -75,6 +71,13 @@ function OfficeView({ theme, navigation }: Pick<PluginScreenProps, "theme" | "na
     call()
       .then(({ status }) => reply(key, status), () => reply(key, "failed"))
       .finally(() => sending.current.delete(key));
+  };
+  const openChat = (agentId: string) => {
+    const isListed = !!agentId && !!data && [...data.people, ...data.needs, ...data.home, ...data.ready].some((p) => p.agentId === agentId);
+    if (!isListed || !navigation?.openAgent) return;
+    navigation.openAgent({ agentId });
+    // Opening a chat is looking at what it finished
+    for (const { id } of data.ready.filter((r) => r.agentId === agentId)) deliver(`dismiss:${id}`, () => sendDismiss({ needId: id }));
   };
   // Only a question in the latest reading, and only in the way that reading allows
   const answer = ({ id, option, text }: { id?: unknown; option?: unknown; text?: unknown }) => {
@@ -119,8 +122,9 @@ function OfficeView({ theme, navigation }: Pick<PluginScreenProps, "theme" | "na
   const dismiss = (id: string) => {
     const key = `dismiss:${id}`;
     const need = data?.needs.find((n) => n.id === id);
-    if (!need) return reply(key, data ? "gone" : "failed");
-    if (!need.canDismiss) return reply(key, "refused");
+    const isReady = !!data?.ready.some((r) => r.id === id);
+    if (!need && !isReady) return reply(key, data ? "gone" : "failed");
+    if (need && !need.canDismiss) return reply(key, "refused");
     deliver(key, () => sendDismiss({ needId: id }));
   };
 
