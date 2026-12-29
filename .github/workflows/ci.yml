@@ -122,10 +122,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
+      # A job that never got a machine is none of failure, cancelled or skipped here
       - name: Every job passed
         run: test "$PASSED" = true
         env:
-          PASSED: ${{ !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && !contains(needs.*.result, 'skipped') }}
+          PASSED: ${{ join(needs.*.result, ' ') == 'success success success success' }}
 
   release:
     # Only after every check passed on main. A version that is already released is left alone
