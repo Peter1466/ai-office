@@ -6,10 +6,10 @@ Your Claude Code agents, working in a 3D office you can watch. It shows Claude C
 
 Every working agent is a person with a desk. Idle ones go home after 3 minutes and come back when they are needed. You see who is working, who is stuck, and what is waiting for you:
 
-- **Needs you:** every question an agent is waiting on. Click an option to answer it there, or open the chat. Long questions open in the chat, so you never answer one you can't read in full. Most questions are plain text: to answer those from the office, set `"replies": true`. A chat running outside Paseo is shown, but you can't open or answer it from here.
+- **Needs you:** every question an agent is waiting on. Click an option to answer it there, or open the chat. Long questions open in the chat, so you never answer one you can't read in full. Most questions are plain text: to answer those from the office, set `"replies": true`. A chat running outside Paseo is shown with its app and folder, but you can't open or answer it from here. **Dismiss** clears a reply you don't need to answer, and replies older than a day fold away.
 - **Was it checked?** Whether tests or a build ran after an agent's last edit. When the office can't tell, it says so. **Ask it to check** sends the agent a short message.
 - **Files:** what each agent changed. Edits made through shell commands can be missing.
-- **PRs:** the next step for each pull request your agents opened.
+- **PRs:** the next step for each pull request your agents opened, its size, and which others change the same files.
 - **Warnings:** two agents editing the same file, a step that has hung, what looks like a write on a production database. They are hints, not a safety net: no warning does not mean nothing happened.
 - **Today:** what was merged, what is open and what is waiting, ready to copy.
 
@@ -82,8 +82,9 @@ Without settings, every running Claude Code session shows. To change that, creat
 ## Privacy
 
 - It reads your Claude Code and Paseo files and never edits them. It writes to a chat only when you click an answer, send a reply or click **Ask it to check**. Installs no Claude Code hooks and never edits your Claude settings.
-- It keeps a few small files of its own in `~/.cache/agent-office`, readable only by you. From your session logs: the paths of changed files and their folders, the check commands it saw (passwords hidden) and whether they passed, token counts, ids and times. From GitHub: pull request links, titles, states and reviewer names. Also what it already asked or notified you about. No chat messages and no command output.
+- It keeps a few small files of its own in `~/.cache/agent-office`, readable only by you. From your session logs: the paths of changed files and their folders, the check commands it saw (passwords hidden) and whether they passed, token counts, ids and times. From GitHub: pull request links, titles, states, sizes, changed file paths and reviewer names. Also what it already asked or notified you about, and what you dismissed. No chat messages and no command output.
 - It tries to hide passwords and keys in the text it shows, but no filter catches everything. Be careful when you share your screen.
+- It looks at the names of running programs (`ps`) to say which app a chat runs in, and stores nothing from it.
 - The only thing it contacts is GitHub: through your own `gh` login to read pull requests, and once a day to read the newest version number of the office. It never updates itself.
 
 ## The team workflow

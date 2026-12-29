@@ -36,10 +36,17 @@ export function settle(key, status) {
   entry.status = status
   if (status === 'busy') setTimeout(() => sent.get(key) === entry && sent.delete(key), BUSY_SHOWN)
 }
-// Needs of the watched teams; other chats are listed apart and interrupt nobody
-export const watched = needs => (needs || []).filter(n => !n.isOther)
+// Needs of the watched teams; other chats and old ones are listed apart and interrupt nobody
+export const watched = needs => (needs || []).filter(n => !n.isOther && !n.isOld)
+// The app and folder of a chat outside Paseo; either may be unknown
+export const placeLine = place => [place?.app, place?.folder].filter(Boolean).join(' · ')
+// The turn is over but a command it started in the background is not
+export const isShellBusy = p => !!p.isShellRunning && p.status === 'idle'
+export const labelOf = p => isShellBusy(p) ? 'Command still running' : LABEL[p.status]
 export const names = ids => ids.map(id => office.data.people.find(p => p.id === id)?.name).filter(Boolean).join(', ')
 
 // The latest reading of the office, the room built for it, the game clock and whose card is open
 export const office = { data: null, selected: null, room: null, plan: [], shape: '', now: 0, openId: null, isDemo: false }
 export const workers = new Map(), taken = new Map()
+// The same test as in office.html: the panel lies along the bottom instead of down the side
+export const isSheet = () => matchMedia('(max-width:640px), (max-width:900px) and (min-height:600px)').matches
