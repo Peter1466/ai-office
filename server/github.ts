@@ -106,8 +106,11 @@ function viewPr(url, done) {
 }
 // A known conflict stands until GitHub says otherwise
 function keepPr(view, pr) {
+  view.isStale = !pr
+  if (!pr) return
+  view.readAt = Date.now()
   if (isMergeUnsettled(pr) && view.pr?.isConflicting) return
-  if (pr && JSON.stringify(pr) !== JSON.stringify(view.pr)) { view.pr = pr; save() }
+  if (JSON.stringify(pr) !== JSON.stringify(view.pr)) { view.pr = pr; save() }
 }
 // Asks GitHub now about one already listed, for a click; nothing when it could not be read
 export const rereadPr = url => new Promise(resolve => viewPr(url, pr => { keepPr(views.get(url), pr); resolve(pr) }))
@@ -119,5 +122,5 @@ export function prState(url) {
     view.isBusy = true; view.askedAt = Date.now(); asking++
     viewPr(url, pr => { view.isBusy = false; view.isSettled = true; view.isFailed = !pr && !view.pr; asking--; keepPr(view, pr) })
   }
-  return withMerger(view.pr)
+  return view.pr && { ...withMerger(view.pr), readAt: view.readAt || 0, isStale: !!view.isStale }
 }

@@ -17,7 +17,7 @@ import { isAwaiting, openedBy, tallies } from './scan.ts'
 import { canSetNotify, isShownName, isStandingTeam, nicknameOf, settings } from './settings.ts'
 import { writeSummary } from './summary.ts'
 import { newVersion } from './update.ts'
-import { follow } from './transcript.ts'
+import { follow, Transcript } from './transcript.ts'
 import { base, clip, mask } from './text.ts'
 
 export { describeTool } from './describe.ts'
@@ -34,6 +34,9 @@ const TEAM_ROLES = new Set(['architect', 'executor', 'designer', 'test-engineer'
 const LOG_SIZE = 40
 // A background command left running this long no longer keeps its lead at a desk
 const SHELL_HOLDS = 24 * 60 * 60_000
+// A turn that is over, running, or waiting for the person; any other word is not known
+const STATUS = /^(busy|idle|shell)$|wait|input|permission/i
+const readStatus = (word, now) => now?.asks || /wait|input|permission/i.test(word) ? 'waiting' : word === 'busy' ? (now ? 'working' : 'thinking') : now && !STATUS.test(word) ? 'working' : 'idle'
 // Questions that hold a chat come first, then replies, then offers, then the old ones
 const rankOf = n => n.isOld ? 3 : !n.canDismiss ? 0 : n.isOffer ? 2 : 1
 // A standing team keeps the desks of its oh-my-claudecode and shipped roles between tasks
@@ -63,20 +66,23 @@ function modelName(id = '', isShort = false) {
 const isShown = s => isShownName(s.name) || (s.tool === 'codex' && !!s.cwd && isShownName(base(s.cwd)))
 const nick = name => { const n = String(name ?? '').trim(); return mask(nicknameOf(n) || n) || 'Untitled session' }
 
-let hasWarnedCodex = false
-function warnCodex(error) {
-  if (!hasWarnedCodex) console.warn(`AI Office: a Codex chat could not be read and is left out. ${mask(error?.message || error)}`)
-  hasWarnedCodex = true
+const warned = new Set()
+function warnOnce(key, what, error) {
+  if (!warned.has(key)) console.warn(`AI Office: ${what}. ${mask(error?.message || error)}`)
+  warned.add(key)
 }
+const warnCodex = error => warnOnce('codex', 'Codex chats could not be listed', error)
 // Nothing of Codex's may empty the office, and one bad log may not hide the other chats
 function codexChats(records) {
   try {
-    return codexSessions().flatMap(s => {
+    return codexSessions().map(s => {
+      // Paseo's title is the one the person sees on a chat it holds
+      const name = records.get(s.sessionId)?.title || s.name
       try {
         const t = follow(s.file, false).dropTurnBefore(s.lockedAt)
-        // Paseo's title is the one the person sees on a chat it holds
-        return [{ ...s, name: records.get(s.sessionId)?.title || s.name, status: t.isBusy ? 'busy' : 'idle' }]
-      } catch (error) { warnCodex(error); return [] }
+        return { ...s, name, status: t.isBusy ? 'busy' : 'idle' }
+      // Thrown again where the chat is read, so it still gets a row
+      } catch (error) { return { ...s, name, status: 'idle', error } }
     })
   } catch (error) { warnCodex(error); return [] }
 }
@@ -95,26 +101,33 @@ const person = (t, extra) => ({
 
 // A lead with nothing running and nothing to show goes home, like anybody else
 function isResting(p, { want, people, flagged, tally, now }) {
-  // Nothing is known of an unreadable chat, so it cannot be called idle
-  if (!p.lead || p.session === want || p.status !== 'idle' || p.isShellRunning || p.isUnreadable || p.t.current()) return false
+  // A chat in doubt cannot be called idle
+  if (!p.lead || p.session === want || p.status !== 'idle' || p.isShellRunning || p.doubt || p.t.current()) return false
   // Until its log is read, whether its last check failed is not known
   // A failed check, like a production write, is a warning and so is flagged
   if (!tally?.isRead || p.blocker || flagged.has(p.id)) return false
   return now - p.t.mtime > STAYS_AFTER_DONE && !people.some(m => !m.lead && m.session === p.session && /^(working|thinking|waiting)$/.test(m.status))
 }
 
+const leadFields = (s, number, model) => ({
+  id: s.sessionId, session: s.sessionId, lead: true, tool: s.tool || 'claude', name: ['Lead' + number, modelName(model)].filter(Boolean).join(' · '), role: 'Team lead',
+  task: nick(s.name), project: s.cwd ? mask(base(s.cwd)) : '',
+})
+
 function leadOf(s, file, number) {
-  const t = follow(file, false), now = t.current()
+  const t = follow(file, false), word = String(s.status || '')
   // "shell": the turn is over, but a command it started in the background still runs
-  const isShell = s.status === 'shell', isShellOver = isShell && Date.now() - (s.statusUpdatedAt || t.mtime) > SHELL_HOLDS
-  const status = now?.asks || /wait|input|permission/i.test(s.status || '') ? 'waiting'
-    : s.status === 'busy' ? (now ? 'working' : 'thinking') : 'idle'
+  const isShell = word === 'shell', isShellOver = isShell && Date.now() - (s.statusUpdatedAt || t.mtime) > SHELL_HOLDS
   return person(t, {
-    id: s.sessionId, session: s.sessionId, lead: true, tool: s.tool || 'claude', name: ['Lead' + number, modelName(t.model)].filter(Boolean).join(' · '), role: 'Team lead',
-    task: nick(s.name), status, startedAt: s.startedAt || t.born || 0, project: s.cwd ? mask(base(s.cwd)) : '',
-    isShellRunning: isShell && !isShellOver, isShellOver,
+    ...leadFields(s, number, t.model), status: readStatus(word, t.current()), startedAt: s.startedAt || t.born || 0,
+    doubt: t.isUnreadable ? 'format' : STATUS.test(word) ? '' : 'state', isShellRunning: isShell && !isShellOver, isShellOver,
   })
 }
+
+// A chat whose log could not be read at all keeps its row, so it never just vanishes
+const unreadLead = (s, number, doubt) => person(new Transcript(''), {
+  ...leadFields(s, number, ''), status: readStatus(String(s.status || 'idle'), undefined), startedAt: s.startedAt || 0, doubt, updatedAt: s.updatedAt || s.startedAt || 0,
+})
 
 function teamOf(s, file, isWaiting) {
   const crew = crewOf(s, file), here = []
@@ -260,11 +273,19 @@ function readOffice(want, isCounting = false) {
   const seats = chosen.length + others.filter(o => o.isHere).length
   const numberOf = i => seats > 1 ? ` ${i + 1}` : ''
   for (const s of chosen) {
+    const number = numberOf(chosen.indexOf(s))
+    // Nothing is read of it: its row says why, with what its session file says
+    const addUnread = doubt => people.push({ ...unreadLead(s, number, doubt), agentId: records.get(s.sessionId)?.id || '', isUnreadable: true, place: records.has(s.sessionId) ? null : placeOf(s) })
     try {
+      if (s.error) throw s.error
       const file = logOf(s)
-      if (!file) continue
+      if (!file) {
+        // Nothing was asked of it yet, so there is nothing to miss
+        if (s.promptedAt) addUnread('missing')
+        continue
+      }
       const record = records.get(s.sessionId), team = teamOf(s, file, isHeld(s, record))
-      const mine = [leadOf(s, file, numberOf(chosen.indexOf(s))), ...team.here]
+      const mine = [leadOf(s, file, number), ...team.here]
       const room = { session: s, record, name: nick(s.name), people: mine }
       const place = record ? null : placeOf(s)
       const requests = readRequests(s, record, mine, roster.fresh)
@@ -280,6 +301,7 @@ function readOffice(want, isCounting = false) {
         // In Paseo the daemon knows; where it has not said, the same hint stands
         p.isMaybeWaiting = p.tool === 'codex' && (!record || !requests) && !asked.some(n => n.person === p.id) && isEscalated(p)
         p.isUnreadable = p.t.isUnreadable
+        p.doubt ||= p.isUnreadable ? 'format' : ''
         p.place = place
         p.blocker = blockerOf(p, room, fresh, now)
         if (tally?.isRead) {
@@ -297,18 +319,20 @@ function readOffice(want, isCounting = false) {
       // Its files are read in the background, for the pull requests it opened
       isScanning ||= !isCounting && !openedBy(s.sessionId, file, crewFiles(s)).isRead
       people.push(...mine); needs.push(...asked.map(n => ({ ...n, isOther: false })))
-    } catch { /* one unreadable session must not empty the office */ }
+    // One unreadable session must not empty the office
+    } catch (error) { warnOnce(s.sessionId, 'a chat could not be read', error); addUnread('failed') }
   }
   // Every other live chat can still be waiting on the person: its lead only, from the tail of its log
   for (const s of live) {
     if (chosen.includes(s)) continue
     try {
+      if (s.error) throw s.error
       const file = logOf(s)
       if (!file) continue
       const record = records.get(s.sessionId), people = [leadOf(s, file, '')]
       const found = unanswered(needsOf({ session: s, record, name: nick(s.name), people, now, requests: readRequests(s, record, people, roster.fresh) }))
       needs.push(...found.map(n => ({ ...n, place: record ? null : placeOf(s), isOther: !isShown(s), ...(!isShown(s) && { answer: 'none' }) })))
-    } catch { /* never break the office */ }
+    } catch (error) { warnOnce(s.sessionId, 'a chat could not be read', error) }
   }
   // Agents known only through Paseo: a desk when shown, and what they wait on either way
   const seated = [], wentHome = []
@@ -319,7 +343,8 @@ function readOffice(want, isCounting = false) {
     // One that failed stays a day, to be seen
     const isResting = want !== other.person.id && other.person.status === 'idle' && now - other.at > (other.isFailed ? OLD_AFTER : STAYS_AFTER_DONE)
     if (isResting) wentHome.push(other)
-    else seated.push(other.person)
+    // Without a fresh answer these are what Paseo said last
+    else seated.push({ ...other.person, ...(!roster.fresh && { doubt: 'paseo' }) })
   }
   needs.push(...jobNeeds(live, asking, now).filter(n => !isDismissed(n)))
   // A count is asked all day long, so it never reaches GitHub

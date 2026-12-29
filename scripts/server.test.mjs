@@ -1682,6 +1682,7 @@ test('a Codex log in a shape not known yet is shown as unreadable, and stays at 
   const state = await untilCodex(r => r.home.some(h => h.id === good.id))
   const shown = s => state.people.find(p => p.id === s.id)
   assert.deepEqual([older, newer, headless].map(s => [shown(s)?.isUnreadable, shown(s)?.now]), [[true, null], [true, null], [true, null]])
+  assert.deepEqual([older, newer, headless].map(s => shown(s)?.doubt), ['format', 'format', 'format'])
   assert.ok(state.home.some(h => h.id === good.id) && state.home.some(h => h.id === fresh.id), 'a readable idle chat still goes home')
 }))
 
@@ -1802,7 +1803,7 @@ test('a Codex chat is named by Paseo, else by Codex, else by what was first type
   assert.equal(state.people.find(p => p.id === held.id).task, 'Door approval')
 }))
 
-test('a Codex chat that cannot be read is left out, and nothing else is', needsCodex, () => withCodex(async () => {
+test('a Codex chat that cannot be read keeps a row that says so, and warns once', needsCodex, () => withCodex(async () => {
   configure({ ...BASE, show: [] })
   const claude = makeSession([asked('Start'), said('Done.')])
   const odd = makeThread([], { meta: { cwd: 5 } }), good = makeThread(prompted('Start demo')), bad = makeThread(prompted('Start demo'))
@@ -1816,7 +1817,9 @@ test('a Codex chat that cannot be read is left out, and nothing else is', needsC
     fs.chmodSync(bad.file, 0)
     const state = codexRead()
     codexRead()
-    assert.deepEqual([claude, odd, good, bad].map(s => has(state, s)), [true, true, true, false])
+    assert.deepEqual([claude, odd, good, bad].map(s => has(state, s)), [true, true, true, true])
+    const row = state.people.find(p => p.id === bad.id)
+    assert.deepEqual([row.doubt, row.isUnreadable, row.now], ['failed', true, null])
     assert.equal(warned.length, 1)
   } finally { console.warn = warn; fs.chmodSync(bad.file, 0o600) }
 }))
@@ -2552,5 +2555,83 @@ test('a conflict GitHub is still working out is tried again, and not forgotten',
     assert.equal((await askFix({ url: urls[1] }, paseo)).status, 'gone')
     assert.equal(pulls()[1].state, 'merged')
     assert.equal(sent.length, 1)
+  })
+})
+
+// Windows has no mode that stops a read
+const needsModes = { skip: process.platform === 'win32' && 'a file mode cannot stop a read here' }
+const readRow = s => officeRpc.output.parse(officeState('all')).people.find(p => p.id === s.id)
+// A live session with a registry file and no log yet
+function makeUnlogged(extra = {}) {
+  const id = `00000000-0000-0000-9999-${String(++made).padStart(12, '0')}`
+  write(path.join(process.env.CLAUDE_CONFIG_DIR, 'sessions', id + '.json'), JSON.stringify({ pid: process.pid, sessionId: id, cwd: '/tmp/demo', name: 'Demo unlogged', startedAt: Date.now() - MINUTE, status: 'busy', ...extra }))
+  return { id }
+}
+
+test('a Claude log that throws keeps a row that says so, and warns once', needsModes, t => {
+  configure(BASE)
+  const s = makeSession([asked('Start')], { status: 'busy' }), warned = []
+  t.mock.method(console, 'warn', text => warned.push(text))
+  fs.chmodSync(s.file, 0)
+  try {
+    const row = readRow(s)
+    readRow(s)
+    assert.deepEqual([row?.doubt, row?.isUnreadable, row?.status, row?.task], ['failed', true, 'thinking', 'Demo'])
+    assert.equal(warned.length, 1)
+  } finally { fs.chmodSync(s.file, 0o600) }
+})
+
+test('a chat that was asked something and has no log is missing; one asked nothing is left out', () => {
+  configure(BASE)
+  const asking = makeUnlogged({ promptedAt: Date.now() }), fresh = makeUnlogged()
+  assert.deepEqual([readRow(asking)?.doubt, readRow(asking)?.isUnreadable, readRow(fresh)], ['missing', true, undefined])
+  for (const s of [asking, fresh]) fs.rmSync(path.join(process.env.CLAUDE_CONFIG_DIR, 'sessions', s.id + '.json'))
+})
+
+test('twenty rows that could be messages and are not one read as an unknown format', () => {
+  configure(BASE)
+  const rows = (type, count) => Array.from({ length: count }, () => ({ type, timestamp: ago(1) }))
+  const strange = makeSession(rows('agent_message', 20)), few = makeSession(rows('agent_message', 19))
+  const kept = makeSession(rows('file-history-snapshot', 61)), reshaped = makeSession(Array.from({ length: 20 }, () => ({ type: 'user', text: 'hello' })))
+  const known = makeSession([asked('Start'), ...rows('agent_message', 40)])
+  assert.deepEqual([strange, few, kept, reshaped, known].map(s => readRow(s)?.doubt), ['format', '', '', 'format', ''])
+  assert.equal(readRow(strange).isUnreadable, true)
+})
+
+test('a status word nobody knows is not shown as a break: the log is read and doubted', () => {
+  configure(BASE)
+  const running = makeSession([asked('Start'), called('u1', 'Read', { file_path: '/tmp/demo/a' })], { status: 'compacting' })
+  const quiet = makeSession([asked('Start'), said('Done.')], { status: 'compacting' }), idle = makeSession([asked('Start'), said('Done.')])
+  assert.deepEqual([running, quiet, idle].map(s => [readRow(s).status, readRow(s).doubt, readRow(s).isUnreadable]),
+    [['working', 'state', false], ['idle', 'state', false], ['idle', '', false]])
+})
+
+test('agents kept from the last list are marked while Paseo does not answer', async t => {
+  configure(OPEN_BOOK)
+  t.after(() => watchPaseo(null))
+  let clock = Date.now()
+  t.mock.method(Date, 'now', () => clock)
+  const fake = listing([inRoster('doubted', { status: 'running' })])
+  assert.deepEqual(others(await withRoster(fake)).map(p => p.doubt), [''])
+  fake.agents.list = async () => { throw new Error('down') }
+  clock += 11_000
+  officeState('all')
+  await sleep(5)
+  assert.deepEqual(others(officeRpc.output.parse(officeState('all'))).map(p => p.doubt), ['paseo'])
+})
+
+test('a pull request GitHub stops answering about is kept, and marked old', needsShell, async t => {
+  configure(BASE)
+  await withPulls({ 1: GREEN }, async ({ pulls, answer: change, gh }) => {
+    let ahead = 0
+    const real = Date.now
+    t.mock.method(Date, 'now', () => real() + ahead)
+    const first = pulls()[0]
+    assert.ok(first.readAt > 0 && !first.isStale)
+    gh('#!/bin/sh\nexit 1\n')
+    ahead += 3_600_000
+    for (let i = 0; i < 200 && !pulls()[0].isStale; i++) await sleep(20)
+    const kept = pulls()[0]
+    assert.deepEqual([kept.number, kept.isStale, kept.readAt], [1, true, first.readAt])
   })
 })

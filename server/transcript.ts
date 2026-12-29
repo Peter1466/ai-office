@@ -15,6 +15,12 @@ const SHELL_LIMIT = 15 * MINUTE
 const TOOL_LIMIT = 10 * MINUTE
 // These take as long as the work or the person they wait for
 const OPEN_ENDED = new Set(['Agent', 'Task', 'TaskOutput', 'Monitor', 'AskUserQuestion', 'ExitPlanMode', 'Workflow'])
+// Rows Claude keeps beside the chat; a new one can start with dozens, so they say nothing about the format
+const BOOKKEEPING = new Set(['agent-name', 'agent-setting', 'ai-title', 'api-request', 'api-request-blob', 'api-request-route', 'api-request-shape', 'artifact-autoreact-ledger',
+  'artifact-comment-monitor', 'atis-latch', 'attachment', 'continued-in', 'cost-state', 'custom-title', 'file-history-delta', 'file-history-snapshot', 'frame-link', 'isolation-latch',
+  'last-prompt', 'mode', 'permission-mode', 'pr-link', 'progress', 'queue-operation', 'relocated', 'session-owner', 'summary', 'system', 'tools-used'])
+const UNREAD_ROWS = 20
+const isTalk = row => ((row.type === 'user' || row.type === 'assistant') && row.message?.content != null) || row.type === 'call-started'
 // A shell command that ran and failed says its exit code; a refusal or a permission notice does not
 
 function limitOf(name, input = {}) {
@@ -49,6 +55,7 @@ export class Transcript {
     this.said = null; this.ask = null; this.isEnded = false; this.lastAt = 0
     // Codex logs no busy flag, so its turns are followed here
     this.isBusy = false; this.isDone = false; this.rowAt = 0
+    this.isUnderstood = false; this.strangeRows = 0
     this.translate = isCodexLog(this.file) ? createReader() : null
   }
   refresh(isSidechainFile) {
@@ -83,10 +90,18 @@ export class Transcript {
   // A row in a shape this does not know is skipped, never fatal
   readLine(line, isSidechainFile) {
     try {
-      const row = JSON.parse(line)
+      const row = this.parseRow(line)
       this.rowAt = Date.parse(row.timestamp) || this.rowAt
       for (const one of this.translate ? this.translate(row) : [row]) if (!one.isSidechain || isSidechainFile) this.take(one)
     } catch { /* not JSON, or not as expected */ }
+  }
+  // Counts what could be a message and is not one in a shape known here
+  parseRow(line) {
+    let row
+    try { row = JSON.parse(line) } catch (error) { this.strangeRows += line.trim() ? 1 : 0; throw error }
+    if (isTalk(row)) this.isUnderstood = true
+    else if (!BOOKKEEPING.has(row?.type)) this.strangeRows++
+    return row
   }
   // A turn the process was killed in is never ended in the log, and the chat opened again is not in it
   dropTurnBefore(at) {
@@ -150,7 +165,7 @@ export class Transcript {
     } else if (row.type === 'system' && row.subtype === 'turn_duration') { this.isBusy = false; this.isDone = true; this.pending.clear() }
   }
   current() { return [...this.pending.values()].at(-1) }
-  get isUnreadable() { return !!this.translate?.isUnreadable() }
+  get isUnreadable() { return this.translate ? this.translate.isUnreadable() : !this.isUnderstood && this.strangeRows >= UNREAD_ROWS }
 }
 
 const transcripts = new Map()

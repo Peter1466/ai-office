@@ -36,7 +36,10 @@ const sessionFiles = new Map()
 export function sessionFile(id) {
   if (sessionFiles.has(id)) return sessionFiles.get(id)
   const root = path.join(CLAUDE, 'projects')
-  for (const p of fs.readdirSync(root)) {
+  let projects = []
+  // No folder yet means no log; anything else is a failed read
+  try { projects = fs.readdirSync(root) } catch (error) { if (error.code !== 'ENOENT') throw error }
+  for (const p of projects) {
     const f = path.join(root, p, id + '.jsonl')
     if (fs.existsSync(f)) { sessionFiles.set(id, f); return f }
   }
