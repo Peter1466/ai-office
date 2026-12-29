@@ -205,7 +205,7 @@ if (mode === 'smoke') {
   const on = () => run(`document.querySelector('#tabs [aria-selected=true]')?.dataset.tab || 'closed'`)
   await open('#virtual'); await run('__step(2)')
   // In the bench the page is its own parent, so its requests can be read back
-  await run(`window.__sent = []; addEventListener('message', e => { if (!e.data.people) __sent.push(JSON.stringify(e.data)) })`)
+  await run(`window.__sent = []; addEventListener('message', e => { if (!e.data.people && !('isSeen' in e.data) && !('isFocused' in e.data)) __sent.push(JSON.stringify(e.data)) })`)
   await feed(12); await run('__step(300)')
   const sent = async () => { await sleep(100); return run(`__sent.splice(0).join(' ')`) }
   const click = sel => run(`document.querySelector(${JSON.stringify(sel)}).click(); __step(10)`)
@@ -379,7 +379,7 @@ if (mode === 'smoke') {
     return d
   }
   await open('#virtual'); await run('__step(2)')
-  await run(`window.__sent = []; addEventListener('message', e => { if (!e.data.people) __sent.push(JSON.stringify(e.data)) })`)
+  await run(`window.__sent = []; addEventListener('message', e => { if (!e.data.people && !('isSeen' in e.data) && !('isFocused' in e.data)) __sent.push(JSON.stringify(e.data)) })`)
   await post(asked()); await run('__step(900)'); await openTab('needs'); await sent()
   check('an offer is labelled quietly', await text('[data-id=n7] .quiet') === 'Offer' && await run(`!document.querySelector('[data-id=n3] .quiet')`))
   const groups = () => run(`[...document.querySelectorAll('#items .group')].map(g => g.textContent + ':' + g.getAttribute('aria-expanded')).join()`)

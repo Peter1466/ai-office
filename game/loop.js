@@ -17,25 +17,41 @@ function watchPace() {
   }
 }
 
-export function startLoop(renderer, canvas, frame, rate, setLighter) {
-  let drawnAt = -Infinity, shadowAt = -Infinity, isOnScreen = true, isRunning = false, isLight = false
+// Below this rate the browser is woken by a timer instead of on every refresh of the display
+const RARE = 4
+
+// tell(isSeen) hears when the view is shown or hidden; the answer wakes a resting loop at once
+export function startLoop(renderer, canvas, frame, rate, setLighter, tell = () => {}) {
+  let drawnAt = -Infinity, shadowAt = -Infinity, isOnScreen = true, isRunning = false, isLight = false, resting = 0
   const pace = watchPace()
   function tick(ms) {
     const fps = isLight ? Math.min(30, rate(ms)) : rate(ms), gap = ms - drawnAt
     // A little early still counts, so a 60 Hz display gives an even 30
     if (gap < 1000 / fps - 4 || !innerWidth || !innerHeight) return
     drawnAt = ms
-    // Shadows are never drawn more than about 30 times a second, 10 on a slow machine
-    if (ms - shadowAt >= (isLight ? 100 : 1000 / 30) - 4) { shadowAt = ms; renderer.shadowMap.needsUpdate = true }
+    // Shadows are drawn at most about 30 times a second, 10 while everyone sits or on a slow machine
+    if (ms - shadowAt >= (isLight || fps < 30 ? 100 : 1000 / 30) - 4) { shadowAt = ms; renderer.shadowMap.needsUpdate = true }
     // Full speed is only asked for short spells, so it says nothing about the machine
-    if (fps <= 30 && pace(gap, 1000 / fps) !== isLight) setLighter(isLight = !isLight)
+    if (fps <= 30 && fps >= RARE && pace(gap, 1000 / fps) !== isLight) setLighter(isLight = !isLight)
     frame(ms)
+    if (fps < RARE) rest(1000 / fps)
+  }
+  // Stopped after the frame, because three.js asks for the next one as this one ends
+  function rest(ms) { queueMicrotask(() => resting && renderer.setAnimationLoop(null)); resting = setTimeout(wake, ms) }
+  function wake() {
+    if (!resting) return
+    clearTimeout(resting); resting = 0
+    if (isRunning) renderer.setAnimationLoop(tick)
   }
   function check() {
     const isSeen = isOnScreen && !document.hidden
-    if (isSeen !== isRunning) renderer.setAnimationLoop((isRunning = isSeen) ? tick : null)
+    if (isSeen === isRunning) return
+    clearTimeout(resting); resting = 0
+    renderer.setAnimationLoop((isRunning = isSeen) ? tick : null)
+    tell(isSeen)
   }
   document.addEventListener('visibilitychange', check)
   new IntersectionObserver(seen => { isOnScreen = seen.at(-1).isIntersecting; check() }).observe(canvas)
   check()
+  return wake
 }

@@ -10,6 +10,14 @@ To update: `paseo plugin update ai-office`
 - **Codex needs you:** questions, replies and approvals held by Paseo show in the list, and you answer them in the chat. For an approval outside Paseo the office can only say the chat may be waiting.
 - Not for Codex yet: answering from the office, **Ask it to check**, and the team workflow.
 
+## 0.3.2
+
+**Much lighter on the battery**
+
+- **Another app in front:** the office slows to one picture a second and reads the logs every 5 seconds, not every second. It wakes at once when you come back.
+- **Office not on screen:** nothing is drawn and nothing is read.
+- **Office in front of you:** the pulsing dot on names no longer makes the whole window redraw at full speed. While everyone sits at their desk, the office draws a quarter fewer pictures and about half the shadows.
+
 ## 0.3.1
 
 - **Claude agents have their own look:** a terracotta jumper with cream trim and a four-point sparkle, and a small sparkle that twinkles over a desk while its agent thinks. It stands still when your system asks for reduced motion.
