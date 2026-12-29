@@ -2,7 +2,7 @@
 // Tells the person about what Paseo does not announce itself, in words that carry nothing from any chat.
 import { loadKept, saveKept } from './keep.ts'
 import { officeReading } from './office.ts'
-import { settings } from './settings.ts'
+import { settings, writeNotify } from './settings.ts'
 
 const EVERY = 30_000
 // Something gone this long is forgotten, and would be news if it came back
@@ -22,6 +22,13 @@ export function syncNotify(notifications) {
   timer = setInterval(pass, EVERY)
   timer.unref?.()
   pass()
+}
+
+// The panel's switch, in effect at once
+export function setAlerts({ isOn }, notifications) {
+  const status = writeNotify(isOn)
+  syncNotify(notifications)
+  return { status, isOn: settings().notify }
 }
 
 function listNews({ needs, warnings, people }) {

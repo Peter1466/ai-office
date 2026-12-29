@@ -2193,3 +2193,86 @@ test('a Codex chat is not offered the fix of its pull request', () => withCodex(
   const state = await untilCodex(r => r.prs.some(pr => pr.url === url), () => codexRead(s.id))
   assert.deepEqual(state.prs.filter(pr => pr.url === url).map(pr => [pr.checks, pr.fix]), [['fail', null]])
 }))
+
+const { setAlerts } = await load('notify.ts')
+const SILENT = { send: async () => ({ status: 'sent' }) }
+const settingsFile = process.env.AGENT_OFFICE_SETTINGS
+const onDisk = () => fs.readFileSync(settingsFile, 'utf8')
+const leftovers = dir => fs.readdirSync(dir).filter(f => f.endsWith('.tmp'))
+// Whatever a test leaves behind, the next one starts from a plain file
+function restoreSettings() {
+  fs.rmSync(settingsFile, { force: true, recursive: true })
+  configure(BASE)
+  stopNotify()
+}
+
+test('the alerts switch changes only notify, keeps the rest, and works at once', t => {
+  t.after(restoreSettings)
+  const started = t.mock.method(globalThis, 'setInterval'), cleared = t.mock.method(globalThis, 'clearInterval')
+  const real = path.join(HOME, 'elsewhere', 'mine.json'), kept = { show: ['demo'], unknown: { deep: [1] }, checkUpdates: 'typo' }
+  write(real, JSON.stringify(kept, null, '\t') + '\n')
+  fs.chmodSync(real, 0o640)
+  fs.rmSync(settingsFile, { force: true })
+  fs.symlinkSync(real, settingsFile)
+  stopNotify()
+  assert.deepEqual(officeState('all').alerts, { isOn: false, canChange: true })
+  assert.deepEqual(setAlerts({ isOn: true }, SILENT), { status: 'sent', isOn: true })
+  assert.equal(started.mock.callCount(), 1)
+  assert.equal(onDisk(), JSON.stringify({ ...kept, notify: true }, null, '\t') + '\n')
+  assert.ok(fs.lstatSync(settingsFile).isSymbolicLink())
+  assert.equal(fs.statSync(real).mode & 0o777, 0o640)
+  assert.deepEqual(officeState('all').alerts, { isOn: true, canChange: true })
+  const before = cleared.mock.callCount()
+  assert.deepEqual(setAlerts({ isOn: false }, SILENT), { status: 'sent', isOn: false })
+  assert.ok(cleared.mock.callCount() > before)
+  assert.deepEqual(leftovers(path.dirname(real)), [])
+})
+
+test('a settings file of one line stays one, and a missing one is made', t => {
+  t.after(restoreSettings)
+  configure('{"notify":false,"show":["a","b"]}')
+  setAlerts({ isOn: true }, SILENT)
+  assert.equal(onDisk(), '{"notify":true,"show":["a","b"]}')
+  fs.rmSync(settingsFile)
+  assert.deepEqual(officeState('all').alerts, { isOn: false, canChange: true })
+  assert.equal(setAlerts({ isOn: true }, SILENT).status, 'sent')
+  assert.deepEqual(JSON.parse(onDisk()), { notify: true })
+  assert.equal(fs.statSync(settingsFile).mode & 0o777, 0o600)
+})
+
+test('a settings file that cannot be written safely is left as it is', t => {
+  t.after(restoreSettings)
+  for (const broken of ['{nope', '[]', 'null', '"x"']) {
+    configure(broken)
+    assert.equal(officeState('all').alerts.canChange, false, broken)
+    assert.equal(setAlerts({ isOn: true }, SILENT).status, 'refused', broken)
+    assert.equal(onDisk(), broken)
+  }
+  configure('{}')
+  fs.chmodSync(settingsFile, 0o400)
+  assert.equal(setAlerts({ isOn: true }, SILENT).status, 'refused')
+  assert.equal(onDisk(), '{}')
+  fs.chmodSync(settingsFile, 0o600)
+  fs.chmodSync(path.dirname(settingsFile), 0o500)
+  try {
+    assert.equal(officeState('all').alerts.canChange, false)
+    assert.equal(setAlerts({ isOn: true }, SILENT).status, 'refused')
+  } finally { fs.chmodSync(path.dirname(settingsFile), 0o700) }
+  fs.rmSync(settingsFile, { force: true })
+  fs.symlinkSync(path.join(HOME, 'nowhere.json'), settingsFile)
+  assert.equal(setAlerts({ isOn: true }, SILENT).status, 'refused')
+  assert.ok(fs.lstatSync(settingsFile).isSymbolicLink())
+})
+
+test('a settings file changed while being written keeps the other change', t => {
+  t.after(restoreSettings)
+  configure('{}')
+  const write = fs.writeFileSync
+  t.mock.method(fs, 'writeFileSync', (file, ...rest) => {
+    write(file, ...rest)
+    if (file.endsWith('.tmp')) write(settingsFile, '{"show":["theirs"]}')
+  })
+  assert.deepEqual(setAlerts({ isOn: true }, SILENT), { status: 'failed', isOn: false })
+  assert.equal(onDisk(), '{"show":["theirs"]}')
+  assert.deepEqual(leftovers(path.dirname(settingsFile)), [])
+})

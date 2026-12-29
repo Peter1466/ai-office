@@ -1,5 +1,5 @@
 // @ts-nocheck
-// Optional per-machine choices, read from a file the plugin never writes; without it every live session shows.
+// Optional per-machine choices; the plugin writes only "notify", on a click. Without the file every live session shows.
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
@@ -40,3 +40,34 @@ export const isShownName = name => { const show = settings().show.filter(Boolean
 export const nicknameOf = name => Object.entries(settings().nicknames).find(([text]) => mentions(name, text))?.[1]
 export const isStandingTeam = session => settings().standingTeams.includes(session)
 export const isMergedByOthers = url => settings().cannotMerge.some(repo => !!repo && String(url).toLowerCase().includes(`github.com/${repo.toLowerCase()}/pull/`))
+
+// The real file behind the setting, when it can be changed without losing anything
+function readEditable() {
+  try {
+    if (!fs.lstatSync(SETTINGS_FILE, { throwIfNoEntry: false })) return { target: SETTINGS_FILE, text: null, mode: 0o600, raw: {} }
+    const target = fs.realpathSync(SETTINGS_FILE), { mode } = fs.statSync(target), text = fs.readFileSync(target, 'utf8'), raw = JSON.parse(text)
+    // A file made read-only was not meant to be changed, and the new one is written beside it
+    fs.accessSync(target, fs.constants.W_OK)
+    fs.accessSync(path.dirname(target), fs.constants.W_OK)
+    return raw && typeof raw === 'object' && !Array.isArray(raw) ? { target, text, mode: mode & 0o777, raw } : null
+  } catch { return null }
+}
+export const canSetNotify = () => !!readEditable()
+const readText = file => { try { return fs.readFileSync(file, 'utf8') } catch (e) { if (e.code === 'ENOENT') return null; throw e } }
+
+// Changes "notify" alone: written beside the file and renamed over it, unless the file changed meanwhile
+export function writeNotify(isOn: boolean): "sent" | "refused" | "failed" {
+  const found = readEditable()
+  if (!found) return 'refused'
+  const { target, text, mode, raw } = found, temp = `${target}.${process.pid}.tmp`
+  const indent = text === null ? 2 : /\n([ \t]+)"/.exec(text)?.[1] ?? 0
+  const written = JSON.stringify({ ...raw, notify: isOn }, null, indent) + (text === null || text.endsWith('\n') ? '\n' : '')
+  try {
+    fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 })
+    fs.writeFileSync(temp, written, { mode, flag: 'wx' })
+    fs.chmodSync(temp, mode)
+    if (readText(target) !== text) return 'failed'
+    fs.renameSync(temp, target)
+    return 'sent'
+  } catch { return 'failed' } finally { fs.rmSync(temp, { force: true }) }
+}

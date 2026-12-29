@@ -1,11 +1,11 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { answer, askCheck, askFix, dismiss } from "./server/answer";
 import { noteWatched } from "./server/github";
-import { stopNotify, syncNotify } from "./server/notify";
+import { setAlerts, stopNotify, syncNotify } from "./server/notify";
 import { countNeeds, officeState, officeSummary, sessionOfAgent } from "./server/office";
 import { watchPaseo } from "./server/roster";
 import { addWorkflow } from "./server/workflow";
-import { answerRpc, askCheckRpc, askFixRpc, countRpc, dismissRpc, officeRpc, summaryRpc } from "./shared/office";
+import { answerRpc, askCheckRpc, askFixRpc, countRpc, dismissRpc, officeRpc, setAlertsRpc, summaryRpc } from "./shared/office";
 
 export default function contribute(server: PluginServerContext) {
   server.handle(officeRpc, async ({ agentId, session, isPanel }, { paseo }) => {
@@ -23,6 +23,7 @@ export default function contribute(server: PluginServerContext) {
   server.handle(answerRpc, async (input, { paseo }) => answer(input, paseo));
   server.handle(askCheckRpc, async (input, { paseo }) => askCheck(input, paseo));
   server.handle(askFixRpc, async (input, { paseo }) => askFix(input, paseo));
+  server.handle(setAlertsRpc, async (input) => setAlerts(input, server.notifications));
   server.handle(dismissRpc, async (input) => dismiss(input));
   server.handle(summaryRpc, async ({ session }) => officeSummary(session));
   // Saved with the new chat, so chats that are already open are left alone
