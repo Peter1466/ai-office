@@ -1820,7 +1820,7 @@ test('a Codex chat that cannot be read keeps a row that says so, and warns once'
     assert.deepEqual([claude, odd, good, bad].map(s => has(state, s)), [true, true, true, true])
     const row = state.people.find(p => p.id === bad.id)
     assert.deepEqual([row.doubt, row.isUnreadable, row.now], ['failed', true, null])
-    assert.equal(warned.length, 1)
+    assert.deepEqual(warned, ['AI Office: a chat could not be read. EACCES'])
   } finally { console.warn = warn; fs.chmodSync(bad.file, 0o600) }
 }))
 
@@ -2559,7 +2559,7 @@ test('a Claude log that throws keeps a row that says so, and warns once', needsM
     const row = readRow(s)
     readRow(s)
     assert.deepEqual([row?.doubt, row?.isUnreadable, row?.status, row?.task], ['failed', true, 'thinking', 'Demo'])
-    assert.equal(warned.length, 1)
+    assert.deepEqual(warned, ['AI Office: a chat could not be read. EACCES'])
   } finally { fs.chmodSync(s.file, 0o600) }
 })
 

@@ -71,7 +71,8 @@ const nick = name => { const n = String(name ?? '').trim(); return mask(nickname
 
 const warned = new Set()
 function warnOnce(key, what, error) {
-  if (!warned.has(key)) console.warn(`AI Office: ${what}. ${mask(error?.message || error)}`)
+  // A message can hold the home path and a project's folder, so only its code is logged
+  if (!warned.has(key)) console.warn(`AI Office: ${what}. ${error?.code || error?.name}`)
   warned.add(key)
 }
 const warnCodex = error => warnOnce('codex', 'Codex chats could not be listed', error)
