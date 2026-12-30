@@ -11,14 +11,15 @@ const groups = $('#groups'), find = $('#find')
 
 let changed = () => {}
 export const onView = run => { changed = run }
-export function setList(isList) {
+export function setList(wanted) {
+  const isList = wanted || !!office.blind
   if (isList === office.isList) return
   office.isList = isList; document.body.classList.toggle('listed', isList); $('#rows').hidden = !isList
   set($('#switch'), isList ? 'Office' : 'List'); $('#switch').title = isList ? 'Back to the 3D office (V)' : 'Plain list view (V)'
   changed(isList)
 }
 // Your own choice, which is kept for next time; a demo keeps nothing
-export function chooseView(isList) { office.isViewKnown = true; setList(isList); if (!office.isDemo) send({ remember: { isList } }) }
+export function chooseView(isList) { if (office.blind) return; office.isViewKnown = true; setList(isList); if (!office.isDemo) send({ remember: { isList } }) }
 $('#switch').onclick = () => chooseView(!office.isList)
 
 // What one person is doing, how urgent that is, and since when

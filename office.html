@@ -28,7 +28,7 @@ button,select{font:inherit;color:inherit}
 #title{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 #chips{display:flex;flex-wrap:wrap;gap:4px 12px;margin:6px 0 0}
 .chip{display:inline-flex;align-items:center;gap:5px;color:var(--s);font-weight:600;font-size:12px}
-#counts{margin:4px 0 0;color:var(--muted);font-size:12px}#counts:empty{display:none}#note{margin:4px 0 0;font-size:12px;font-weight:700}#note:empty,.top .doing:empty,.away #screen{display:none}
+#counts{margin:4px 0 0;color:var(--muted);font-size:12px}#counts:empty{display:none}#blind{margin:6px 0 0;padding:5px 9px;border-radius:9px;background:#ece5d6;font-size:12px}#note{margin:4px 0 0;font-size:12px;font-weight:700}#note:empty,.top .doing:empty,.away #screen,.halted #screen{display:none}
 #stale{margin:6px 0 0;padding:5px 9px;border-radius:9px;background:#f6e3b4;font-size:12px}#stale b{font-weight:700}
 /* Greyed by colour and ground, not faded, so the words stay as readable */
 .stale #chips,.stale #items .item,.stale #list button,.stale #groups,.stale #card{filter:grayscale(1)}.stale #items .item,.stale #list button,.stale #groups button,.stale #card{background:#ece9e2}
@@ -143,8 +143,8 @@ button.item{cursor:pointer}button.item:hover{background:#f7f0e0}button.item:focu
 <canvas id="view" aria-label="3D office. The Team tab has the same information as text."></canvas>
 <section class="panel" id="head"><h1 id="title">AI Office</h1>
 <select id="pick" aria-label="Which session to watch"><option>Opening the office…</option></select>
-<div id="chips"><span class="chip" data-status="working" hidden></span><span class="chip" data-status="thinking" hidden></span><span class="chip" data-status="waiting" hidden></span><span class="chip" data-status="shell" hidden></span><span class="chip" data-status="idle" hidden></span><span class="chip" data-status="done" hidden></span></div>
-<p id="counts" role="status"></p><p id="note" role="status"></p><p id="stale" hidden><span></span> <b role="status">What you see may have changed.</b></p>
+<div id="chips"><span class="chip" data-status="working" hidden></span><span class="chip" data-status="thinking" hidden></span><span class="chip" data-status="waiting" hidden></span><span class="chip" data-status="shell" hidden></span><span class="chip" data-status="stopped" hidden></span><span class="chip" data-status="idle" hidden></span><span class="chip" data-status="done" hidden></span></div>
+<p id="counts" role="status"></p><p id="blind" role="status" hidden></p><p id="note" role="status"></p><p id="stale" hidden><span></span> <b role="status">What you see may have changed.</b></p>
 <p id="demo" hidden><b>Demo</b><span role="status"></span><button>Exit demo</button></p>
 <div id="update" hidden><p><span role="status"></span><button class="how" aria-expanded="false">How to update</button><button class="later">Not now</button></p><p class="cmd" hidden><code>paseo plugin update ai-office || paseo plugin update agent-office</code><button class="take">Copy</button></p></div>
 <div class="row"><button id="fit">Whole office</button><button id="switch" aria-keyshortcuts="v" title="Plain list view (V)">List</button><button id="open-setup" title="Check setup" aria-label="Check setup">&#9881;&#65038;</button><button id="alerts" class="alerts" role="switch" aria-checked="false" aria-describedby="why" hidden>Alerts</button><span id="score"></span></div><p id="why" role="status"></p></section>

@@ -126,6 +126,19 @@ onView(isList => {
   keys.clear(); setPaused(isList); office.selected = null; $('#tags').hidden = true
   if (office.data) render(office.data)
 })
+// Without 3D the list stands in, with a line that says why; what you chose is not touched
+const BLIND = { none: "3D can't start here, so this is the list.", lost: '3D stopped working, so this is the list.' }
+function setBlind(why) {
+  office.blind = why; $('#blind').hidden = !why; $('#switch').hidden = !!why; set($('#blind'), BLIND[why] || '')
+  if (why) setList(true)
+}
+// A lost context usually comes back at once, so it gets a moment
+const LOST = 3000
+let lost = 0
+renderer.domElement.addEventListener('webglcontextlost', () => { lost = setTimeout(setBlind, LOST, 'lost') })
+renderer.domElement.addEventListener('webglcontextrestored', () => { clearTimeout(lost); if (office.blind) setBlind('') })
+if (office.blind) setBlind(office.blind)
+
 // Old news looks old: after a failed reading, or when none has come for a while to a page in sight
 const STALE = 15000, GRACE = 2000
 let readAt = 0, shownAt = 0, isShown = true, isFailed = false
@@ -164,6 +177,7 @@ addEventListener('message', e => {
     reading = e.data; readAt = Date.now(); isFailed = false; checkStale()
     // The remembered view is taken once, so no reading ever undoes your choice
     if (!office.isViewKnown) { office.isViewKnown = true; setList(!!e.data.isList) }
+    else if (office.blind) setList(true)
     if (!office.isDemo) render(e.data); else if (e.data.sessions.length) setDemo(false)
   } else if (e.data?.report) { if (!office.isDemo) takeReport(e.data.report) }
   else if (typeof e.data?.setup === 'object') { if (!office.isDemo) takeSetup(e.data.setup) }
