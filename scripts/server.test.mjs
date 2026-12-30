@@ -3276,7 +3276,7 @@ test('Codex chats are unknown when lsof itself fails', needsCodex, () => withCod
   assert.doesNotMatch(codex.found, /chats? open:/)
 }))
 
-const { readCheckout } = await load('checkout.ts')
+const { findRepo, isNetworkPath, readCheckout } = await load('checkout.ts')
 const { askGit } = await load('git.ts')
 const { checkArchive, quotePath, readRemoveCommand, readWorktrees } = await load('worktrees.ts')
 const { views } = await load('scan.ts')
@@ -3346,6 +3346,17 @@ test('each worktree says what deleting it would lose, and "nothing" only when ev
     strayed: [t => { git(t, 'checkout', '-q', '--detach'); repo.commit(t, 'stray\n'); git(t, 'checkout', '-q', 'feat/strayed') }, 'unknown', {}, ['detached']],
     // The branch's own log keeps what was amended or rebased away
     amended: [t => { repo.commit(t, 'first\n'); git(t, 'commit', '-q', '--amend', '-m', 'again'); git(t, 'reset', '-q', '--hard', 'main') }, 'nothing'],
+    // The steps in between are replaced by the commit the rebase ended with
+    squashed: [t => {
+      repo.commit(t, 'first\n')
+      for (const text of ['second\n', 'third\n']) { fs.appendFileSync(path.join(t, 'a'), text); git(t, 'commit', '-qa', '--fixup', ':/more') }
+      git(t, '-c', 'sequence.editor=true', '-c', 'core.editor=true', 'rebase', '-q', '-i', '--autosquash', 'main'); git(t, 'update-ref', 'refs/remotes/origin/squashed', 'HEAD')
+      assert.equal(git(t, 'rev-list', '--count', 'main..HEAD'), '1')
+    }, 'nothing'],
+    // Only this worktree sees such a ref
+    kept: [t => { git(t, 'update-ref', 'refs/worktree/kept', git(t, 'commit-tree', '-m', 'kept', 'HEAD^{tree}')) }, 'unknown', {}, ['detached']],
+    packaged: [t => git(t, 'init', '-q', path.join(t, 'node_modules', 'tool')), 'unknown', {}, ['nested']],
+    scoped: [t => git(t, 'init', '-q', path.join(t, 'lib', 'node_modules', '@demo', 'tool')), 'unknown', {}, ['nested']],
     assumed: [t => { git(t, 'update-index', '--assume-unchanged', 'a'); write(path.join(t, 'a'), 'changed\n') }, 'unknown', {}, ['hidden-edits']],
     skipped: [t => { git(t, 'update-index', '--skip-worktree', 'a'); write(path.join(t, 'a'), 'changed\n') }, 'unknown', {}, ['hidden-edits']],
     outer: [t => repo.add('inner', path.join(t, 'node_modules', 'inner')), 'unknown', {}, ['nested']],
@@ -3363,8 +3374,47 @@ test('each worktree says what deleting it would lose, and "nothing" only when ev
     for (const [name, [, ...said]] of Object.entries(cases)) says(of(name), ...said)
     says(of(repo.main), 'main')
     assert.deepEqual([rows[0].project, rows[0].branch, of('clean').branch, of('detached').branch], ['demo', 'main', 'feat/clean', ''])
-    assert.deepEqual(rows.filter(r => r.remove !== 'none').map(r => [r.folder, r.remove]), [['amended', 'copy'], ['clean', 'copy'], ['known', 'copy'], ['inner', 'copy']])
+    assert.deepEqual(rows.filter(r => r.remove !== 'none').map(r => [r.folder, r.remove]), [['amended', 'copy'], ['clean', 'copy'], ['known', 'copy'], ['inner', 'copy'], ['squashed', 'copy']])
     assert.doesNotMatch(JSON.stringify(rows), /b\.pyc|\.env\.local/, 'names of ignored files stay on the server')
+  })
+})
+
+test('a commit made while rebasing off any branch is not safe, and a finished rebase of a branch is', async () => {
+  const repo = makeRepo(), [stray, plain] = ['stray', 'plain'].map(name => repo.add(name))
+  git(repo.main, 'branch', 'theirs')
+  repo.commit(plain, 'plain\n')
+  git(repo.main, 'update-ref', 'refs/remotes/origin/theirs', repo.commit(stray, 'theirs\n')); git(stray, 'reset', '-q', '--hard', 'theirs')
+  git(repo.main, 'update-ref', 'refs/remotes/origin/main', repo.commit(repo.main, 'ours\n'))
+  const rebase = folder => {
+    assert.throws(() => git(folder, 'rebase', 'main'), /CONFLICT|could not apply/)
+    write(path.join(folder, 'a'), `one\n${path.basename(folder)}\n`); git(folder, 'add', 'a'); git(folder, '-c', 'core.editor=true', 'rebase', '--continue')
+  }
+  git(stray, 'checkout', '-q', '--detach', 'origin/theirs'); rebase(stray); git(stray, 'checkout', '-q', 'feat/stray')
+  rebase(plain); git(repo.main, 'update-ref', 'refs/remotes/origin/plain', git(plain, 'rev-parse', 'HEAD'))
+  await withChats([repo.main], async () => {
+    const { of } = await readTrees()
+    says(of(stray), 'unknown', {}, ['detached'])
+    says(of(plain), 'nothing')
+  })
+})
+
+test('a file a filter shortens for git may hold more than the commit, and a filter no file uses is no doubt', async () => {
+  const repo = makeRepo(), old = new Date('2025-01-01T00:00:00Z')
+  const use = (name, filter) => {
+    const folder = repo.add(name), file = path.join(folder, 'x.nb')
+    write(path.join(folder, '.gitattributes'), `*.nb filter=${filter}\n`); write(file, 'code\nOUT hours\n'); fs.utimesSync(file, old, old)
+    git(folder, 'add', '.'); git(folder, 'commit', '-qm', name); git(folder, 'update-ref', 'refs/remotes/origin/' + name, 'HEAD')
+    return folder
+  }
+  git(repo.main, 'config', 'filter.strip.clean', "sed '/^OUT/d'"); git(repo.main, 'config', 'filter.odd.name.clean', 'cat'); git(repo.main, 'config', 'filter.lfs.clean', 'cat')
+  const strip = use('strip', 'strip'), large = use('large', 'lfs')
+  await withChats([repo.main], async () => {
+    says((await readTrees()).of(strip), 'unknown', {}, ['hidden-edits'])
+    says((await readTrees()).of(large), 'unknown', {}, ['hidden-edits'])
+    // Its name can't be looked for, so it counts as used
+    git(repo.main, 'config', '--unset', 'filter.odd.name.clean')
+    says((await readTrees()).of(strip), 'unknown', {}, ['hidden-edits'])
+    says((await readTrees()).of(large), 'nothing')
   })
 })
 
@@ -3511,13 +3561,13 @@ test('a worktree of Paseo is archived there, and one whose owner is not known ge
 test('reading a worktree starts no program its repository names, and writes nothing', needsShell, async () => {
   const repo = makeRepo(), one = repo.add('one'), marker = path.join(repo.root, 'ran'), script = path.join(repo.root, 'script'), index = path.join(git(one, 'rev-parse', '--absolute-git-dir'), 'index')
   write(script, `#!/bin/sh\necho "$0" >> '${marker}'\ncat\n`); fs.chmodSync(script, 0o755)
-  write(path.join(repo.main, '.git', 'info', 'attributes'), '* filter=demo.x\n')
-  for (const key of ['core.fsmonitor', 'filter.demo.x.clean', 'filter.demo.x.smudge', 'filter.demo.x.process']) git(repo.main, 'config', key, `'${script}'`)
-  git(repo.main, 'config', 'filter.demo.x.required', 'true')
+  write(path.join(repo.main, '.git', 'info', 'attributes'), '* filter=demo\n')
+  for (const key of ['core.fsmonitor', 'filter.demo.clean', 'filter.demo.smudge', 'filter.demo.process']) git(repo.main, 'config', key, `'${script}'`)
+  git(repo.main, 'config', 'filter.demo.required', 'true')
   // The same size, so git has to compare the text
   fs.writeFileSync(path.join(one, 'a'), 'eno\n')
   const before = fs.readFileSync(index)
-  await withChats([repo.main], async () => says((await readTrees()).of(one), 'work', { changed: 1 }))
+  await withChats([repo.main], async () => says((await readTrees()).of(one), 'work', { changed: 1 }, ['hidden-edits']))
   assert.equal(fs.existsSync(marker), false)
   assert.ok(before.equals(fs.readFileSync(index)), 'the index is as it was')
   spawnSync('git', ['status'], { cwd: one, env: { ...process.env, PATH: REAL_PATH, HOME: GIT_HOME } })
@@ -3602,6 +3652,15 @@ test('a detached worktree has no branch, a submodule is no worktree, and odd fil
   assert.deepEqual([odd, '', undefined, 'demo'].map(readCheckout), [null, null, null, null])
 })
 
+test('files of git that point at another computer are not followed', () => {
+  assert.deepEqual(['//host/share', '\\\\host\\share', '/\\host', '/a//b', 'C:\\a', '../a', 'C:/a'].map(isNetworkPath), [true, true, true, false, false, false, false])
+  const repo = makeRepo(), one = repo.add('one'), common = path.join(git(one, 'rev-parse', '--absolute-git-dir'), 'commondir')
+  write(common, '//host.invalid/share\n')
+  assert.throws(() => findRepo(one), /another computer/)
+  write(path.join(one, '.git'), 'gitdir: //host.invalid/share\n')
+  assert.throws(() => findRepo(one), /another computer/)
+})
+
 test('the remove command is given only while there is still nothing to lose', async () => {
   const repo = makeRepo(), [one, two, three] = ["it's $(touch ran) `x`", 'two', 'three'].map((name, i) => repo.add('t' + i, path.join(repo.root, process.platform === 'win32' ? 't' + i : name)))
   const ask = async id => removeCommandRpc.output.parse(await readRemoveCommand(id, holding()))
@@ -3678,6 +3737,16 @@ test('archiving warns of what Paseo does not name, only for a worktree it delete
     assert.deepEqual(await checkArchive(undefined, holding()), { warnings: [{ code: 'unchecked', message: 'AI Office could not check for .env files and nested worktrees.' }] })
     fs.appendFileSync(path.join(repo.main, '.git', 'config'), '[broken\n')
     assert.deepEqual(await ask(trees.clean, 'clean'), ['unchecked'])
+  })
+})
+
+test('a link to an .env file that is gone holds nothing to warn about', { skip: process.platform === 'win32' && 'links need rights on Windows' }, async () => {
+  const repo = makeRepo(), one = repo.add('one'), ask = async () => (await checkArchive({ id: 'one', cwd: one }, holding())).warnings.map(w => w.code)
+  fs.symlinkSync(path.join(repo.root, 'gone'), path.join(one, '.env'))
+  await withChats([], async () => {
+    assert.deepEqual(await ask(), [])
+    write(path.join(one, '.env.local'), 'x')
+    assert.deepEqual(await ask(), ['env'])
   })
 })
 

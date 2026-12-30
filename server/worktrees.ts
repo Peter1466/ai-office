@@ -134,7 +134,7 @@ function parseStatus(out) {
 async function readStatus(folder, commonDir, ask) {
   const [{ filters, isPartial }, place] = await Promise.all([readFilters(ask), readPlace(folder, commonDir, ask)])
   const out = await ask(['status', '--porcelain=v2', '--branch', '-z', '--no-renames', '--no-ahead-behind', '--untracked-files=all', '--ignored=matching', '--ignore-submodules=all'], { filters })
-  return { ...parseStatus(out), ...place, isPartial }
+  return { ...parseStatus(out), ...place, isPartial, filters }
 }
 
 const isEnvFile = file => base(file).startsWith('.env') && !file.endsWith('/')
@@ -152,6 +152,20 @@ async function readFiles(ask) {
   }
   return files
 }
+// A filter can leave text out of the commit that the file on disk still has; Git LFS keeps all of it
+async function hasFilteredFiles(filters, ask) {
+  const own = filters.filter(name => name !== 'lfs')
+  // Such a name can't be looked for, so it counts as used
+  if (own.some(name => !/^[\w-]+$/.test(name))) return true
+  const found = await Promise.all(own.map(name => ask(['ls-files', '-z', '--', `:(attr:filter=${name})`])))
+  return found.some(Boolean)
+}
+// Packages of an ignored node_modules, where somebody may have cloned one to work on; links lead elsewhere and stay
+async function listPackages(root, ignored) {
+  const listFolders = async folder => (await fs.promises.readdir(path.join(root, folder), { withFileTypes: true })).filter(entry => entry.isDirectory()).map(entry => path.posix.join(folder, entry.name))
+  const found = (await Promise.all(ignored.filter(file => file.endsWith('/') && base(file) === 'node_modules').map(listFolders))).flat()
+  return [...found, ...(await Promise.all(found.filter(folder => base(folder).startsWith('@')).map(listFolders))).flat()]
+}
 // git status says nothing of a repository somebody made inside a folder with tracked files
 async function hasInnerRepo(root, folders, until) {
   const all = new Set()
@@ -166,12 +180,15 @@ async function hasInnerRepo(root, folders, until) {
   return false
 }
 
-// Commits made here off any branch, which only this worktree's own log still names; a rebase leaves its steps there too
+// Commits made here off any branch, which only this worktree's own log or refs still name
 async function hasStrayCommits(branch, ask) {
   const readLog = async (ref, format) => (await ask(['reflog', 'show', '--no-show-signature', `--format=${format}`, ref, '--'])).split('\n').filter(Boolean)
-  const [here, there] = await Promise.all([readLog('HEAD', '%H %gs'), readLog(`refs/heads/${branch}`, '%H')])
+  const [here, there, own] = await Promise.all([readLog('HEAD', '%H %gs'), readLog(`refs/heads/${branch}`, '%H'), ask(['for-each-ref', '--format=%(refname)', 'refs/worktree'])])
+  if (own) return true
   if (!here.length) throw fail('git')
-  const onBranch = new Set(there), made = [...new Set(here.filter(line => !/^\S+ rebase/.test(line)).map(line => line.split(' ')[0]))].filter(oid => !onBranch.has(oid))
+  // The newest line is first, so a rebase ended at a step with no newer step; the steps before it are replaced by that end
+  const isStep = line => /^\S+ rebase/.test(line), kept = here.filter((line, i) => !isStep(line) || (i > 0 && !isStep(here[i - 1])))
+  const onBranch = new Set(there), made = [...new Set(kept.map(line => line.split(' ')[0]))].filter(oid => !onBranch.has(oid))
   if (made.length > MOST_COMMITS || !made.every(oid => OID.test(oid))) throw fail('git')
   return made.length > 0 && !!(await ask(['rev-list', '--max-count=1', ...made, '--not', '--branches', '--remotes', '--tags']))
 }
@@ -204,9 +221,10 @@ async function inspect(tree, repo, trees, until) {
   work.env = status.ignored.filter(isEnvFile).length
   work.ignored = status.ignored.filter(file => !isEnvFile(file) && !isKnown(file)).length
   if (work.ignored) doubts.add('ignored')
+  await attempt(async () => { if (await hasFilteredFiles(status.filters, ask)) doubts.add('hidden-edits') })
   await attempt(async () => {
     if (isUnderWay(status.gitDir, [...OPERATIONS, 'index.lock'])) doubts.add('operation')
-    if (files && await hasInnerRepo(tree.path, [...files.folders, ...status.ignored.map(file => path.posix.dirname(file))], until)) doubts.add('nested')
+    if (files && await hasInnerRepo(tree.path, [...files.folders, ...status.ignored.map(file => path.posix.dirname(file)), ...await listPackages(tree.path, status.ignored)], until)) doubts.add('nested')
     // A pull request that ends in this commit has all of them, also after a squash
     if (!repo.hasRemote || status.isShallow || findPrByHead(status.head)) return
     const count = await ask(['rev-list', '--count', status.head, '--not', '--remotes'])
@@ -329,6 +347,9 @@ function isSameFile(file, other) {
   return fs.readFileSync(file).equals(fs.readFileSync(other))
 }
 
+// A link whose target is gone holds nothing
+const isDeadLink = file => !!fs.lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink() && !fs.statSync(file, { throwIfNoEntry: false })
+
 async function listLosses(workspace, paseo) {
   const until = performance.now() + HOOK_GIT_LIMIT, repo = fs.statSync(workspace.cwd, { throwIfNoEntry: false }) && findRepo(workspace.cwd)
   if (!repo?.isLinked) return []
@@ -341,7 +362,8 @@ async function listLosses(workspace, paseo) {
   const [trees, status] = await Promise.all([readTrees(ask), readStatus(repo.root, repo.commonDir, ask)]), warnings = []
   const changed = status.ignored.filter(isEnvFile).filter(file => {
     if (performance.now() > until) throw fail('slow')
-    return !isSameFile(path.join(repo.root, file), path.join(trees[0].path, file))
+    const here = path.join(repo.root, file)
+    return !isDeadLink(here) && !isSameFile(here, path.join(trees[0].path, file))
   }).length
   if (changed) warnings.push({ code: 'env', message: changed === 1 ? 'A .env file here is not the same in the main folder, and archiving deletes it.' : `${changed} .env files here are not the same in the main folder, and archiving deletes them.` })
   if (hasTreeInside({ disk }, trees)) warnings.push({ code: 'nested', message: 'Another worktree is inside this folder, and archiving deletes it too.' })

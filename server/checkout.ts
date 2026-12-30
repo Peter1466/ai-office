@@ -14,16 +14,24 @@ function readSmall(file) {
   return fs.readFileSync(file, 'utf8').replace(/\r?\n$/, '')
 }
 
+// Two slashes name another computer on Windows, which only looking at the path would contact
+export const isNetworkPath = file => /^[\\/]{2}/.test(file)
+function readPointer(file, from) {
+  const to = readSmall(file).replace(/^gitdir: /, '')
+  if (isNetworkPath(to)) throw new Error('git points to another computer')
+  return path.resolve(from, to)
+}
+
 // The repository a folder is in, or null outside one; throws when git's files can't be read
 export function findRepo(folder) {
   if (!folder || !path.isAbsolute(folder)) return null
   for (let root = path.resolve(folder); ; root = path.dirname(root)) {
     const dotGit = path.join(root, '.git'), stat = fs.statSync(dotGit, { throwIfNoEntry: false })
     if (stat) {
-      const gitDir = stat.isDirectory() ? dotGit : path.resolve(root, readSmall(dotGit).replace(/^gitdir: /, ''))
+      const gitDir = stat.isDirectory() ? dotGit : readPointer(dotGit, root)
       // Only a linked worktree has this file; a submodule has a .git file too, but not this
       const common = path.join(gitDir, 'commondir'), isLinked = !!fs.statSync(common, { throwIfNoEntry: false })
-      return { root, gitDir, isLinked, commonDir: isLinked ? path.resolve(gitDir, readSmall(common)) : gitDir }
+      return { root, gitDir, isLinked, commonDir: isLinked ? readPointer(common, gitDir) : gitDir }
     }
     if (path.dirname(root) === root) return null
   }
