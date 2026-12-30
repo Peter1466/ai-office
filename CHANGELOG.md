@@ -4,6 +4,10 @@ To update: `paseo plugin update ai-office`
 
 **From 0.1.0:** run `paseo plugin update agent-office`. Your copy keeps the id `agent-office`, shows the new name, and keeps your settings. Only if you want the new id too: `paseo plugin remove agent-office`, then `paseo plugin install git:Peter1466/ai-office`.
 
+## 1.2.0
+
+- **What everyone is on, under their name:** a teammate's job or a lead's current step, in one short line while they work. Point at the name to read it whole. "Needs you", "Stuck" and the other states still come first.
+
 ## 1.1.1
 
 - **No more false "The 3D view could not start"** in the list view: a harmless resize notice from the browser was shown as a crash and made the header flicker.

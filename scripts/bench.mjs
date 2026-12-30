@@ -618,6 +618,24 @@ async function checkList(check) {
   await send('Emulation.setDeviceMetricsOverride', { width: 1400, height: 900, deviceScaleFactor: 2, mobile: false })
 }
 
+// Under the name of somebody busy: the job of a teammate, the step of a lead, and nothing over anybody else
+async function checkWork(check) {
+  const size = (width, height) => send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
+  const line = name => run(`(() => { const t = [...document.querySelectorAll('button.tag')].find(t => t.firstChild.textContent === ${JSON.stringify(name)}), s = t.children[1]; return s.hidden ? '' : s.textContent })()`)
+  const step = { kind: 'code', text: 'Fix the login redirect', at: office(1).now, id: 'a', state: 'running' }, d = office(12), long = 'Research how other shops round the tax on an order'
+  d.needs = []; for (const p of d.people) Object.assign(p, { blocker: null, isMaybeWaiting: false, proof: null, stopped: null, status: 'working', now: step, lastAction: step, task: 'Write the tax tests' })
+  Object.assign(d.people[0], { lead: true, task: 'Demo shop' }); Object.assign(d.people[1], { lead: false, task: long }); Object.assign(d.people[2], { lead: false, task: 'No task description' })
+  Object.assign(d.people[3], { lead: false, status: 'idle', now: null }); Object.assign(d.people[4], { lead: false, status: 'thinking', now: null }); Object.assign(d.people[5], { lead: false, blocker: { kind: 'stuck', since: d.now - 12 * 60000 } })
+  for (const [width, height, name] of [[1400, 900, 'wide'], [400, 800, 'narrow']]) {
+    await size(width, height); await open('#virtual'); await run('__step(2)'); await post(d); await run('__step(300)')
+    fs.writeFileSync(path.join(out, `work-${name}.png`), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64'))
+    check(`a work line stays one short line at ${width}px`, await run(`[...document.querySelectorAll('.tag[data-blocker=work] small')].every(s => s.offsetWidth <= 140 && s.offsetHeight < 20)`))
+  }
+  check('a teammate says its job, a lead or somebody without a job the step', await line('Worker 1') === long && await line('Worker 0') === step.text && await line('Worker 2') === step.text && await line('Worker 4') === 'Write the tax tests')
+  check('somebody on a break says nothing, and being stuck comes first', await line('Worker 3') === '' && (await line('Worker 5')).startsWith('Stuck'))
+  await size(1400, 900)
+}
+
 // Minimized, the panel is one line with the counts, and it starts that way the next time
 async function checkFold(check, { click, sent, press }) {
   const size = (width, height) => send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
@@ -1064,7 +1082,7 @@ if (mode === 'smoke') {
   await click('#items .item:nth-child(1) .go'); check('a need with no chat shows the desk instead', (await sent()) === '' && !(await run(`document.querySelector('#card').hidden`)) && await run(`document.querySelector('#card .chat').hidden`))
   await press('Escape'); check('Esc closes the card first', await run(`document.querySelector('#card').hidden`) && await on() === 'needs')
   await press('Escape'); check('Esc then closes the panel', await on() === 'closed')
-  await checkFold(check, { click, sent, press }); await open('#virtual'); await run('__step(2)'); await recordRequests(); await feed(12); await run('__step(300)'); await press('Escape')
+  await checkWork(check); await checkFold(check, { click, sent, press }); await open('#virtual'); await run('__step(2)'); await recordRequests(); await feed(12); await run('__step(300)'); await press('Escape')
   await press('p'); check('P opens pull requests', await on() === 'prs')
   await click('#items button.item'); check('a pull request asks for its GitHub page', (await sent()) === '{"url":"https://github.com/demo/demo/pull/102"}')
   await press('t'); check('T opens the team', await on() === 'team' && await run(`document.querySelectorAll('#list > button').length`) === 12)
@@ -1161,7 +1179,7 @@ if (mode === 'smoke') {
   await fresh(); await run('__step(10)'); await openTab('team')
   const inList = id => text(`#list [data-id=${id}] small`)
   check('the team list says what the log shows', await inList('p0') === 'Checked 3m ago' && await inList('p1') === 'Edited since the last check' && await inList('p2') === 'No check seen' && await inList('p4') === 'Check failed' && await run(`document.querySelector('#list [data-id=p3] small').hidden`))
-  const sign = i => run(`(() => { const t = [...document.querySelectorAll('button.tag')].find(t => t.firstChild.textContent === 'Worker ${i}'); return t.children[1].hidden ? '' : t.children[1].textContent })()`)
+  const sign = i => run(`(() => { const t = [...document.querySelectorAll('button.tag')].find(t => t.firstChild.textContent === 'Worker ${i}'); return t.children[1].hidden || t.dataset.blocker === 'work' ? '' : t.children[1].textContent })()`)
   const failing = office(12); Object.assign(failing.people[9], { blocker: null, proof: { state: 'failed', command: 'npm test', checkedAt: 1, editedAt: 1 } }); await post(failing); await run('__step(5)')
   check('a failed check signs only somebody who stopped', await sign(6) === 'Check failed' && await sign(9) === '' && await sign(1) === '')
   await click('#list [data-id=p0]'); check('the card lists the files and folds the rest', await text('#card .files h3') === '24 files changed' && await run(`document.querySelectorAll('#card .files > ul li').length === 5 && !document.querySelector('#card details').open && document.querySelectorAll('#card details li').length === 15`) && await text('#card details summary') === '19 more')
