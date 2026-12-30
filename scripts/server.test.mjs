@@ -4556,3 +4556,149 @@ test('a review reads approved only once every teammate was read, and as edited w
   await until(lost, r => r.people[0].review)
   assert.deepEqual([lost.review().state, lost.review().isEdited], ['approved', true])
 })
+
+const { layOut } = await load('explain.ts')
+const { readAnswer } = await load('office.ts')
+const { readAnswerRpc } = await import(new URL('../shared/office.ts', import.meta.url).href)
+const openAnswer = (person, id) => readAnswerRpc.output.parse(readAnswer({ person, id }))
+const LONG = `# What it does\n\n${'It keeps a short list of made-up things. '.repeat(20)}\n\n## Why\n\nBecause the demo needs one.`
+const answerOf = s => officeRpc.output.parse(officeState(s.id)).people.find(p => p.id === s.id)?.answer
+const textOfBlocks = blocks => blocks.map(b => b.spans ? b.spans.map(x => x.text).join('') : b.items ? b.items.map(i => i.map(x => x.text).join('')).join('\n') : b.text ?? [b.head, ...b.rows].map(r => r.join(', ')).join('\n')).join('\n')
+
+test('a secret named in Markdown is hidden, in the answer and in every short text', async () => {
+  const { plainWords } = await load('text.ts')
+  const named = {
+    plain: ['password: Zq9xVb', 'API key: Zq9xVb', 'passphrase = Zq9xVb'],
+    bold: ['**password**: Zq9xVb', '**password:** Zq9xVb', '__Password__: Zq9xVb', '**`password`**: Zq9xVb', '**API key**: `Zq9xVb`', '<b>password</b>: Zq9xVb', '**DB_SECRET**: Zq9xVb', '**Authorization:** Zq9xVb'],
+    code: ['`password`: Zq9xVb', '`password`: `two Zq9xVb`', 'password:\n```\nZq9xVb\n```', '**Password:**\n\n```sh\nZq9xVb\n```'],
+    row: ['| password | Zq9xVb |', '| **DB password** | `Zq9xVb` |', '| prod | `API_KEY` | Zq9xVb |', '> | password | Zq9xVb |', '| Name | Value |\n|---|---|\n| [password](https://x.dev) | Zq9xVb |', '| password | a Zq9xVb|Zq9xVb |', '| Authorization | Bearer Zq9xVb |', '| Password | Zq9xVb |\n|---|---|\n| User | bob |', '| password (prod) | Zq9xVb |'],
+    column: ['| User | Password |\n|---|---|\n| bob | Zq9xVb |\n| eve | Zq9xVb |', '| `Token` | Where |\n|---|---|\n| Zq9xVb | prod |', 'user | password\n--- | ---\nbob | Zq9xVb', '| user | password |\n|---|---|\nbob | Zq9xVb', '+-----+-----+\n| user | password |\n+-----+-----+\n| bob | Zq9xVb |\n+-----+-----+', '| user | pass |\n|---|---|\n| bob | Zq9xVb |'],
+    lines: ['password:\n  Zq9xVb', 'password: |\n  Zq9xVb\n\n  Zq9xVb', 'private_key: >-\n  one Zq9xVb\n  two Zq9xVb', '- password:\n  - Zq9xVb', '### API key\n\nZq9xVb', '**Access token**\n```\nZq9xVb\n```'],
+  }
+  for (const [kind, texts] of Object.entries(named)) for (const text of texts) {
+    assert.doesNotMatch(mask(text), /Zq9/, `${kind}: ${text}`)
+    assert.doesNotMatch(mask(plainWords(text)), /Zq9/, `${kind}, as plain words: ${text}`)
+    assert.doesNotMatch(JSON.stringify(layOut(text)), /Zq9/, `${kind}, laid out: ${text}`)
+    assert.equal(mask(mask(text)), mask(text), text)
+  }
+  const plain = ['| Suite | Pass | Fail |\n|---|---|---|\n| server | 262 | 0 |', '| User | Password |\n|---|---|', 'cat a.txt | grep password | sort', '| Tokens | 1200 |', 'token:\n## Next', 'password:\n\n| a | b |\n|---|---|\n| c | d |', '### Reset password\n\nOpen the login page.', '| compass | north |']
+  for (const text of plain) assert.equal(mask(text), text)
+  for (const word of ['|', '| password ', 'password: ', 'password\n', '**password** ', 'password: |\n ', '-|', '## token\n', 'password ', '**', '`']) assertLinear(40_000, n => mask(word.repeat(n / word.length)), word)
+})
+
+test('no secret of a table or bold name reaches the page in the activity, a need, a peek or a ready row', async () => {
+  configure(BASE)
+  const secret = '| User | Password |\n|---|---|\n| bob | Zq9xVb |\n\n**password**: Zq9xVb'
+  const s = makeSession([asked('Start'), called('sm1', 'Write', { file_path: '/tmp/demo/a.md', content: secret }), result('sm1', secret), called('sm2', 'Bash', { command: 'cat a.md' }), result('sm2', secret), said(secret)])
+  const ask = makeSession([asked('Start'), called('sm3', 'AskUserQuestion', { questions: [{ question: `Use this?\n\n${secret}`, options: [{ label: 'Yes', description: secret }, { label: 'No' }] }] })])
+  const plan = makeSession([asked('Start'), called('sm4', 'ExitPlanMode', { plan: secret })])
+  assert.equal((await untilRead(s)).length, 1)
+  for (const one of [s, ask, plan]) assert.doesNotMatch(JSON.stringify(officeState(one.id)), /Zq9/)
+})
+
+test('a long finished answer can be read until you write again, dismissed or not', async () => {
+  configure(BASE)
+  const s = makeSession([asked('Start'), said(LONG, { ago: 5 })]), [ready] = await untilRead(s)
+  assert.deepEqual(answerOf(s), { id: ready.id, at: ready.at })
+  assert.deepEqual(ready.answer, answerOf(s))
+  const read = openAnswer(s.id, ready.id)
+  assert.deepEqual([read.status, read.at, read.isCut, read.intro, read.sections.map(x => x.title)], ['ready', ready.at, false, [], ['What it does', 'Why']])
+  dismiss({ needId: ready.id })
+  assert.deepEqual(readReady(s), [])
+  assert.equal(answerOf(s)?.id, ready.id)
+  s.add(notification())
+  assert.equal(openAnswer(s.id, ready.id).status, 'ready', 'a notification is not you')
+  s.add(asked('And now?', { ago: 1 }))
+  assert.equal(answerOf(s), null)
+  assert.deepEqual(openAnswer(s.id, ready.id), { status: 'gone', at: 0, isCut: false, intro: [], sections: [] })
+  s.add(said(`${LONG} Again.`, { ago: 0 }))
+  assert.equal(openAnswer(s.id, ready.id).status, 'gone', 'a newer answer took its place')
+  assert.equal(openAnswer(s.id, answerOf(s).id).status, 'ready')
+})
+
+test('a short, unfinished or stopped answer is not offered, and a question at the end of a long one is no obstacle', () => {
+  configure(BASE)
+  const unended = said(LONG), cut = said(LONG)
+  unended.message.stop_reason = null; cut.message.stop_reason = 'max_tokens'
+  const none = {
+    short: [said('a'.repeat(599))], unfinished: [unended], stopped: [cut], 'gone on': [unended, called('ra1', 'Read', { file_path: '/tmp/demo/a' })],
+    interrupted: [said(LONG), { type: 'user', timestamp: ago(1), message: { role: 'user', content: [{ type: 'text', text: '[Request interrupted by user]' }] } }],
+  }
+  for (const [why, rows] of Object.entries(none)) assert.equal(answerOf(makeSession([asked('Start'), ...rows], { status: why === 'stopped' ? 'idle' : 'busy' })), null, why)
+  assert.ok(answerOf(makeSession([asked('Start'), said('a'.repeat(600))])))
+  assert.ok(answerOf(makeSession([asked('Start'), said(`${LONG}\n\nShould I go on?`)])))
+  const team = makeSession([asked('Start')], { status: 'busy', team: { mate: { rows: [said(LONG, { ago: 0 })] } } })
+  assert.deepEqual(officeState(team.id).people.filter(p => p.answer), [])
+})
+
+test('an answer opens for a chat at home or out of view, and never for a hidden one', async () => {
+  configure(BASE)
+  const s = makeSession([asked('Start'), said(LONG)]), other = makeSession([asked('Start')], { status: 'busy' })
+  await untilRead(s)
+  const old = new Date(ago(10))
+  fs.utimesSync(s.file, old, old)
+  await untilRead(s)
+  const { home, people } = officeRpc.output.parse(officeState('all')), at = home.find(h => h.id === s.id)
+  assert.equal(people.some(p => p.id === s.id), false)
+  assert.equal(openAnswer(s.id, at.answer.id).status, 'ready')
+  assert.equal(officeState(other.id).ready.find(r => r.person === s.id).answer.id, at.answer.id)
+  configure({ ...BASE, show: ['something else'] })
+  try {
+    assert.equal(openAnswer(s.id, at.answer.id).status, 'gone')
+    configure({ ...BASE, show: ['something else', 'demo'] })
+    assert.equal(openAnswer(s.id, at.answer.id).status, 'ready')
+  } finally { configure(BASE) }
+  assert.equal(openAnswer('nobody', at.answer.id).status, 'gone')
+  assert.equal(openAnswer(other.id, at.answer.id).status, 'gone')
+})
+
+test('a long Codex answer can be read, not one of a stopped turn or a hidden chat', needsCodex, () => withCodex(async () => {
+  configure(BASE)
+  const answer = phase => ended({ type: 'AgentMessage', id: 'a', phase, content: [{ type: 'text', text: LONG }] })
+  const done = makeThread([...prompted('Start demo'), answer('final_answer'), event('task_complete', {}, 1)], { name: 'Demo reader' })
+  const busy = makeThread([...prompted('Start demo'), answer('commentary')], { name: 'Demo busy' })
+  const halted = makeThread([...prompted('Start demo'), answer('commentary'), event('turn_aborted', { reason: 'interrupted' }, 1)], { name: 'Demo halted' })
+  const r = await untilCodex(r => r.people.some(p => p.id === done.id)), found = id => r.people.find(p => p.id === id)?.answer
+  assert.deepEqual([busy, halted].map(s => found(s.id)), [null, null])
+  const read = () => openAnswer(done.id, found(done.id).id)
+  assert.deepEqual(read().sections.map(x => x.title), ['What it does', 'Why'])
+  configure({ ...BASE, show: ['something else'] })
+  try { assert.equal(read().status, 'gone') } finally { configure(BASE) }
+  done.add(event('task_started', {}, 0), ended({ type: 'UserMessage', id: 'u2', content: [{ type: 'text', text: 'Go on' }] }, 0))
+  assert.equal(read().status, 'gone')
+}))
+
+test('an answer is laid out as an intro and sections of text, steps, code and tables', () => {
+  const { intro, sections, isCut } = layOut('Hello **big *deal*** and `src/**` or `**/x`, see [the docs](https://x.dev/a) and snake_case_name.\n\n# One\n\n1. first\n   - inner\n     1. deep\n\n2. second\n\n```sh\n# not | a heading\n- x\n1. y\n```\n\n3. third\n- point\n\n## Two ##\n\n| A | B |\n|:--|--:|\n| `x` | **y** |\n| only |\n\n### Three\n| broken | t |\n|---|\n\n~~~js\n# open\n## to the end')
+  assert.deepEqual(intro, [{ kind: 'text', spans: [{ text: 'Hello ', style: 'plain' }, { text: 'big deal', style: 'strong' }, { text: ' and ', style: 'plain' }, { text: 'src/**', style: 'code' }, { text: ' or ', style: 'plain' }, { text: '**/x', style: 'code' }, { text: ', see the docs and snake_case_name.', style: 'plain' }] }])
+  assert.deepEqual(sections.map(s => [s.title, s.blocks.map(b => b.kind)]), [['One', ['list', 'code', 'list', 'list']], ['Two', ['table']], ['Three', ['text', 'code']]])
+  const [steps, code, rest, points] = sections[0].blocks
+  assert.deepEqual([steps.isOrdered, steps.start, textOfBlocks([steps])], [true, 1, 'first\n– inner\n1. deep\nsecond'])
+  assert.deepEqual(code, { kind: 'code', language: 'sh', text: '# not | a heading\n- x\n1. y' })
+  assert.deepEqual([rest.isOrdered, rest.start, points.isOrdered], [true, 3, false])
+  assert.deepEqual(sections[1].blocks[0], { kind: 'table', head: ['A', 'B'], rows: [['x', 'y'], ['only', '']] })
+  assert.equal(sections[2].blocks[1].text, '# open\n## to the end')
+  assert.equal(isCut, false)
+})
+
+test('a bold line is a heading only where no # is, and HTML and Arabic stay as written', () => {
+  const titles = text => layOut(text).sections.map(s => s.title)
+  assert.deepEqual(titles('Intro\n\n**First**\ntext\n\n**Second:**\n\n**Not** this one'), ['First', 'Second'])
+  assert.deepEqual(titles('# Real\n\n**First**\n\ntext'), ['Real'])
+  assert.deepEqual(titles('```\n# in code\n```\n\n**First**\n\ntext'), ['First'])
+  const html = '<img src=x onerror="alert(1)"> and <script>alert(1)</script> ![a cat](https://x.dev/cat.png)'
+  assert.equal(textOfBlocks(layOut(html).intro), html.replace(/!\[.*$/, 'a cat'))
+  const { intro, sections } = layOut('مقدمة **مهمة** قصيرة\n\n## العنوان\n\n1. الخطوة الأولى\n2. الخطوة الثانية')
+  assert.deepEqual([intro[0].spans[1], sections[0].title, sections[0].blocks[0].items.length], [{ text: 'مهمة', style: 'strong' }, 'العنوان', 2])
+})
+
+test('what is too long is cut and says so, and odd answers are laid out quickly', () => {
+  const table = (rows, columns) => [Array(columns).fill('h'), Array(columns).fill('---'), ...Array(rows).fill(Array(columns).fill('c'))].map(r => `| ${r.join(' | ')} |`).join('\n')
+  const repeat = (n, make) => Array.from({ length: n }, (_, i) => make(i)).join('\n\n'), countBlocks = r => r.intro.length + r.sections.flatMap(s => s.blocks).length
+  assert.deepEqual([40, 41].map(n => { const r = layOut(repeat(n, i => `# T${i}`)); return [r.sections.length, r.isCut] }), [[40, false], [40, true]])
+  assert.deepEqual([200, 201].map(n => { const r = layOut(repeat(n, i => `p${i}`)); return [countBlocks(r), r.isCut] }), [[200, false], [200, true]])
+  assert.deepEqual([[50, 8], [51, 8], [50, 9]].map(([r, c]) => { const out = layOut(table(r, c)), [t] = out.intro; return [t.rows.length, t.head.length, t.rows[0].length, out.isCut] }), [[50, 8, 8, false], [50, 8, 8, true], [50, 8, 8, true]])
+  assert.deepEqual([40_000, 40_001].map(n => { const r = layOut('a'.repeat(n)); return [textOfBlocks(r.intro).length, r.isCut] }), [[40_000, false], [40_000, true]])
+  assert.doesNotMatch(JSON.stringify(layOut('a '.repeat(19_990) + 'ghp_' + 'Zq9xVb7Nm4'.repeat(4))), /Zq9/, 'a secret on the cut')
+  for (const mark of ['*', '_', '`', '**a ', '__a ', '[', '[](', '| ', '|-', '# ', '- ', '-', '>', '> ', '1. a\n', '- a\n  - b\n', '```\n', '\n', ' ', '\\', '**a**\n', '| a |\n|-|\n', '~~~', '#']) assertLinear(40_000, n => layOut('x ' + mark.repeat(n / mark.length) + '\nx'), JSON.stringify(mark))
+})
