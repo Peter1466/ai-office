@@ -316,9 +316,9 @@ async function checkProofReasons(check) {
   const text = sel => run(`document.querySelector(${JSON.stringify(sel)})?.textContent || ''`)
   const size = (width, height) => send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
   const shot = async name => (await run('window.__painted()'), fs.writeFileSync(path.join(out, name + '.png'), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64')))
-  const proved = patch => {
+  const proved = (patch, who) => {
     const d = office(12); d.needs = d.needs.filter(n => n.person !== 'p9')
-    Object.assign(d.people[9], { status: 'idle', now: null, lastAction: null, blocker: null, canAskCheck: true, proof: { state: 'unknown', command: 'go test ./...', what: 'go test', reason: 'pipe', checkedAt: 0, editedAt: 1, ...patch } })
+    Object.assign(d.people[9], { status: 'idle', now: null, lastAction: null, blocker: null, canAskCheck: true, proof: { state: 'unknown', command: 'go test ./...', what: 'go test', reason: 'pipe', checkedAt: 0, editedAt: 1, ...patch }, ...who })
     return d
   }
   const say = async (patch) => { await post(proved(patch)); await run('__step(5)'); return text('#card .proof span') }
@@ -341,6 +341,12 @@ async function checkProofReasons(check) {
   check('and puts no sign over anybody', await run(`(() => { const t = [...document.querySelectorAll('button.tag')].find(t => t.firstChild.textContent === 'Worker 9'); return t.children[1].hidden || t.dataset.blocker === 'work' })()`))
   await run(`document.querySelector('#card .close').click(); document.querySelector('#list [data-id=p9]').scrollIntoView({ block: 'center' }); __step(10)`)
   check('the team list says it too, in words', await text(row) === words.pipe && await isShown(row)); await shot('proof-list-wide')
+  await run(`document.querySelector('#switch').click()`); await run('__step(10)')
+  const listRow = '#groups [data-id=p9]', isSaid = async words => (await text(listRow + ' .does')).startsWith(words) && (await run(`document.querySelector('${listRow}').getAttribute('aria-label')`)).includes(words)
+  check('the list view shows it and reads it out', await isSaid(words.pipe)); await shot('proof-listview')
+  await post(proved({}, { status: 'working' })); await run('__step(5)')
+  check('but not for somebody at work', !(await isSaid(words.pipe)))
+  await post(proved()); await run(`document.querySelector('#switch').click()`); await run('__step(10)')
   const long = 'x'.repeat(40), fits = (sel, box) => run(`(() => { const e = document.querySelector('${sel}'), r = e.getBoundingClientRect(), b = document.querySelector('${box}').getBoundingClientRect(); return e.offsetHeight > 0 && e.scrollWidth <= e.clientWidth + 1 && r.left >= b.left - 1 && r.right <= b.right + 1 && document.documentElement.scrollWidth <= 400 })()`)
   await size(400, 800); await open('#virtual'); await run('__step(2)'); await post(proved({ what: long })); await run('__step(10)')
   await run(`document.querySelector('#tabs [data-tab=team]').click(); __step(10); document.querySelector('#list [data-id=p9]').scrollIntoView({ block: 'center' }); __step(5)`)

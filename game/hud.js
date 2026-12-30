@@ -53,7 +53,7 @@ const WHY = {
   write: what => `Ran ${what}, but files may have changed since`,
 }
 // Whether a check ran after the last edit, in words that only say what the log shows
-function proofLine(p, now) {
+export function proofLine(p, now) {
   const proof = p.proof; if (!proof) return ''
   if (proof.state === 'passed') return 'Checked ' + sayAge(proof.checkedAt, now)
   if (proof.state === 'unknown') return proof.what && WHY[proof.reason]?.(proof.what) || "Can't tell if this was checked"
