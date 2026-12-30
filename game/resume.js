@@ -1,5 +1,5 @@
 // Continue on a stopped chat: the button or the reason there is none, on its row and card, and one bar for several
-import { $, set, office, SAID, send, sendOnce, statusOf, isTaken, watched, hasModifier, stripControls } from './state.js'
+import { $, set, office, SAID, sendOnce, statusOf, isTaken, watched, hasModifier, stripControls } from './state.js'
 import { el, press, isSettling } from './inbox.js'
 
 const WHY = { early: 'Continue it after that, or open the chat to go on sooner.', sent: 'Already asked to continue. Open the chat if nothing happens.', codex: "Codex chats can't be continued from here yet. Open the chat.", terminal: 'Continue it in its terminal.' }
