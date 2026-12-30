@@ -51,6 +51,8 @@ export class Transcript {
     this.offset = -1; this.rest = Buffer.alloc(0)
     this.pending = new Map(); this.seen = new Set(); this.log = []
     this.last = null; this.model = ''; this.tools = 0
+    // The folder of the latest row, which for a teammate can be a worktree of their own
+    this.cwd = ''
     // said is the latest text of this turn; ask is a question from an earlier turn that nobody answered
     this.said = null; this.ask = null; this.isEnded = false; this.lastAt = 0
     // The last finished answer, which only the person's next message ends
@@ -133,6 +135,7 @@ export class Transcript {
   question(isTurnOver) { return isTurnOver && this.said && findQuestion(this.said.text) ? this.said : this.ask }
   take(row) {
     const at = Date.parse(row.timestamp) || Date.now()
+    if (row.cwd && typeof row.cwd === 'string') this.cwd = row.cwd
     // Shown as what is happening, but not a step of its own: the commands inside are counted
     if (row.type === 'step-started') {
       this.isBusy = true; this.said = null; this.isEnded = false; this.isDone = false

@@ -1,0 +1,50 @@
+// @ts-nocheck
+// Which repository, worktree and branch a folder is in, read from git's own files; it starts no program.
+import fs from 'node:fs'
+import path from 'node:path'
+import { base, mask } from './text.ts'
+
+const KEPT_FOR = 3000, MOST_KEPT = 500
+const MOST_BYTES = 64 * 1024
+
+// A pipe or a huge file is none of git's, and reading one could hang the office
+function readSmall(file) {
+  const stat = fs.statSync(file)
+  if (!stat.isFile() || stat.size > MOST_BYTES) throw new Error('not a file of git')
+  return fs.readFileSync(file, 'utf8').replace(/\r?\n$/, '')
+}
+
+// The repository a folder is in, or null outside one; throws when git's files can't be read
+export function findRepo(folder) {
+  if (!folder || !path.isAbsolute(folder)) return null
+  for (let root = path.resolve(folder); ; root = path.dirname(root)) {
+    const dotGit = path.join(root, '.git'), stat = fs.statSync(dotGit, { throwIfNoEntry: false })
+    if (stat) {
+      const gitDir = stat.isDirectory() ? dotGit : path.resolve(root, readSmall(dotGit).replace(/^gitdir: /, ''))
+      // Only a linked worktree has this file; a submodule has a .git file too, but not this
+      const common = path.join(gitDir, 'commondir'), isLinked = !!fs.statSync(common, { throwIfNoEntry: false })
+      return { root, gitDir, isLinked, commonDir: isLinked ? path.resolve(gitDir, readSmall(common)) : gitDir }
+    }
+    if (path.dirname(root) === root) return null
+  }
+}
+
+// Repositories that keep branches in a table name this one in HEAD
+const NO_BRANCH = '.invalid'
+function read(folder) {
+  const repo = findRepo(folder)
+  if (!repo) return null
+  const branch = /^ref: refs\/heads\/(.+)$/.exec(readSmall(path.join(repo.gitDir, 'HEAD')))?.[1] || ''
+  return { branch: branch === NO_BRANCH ? '' : mask(branch), folder: mask(base(repo.root)), isLinked: repo.isLinked }
+}
+
+const kept = new Map()
+export function readCheckout(folder) {
+  const now = Date.now(), known = kept.get(folder)
+  if (known && now - known.at < KEPT_FOR) return known.checkout
+  if (kept.size >= MOST_KEPT) kept.clear()
+  let checkout = null
+  try { checkout = read(folder) } catch { /* shown without a branch */ }
+  kept.set(folder, { at: now, checkout })
+  return checkout
+}
