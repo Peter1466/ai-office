@@ -75,6 +75,8 @@ export const isShellBusy = p => !!p.isShellRunning && p.status === 'idle'
 const STOPPED = { error: 'Stopped: the provider failed', limit: 'Stopped: usage limit' }
 // The last turn did not finish, so it is never shown as finished or on a break
 export const sayStopped = p => STOPPED[p.stopped] || ''
+// Stopped, and not also waiting for you, which comes first
+export const isHalted = p => !!p.stopped && p.status !== 'waiting' && p.blocker?.kind !== 'you'
 // The state that picks a colour
 export const lookOf = p => p.stopped ? 'stopped' : p.status
 export const labelOf = p => p.isUnreadable ? unreadLabel(p) : p.stopped ? sayStopped(p) : isShellBusy(p) ? 'Command still running' : LABEL[p.status]

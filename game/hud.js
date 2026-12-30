@@ -1,7 +1,7 @@
 // The text around the 3D view: name tags, the side card, the team list and the header.
 import * as THREE from 'three'
 import { fit, screenHeight } from './screen.js'
-import { $, set, office, workers, LABEL, ago, canChat, openChat, watched, send, sendOnce, sent, SAID, statusOf, isTaken, sayAsk, placeLine, isShellBusy, labelOf, toolName, doubtLine, unreadLabel, maybeLine, orderChildren, findShown, sayCheckout, sayStopped, lookOf } from './state.js'
+import { $, set, office, workers, LABEL, ago, canChat, openChat, watched, send, sendOnce, sent, SAID, statusOf, isTaken, sayAsk, placeLine, isShellBusy, labelOf, toolName, doubtLine, unreadLabel, maybeLine, orderChildren, findShown, sayCheckout, sayStopped, isHalted, lookOf } from './state.js'
 import { camera, renderer, frameAll, focusOn } from './view.js'
 
 // The side card gets its own drawing at the sharpness of the display, not a stretched copy of the small one
@@ -93,7 +93,6 @@ function drawProof(p, data) {
 }
 // Written once for each reading, not on every frame
 export function postSign(w, p, d) { const sign = w.tag.children[1], text = signFor(p, d); w.tag.dataset.blocker = p.isUnreadable ? 'unread' : isHalted(p) ? 'stopped' : isMaybe(p) ? 'maybe' : p.blocker?.kind || (!text ? '' : isShellBusy(p) ? 'shell' : 'check'); sign.hidden = !text; set(sign, text) }
-const isHalted = p => !!p.stopped && p.blocker?.kind !== 'you'
 const isMaybe = p => !!p.isMaybeWaiting && p.blocker?.kind !== 'you'
 // The few words over somebody who is not moving
 function signFor(p, d) {

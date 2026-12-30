@@ -736,6 +736,22 @@ async function checkStopped(check) {
     check(`ranked with those who need a look at ${width}px`, await run(`(() => { const ids = [...document.querySelectorAll('#groups button')].map(b => b.dataset.id); return ids.indexOf('p6') < ids.indexOf('p1') })()`))
   }
   await size(1400, 900)
+  // In the 3D office: the monitor says it, is painted once, and whoever stopped stays in the chair
+  await visit('file://' + await hooked() + '?stopped#virtual'); await run('__step(2)')
+  const resting = () => { const d = office(12); for (const p of d.people) Object.assign(p, { status: 'idle', now: null, blocker: null }); d.needs = []; return d }
+  await post(resting()); await run('__step(900)')
+  const stopped = resting(); Object.assign(stopped.people[1], { stopped: 'limit', status: 'done' }); Object.assign(stopped.people[4], { stopped: 'error' })
+  await run(`window.__words = {}; for (const id of ['p1', 'p4']) { const c = __office.workers.get(id).desk.scr.ctx, f = c.fillText; __words[id] = []; c.fillText = function (t, ...a) { __words[id].push(t); return f.call(this, t, ...a) } }`)
+  await post(stopped); await run('__step(3000)')
+  const words = id => run(`[...new Set(__words.${id})].join(' ')`), colour = id => run(`[...__office.workers.get('${id}').desk.scr.ctx.getImageData(5, 5, 1, 1).data].slice(0, 3).join()`)
+  check('the desk monitor says why it stopped, and neither ready nor finished', await words('p1') === 'Stopped: usage limit' && await words('p4') === 'Stopped: the provider failed')
+  check('in the rust colour', await colour('p1') === '138,59,18' && await colour('p4') === '138,59,18')
+  const versions = () => run(`['p1', 'p4'].map(id => __office.workers.get(id).desk.scr.t.version).join()`), painted = await versions()
+  await run('__step(1800)'); check('and is not painted again while nothing changes', await versions() === painted)
+  const seated = () => run(`['p1', 'p4'].every(id => { const w = __office.workers.get(id); return w.place === 'desk' && !w.body.isWalking && w.body.pos.distanceTo(w.desk.seat) < .1 })`)
+  let stayed = true; for (let i = 0; i < 12; i++) { await run('__step(300)'); stayed &&= await seated() }
+  check('who stopped stays at the desk through games and coffee', stayed)
+  await shot('stopped-desk')
 }
 
 // Without WebGL the list stands in, and the view you chose stays chosen
