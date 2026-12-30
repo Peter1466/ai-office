@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import { createReader, isCodexLog } from './codex.ts'
 import { describeTool, peekAt } from './describe.ts'
 import { Steps } from './steps.ts'
-import { clip, findQuestion, isUserQueued, isUserRow, mask, readAsk, resultText, screenLines, plainWords } from './text.ts'
+import { clip, findQuestion, isCommandRow, isUserQueued, isUserRow, mask, readAsk, resultText, screenLines, plainWords } from './text.ts'
 
 const FIRST_READ = 1024 * 1024
 // How many such parts are searched back for what a long log says earlier
@@ -56,7 +56,7 @@ const findLong = row => row.type === 'assistant' && Array.isArray(row.message?.c
 const SHORT_ASK = 25
 const isEnough = asks => asks.at(-1)?.text.length >= SHORT_ASK
 const keepAsks = asks => isEnough(asks) ? asks.slice(-1) : [asks.findLast(a => a.text.length >= SHORT_ASK), asks.at(-1)].filter(Boolean)
-const askOf = row => row.type === 'user' && isUserRow(row) ? readAsk(row.message.content) : row.type === 'attachment' && row.attachment?.type === 'queued_command' && isUserQueued(row.attachment) ? readAsk(row.attachment.prompt) : ''
+const askOf = row => row.type === 'user' && (isUserRow(row) || isCommandRow(row)) ? readAsk(row.message.content) : row.type === 'attachment' && row.attachment?.type === 'queued_command' && isUserQueued(row.attachment) ? readAsk(row.attachment.prompt) : ''
 
 export class Transcript {
   constructor(file) {

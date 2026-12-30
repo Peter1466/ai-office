@@ -175,10 +175,16 @@ export function isUserRow(row) {
   return text.startsWith('[Request interrupted') || row.origin?.kind === 'human' || (!row.origin && row.promptSource === 'sdk')
 }
 // The same for a message typed while the agent was busy, which is logged as a queued command
-// What the person wrote, without what an app put around it; empty for a command, a stop or a picture alone
-const OPENING_TAG = /^<(command-|local-command|bash-|task-notification|system-reminder)/
-export function readAsk(content) {
-  const text = resultText(content).replace(/<(system-reminder|pasted_content)\b[^>]*>[\s\S]*?(<\/\1>|$)/g, (_, tag) => tag === 'pasted_content' ? ' (pasted text) ' : ' ').trim()
-  return OPENING_TAG.test(text) || text.startsWith('[Request interrupted') ? '' : clip(plainWords(text), 300)
-}
 export const isUserQueued = a => a.commandMode === 'prompt' && !a.isMeta && (!a.origin || a.origin.kind === 'human')
+// Text an app or another agent put in the chat under the person's name
+const NOT_TYPED = /^(<(command-|local-command|bash-|task-notification|side-sessions-event|paseo-message)|\[Request interrupted)/
+// A skill or a command of your own starts a turn, and opens with its message; a built-in one such as /usage opens with its name
+const readCommand = text => /^<command-message>/.test(text) ? [/<command-name>([^<]*)/, /<command-args>([\s\S]*?)<\/command-args>/].map(part => part.exec(text)?.[1].trim()).filter(Boolean).join(' ') : ''
+// What the person wrote, without what an app put around it; empty when they wrote nothing
+export function readAsk(content) {
+  const text = resultText(content).replace(/<(system-reminder|pasted_content)\b[^>]*>[\s\S]*?<\/\1\b[^>]*>/g, (_, tag) => tag === 'pasted_content' ? ' (pasted text) ' : ' ').trim()
+  if (!text) return Array.isArray(content) && content.some(b => b.type === 'image') ? '(picture)' : ''
+  return clip(plainWords(NOT_TYPED.test(text) ? readCommand(text) : text), 300)
+}
+// Commands are logged without saying who typed them
+export const isCommandRow = row => !row.isMeta && /^<command-message>/.test(resultText(row.message?.content))

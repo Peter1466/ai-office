@@ -1195,9 +1195,15 @@ test('a chat keeps what was asked last and what it came to, without what an app 
   s.add(asked('yes', { ago: 10 })); assert.deepEqual([texts(recallOf(s)), recallOf(s).answered], [[LONG, 'yes'], null], 'a short one keeps the longer one, and the old answer is not its result')
   s.add(asked('ok', { ago: 9 })); assert.deepEqual(texts(recallOf(s)), [LONG, 'ok'])
   s.add(asked('<command-name>/usage</command-name>', { ago: 8 }), asked('<task-notification>done</task-notification>', { ago: 7, origin: { kind: 'task-notification' } })); assert.deepEqual(texts(recallOf(s)), [LONG, 'ok'])
-  s.add(asked('Now explain this log to me <pasted_content id="1">password=hunter22 in here</pasted_content id="1"> <system-reminder>hidden</system-reminder>', { ago: 6 }))
-  assert.doesNotMatch(texts(recallOf(s)).join(), /hunter22|hidden/); assert.match(texts(recallOf(s))[0], /^Now explain this log to me \(pasted text\)/)
+  s.add(asked('Now explain this log to me <pasted_content id="1">password=hunter22 in here</pasted_content id="1"> <system-reminder>hidden</system-reminder> and say what to do', { ago: 6 }))
+  assert.doesNotMatch(texts(recallOf(s)).join(), /hunter22|hidden/); assert.match(texts(recallOf(s))[0], /^Now explain this log to me \(pasted text\) and say what to do$/)
   s.add(asked('Connect with password=hunter22 and list the tables', { ago: 5 })); assert.doesNotMatch(texts(recallOf(s)).join(), /hunter22/)
+  // Whatever starts a turn takes the place of the request before it, so no answer stands under the wrong one
+  const typed = content => ({ type: 'user', timestamp: ago(3), message: { role: 'user', content } })
+  s.add({ ...asked('x', { ago: 4 }), message: { role: 'user', content: [{ type: 'image', source: {} }] } }); assert.equal(texts(recallOf(s)).at(-1), '(picture)')
+  s.add(typed('<command-message>team</command-message>\n<command-name>/team</command-name>\n<command-args>build the new address book</command-args>')); assert.deepEqual(texts(recallOf(s)), ['/team build the new address book'])
+  s.add(typed('<command-name>/usage</command-name>\n<command-message>usage</command-message>'), asked('<paseo-message source-agent-id="1">From another agent, long enough</paseo-message>', { ago: 2 }), asked('<side-sessions-event>Something else that is long</side-sessions-event>', { ago: 2 }))
+  assert.deepEqual(texts(recallOf(s)), ['/team build the new address book'])
   assert.equal(recallOf(makeSession([asked(LONG), said('Half way.')], { status: 'busy' })).answered, null, 'nothing is an answer while it works')
 })
 test('the last request is found further back than the first reading goes', async () => {
@@ -1934,7 +1940,7 @@ async function untilCodex(check, read = codexRead) {
 
 test('a Codex chat keeps what was asked last and what it came to', needsCodex, () => withCodex(async () => {
   makeThread([...prompted('Start demo of the new address book'), ended({ type: 'AgentMessage', id: 'a', content: [{ type: 'Text', text: 'The address book works.' }], phase: 'final_answer' }, 2), event('task_complete', {}, 1)])
-  const [p] = (await untilCodex(r => r.people.some(x => x.recall?.answered))).people.filter(x => x.tool === 'codex')
+  const [p] = (await untilCodex(r => r.people.some(x => x.tool === 'codex' && x.recall?.answered))).people.filter(x => x.tool === 'codex')
   assert.deepEqual([p.recall.asked.map(a => a.text), p.recall.answered.text], [['Start demo of the new address book'], 'The address book works.'])
 }))
 
