@@ -16,6 +16,7 @@ import { nabil } from './nabil.js'
 import { drawList, onView, setList } from './list.js'
 import { takeTrees, takeCommand } from './worktrees.js'
 import { takeDecision } from './decide.js'
+import { takeRead, drawReader, openAnswer, offerLast } from './reader.js'
 
 const cat = new Cat(); scene.add(cat.g)
 
@@ -45,6 +46,7 @@ function renderPage(d) {
   const head = writeHeader(d)
   drawUpdate(d.update); drawPanel(); drawList()
   if (office.openId) detail()
+  drawReader(); offerLast()
   return head
 }
 
@@ -182,6 +184,8 @@ addEventListener('message', e => {
   } else if (e.data?.report) { if (!office.isDemo) takeReport(e.data.report) }
   else if (typeof e.data?.setup === 'object') { if (!office.isDemo) takeSetup(e.data.setup) }
   else if (typeof e.data?.worktrees === 'object') { if (!office.isDemo) { takeTrees(e.data.worktrees); drawPanel() } }
+  else if (e.data?.openAnswer) { if (!office.isDemo && office.data) openAnswer(e.data.openAnswer) }
+  else if (e.data?.read) { if (!office.isDemo) takeRead(e.data.read) }
   else if (typeof e.data?.command === 'object') { if (!office.isDemo) takeCommand(e.data.command) }
   else if (e.data?.answered) { const { key, status } = e.data.answered; (key.startsWith('decide:') ? takeDecision : settle)(key, status); drawPanel(); if (office.data) drawAlerts(); if (office.openId) detail() } else if (e.data?.error) { set($('#counts'), 'Lost touch with the office: ' + e.data.error); isFailed = true; office.wanted = null; checkStale() }
 })

@@ -8,15 +8,22 @@ export const base = p => path.basename(String(p ?? '')) || 'a file'
 
 // A secret's value: in escaped quotes (JSON in a string), in quotes with any spaces, or bare
 // A quote never closed takes the rest of its line; one followed by a space or punctuation is closing other text
-const VALUE = String.raw`(\\"(?:(?!\\")[^\n])*\\"|"(?:\\.|[^"\\\n])*"|'[^'\n]*'|(?:\\"|["'])(?![\s)\]}.,:;|+&>])[^\n]+|[^\s"',;\\}]+)`
-const hide = value => value.startsWith('\\"') ? '\\"•••\\"' : /^["']/.test(value) ? `${value[0]}•••${value[0]}` : '•••'
+const VALUE = String.raw`(\\"(?:(?!\\")[^\n])*\\"|"(?:\\.|[^"\\\n])*"|'[^'\n]*'|\`+[^\`\n]+\`+|(?:\\"|["'])(?![\s)\]}.,:;|+&>])[^\n]+|[^\s"',;\\}]+)`
+// Between a name and its value: Markdown marks, line breaks, a list mark or the start of a code block; a table or a heading is no value
+const SEP = String.raw`(?:\\*["'])?(?:[*_\`~]{1,4}|</\w{1,10}>){0,2}\s*[:=](?:(?:[*_\`~]{1,4}|</\w{1,10}>)(?=\s))?\s*(?:>\s*)*(?:(?:[-*•]|\d{1,3}[.)])[ \t]+)?(?:(?:\`{3,}|~{3,})[^\n]*\n\s*)?(?!(?<=\n[ \t]{0,20})(?:\||#{1,6}[ \t]))`
+const NAMES = String.raw`(?:pass(?:word|wd|phrase)?|pwd|token|secret|api[ _-]?key|(?:secret[ _-]?)?access[ _-]?key(?:[ _-]?id)?|private[ _-]?key|secret[ _-]?key)`
+const hide = value => value[0] === '`' ? '`•••`' : value.startsWith('\\"') ? '\\"•••\\"' : /^["']/.test(value) ? `${value[0]}•••${value[0]}` : '•••'
 const named = (name, flags) => [new RegExp(`(${name})${VALUE}`, flags), (_, head, value) => head + hide(value)]
 const SECRETS = [
   [/-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|$)/g, '•••'],
-  [/(authorization(?:\\*["'])?\s*[:=]\s*(?:\\*["'])?(?:(?:basic|bearer|token|apikey)\s+)?)(?!(?:basic|bearer|token|apikey)\s)[^\s"'\\,;]+/gi, '$1•••'],
-  named(String.raw`(?:pass(?:word|wd)?|pwd|token|secret|api[_-]?key)(?:\\*["'])?\s*[:=]\s*`, 'gi'),
-  named(String.raw`\b[A-Z][A-Z0-9_]*_(?:KEY|TOKEN|SECRET|PASSWORD|PWD)S?(?:\\*["'])?\s*[:=]\s*`, 'g'),
-  named(String.raw`(?:secret[_-]?access[_-]?key|access[_-]?key(?:[_-]?id)?|private[_-]?key|secret[_-]?key)(?:\\*["'])?\s*[:=]\s*`, 'gi'),
+  [/(authorization(?:\\*["'])?[*_`]{0,4}\s*[:=][*_`]{0,4}\s*(?:\\*["'])?(?:(?:basic|bearer|token|apikey)\s+)?)(?!(?:basic|bearer|token|apikey)\s)[^\s"'\\,;]+/gi, '$1•••'],
+  // A YAML block: every line set in under its name
+  [new RegExp(String.raw`(${NAMES}["']?[ \t]*:[ \t]*[|>][+-]?[ \t]*\n)(?:\n*[ \t]+[^\n]+)+`, 'gi'), '$1  •••'],
+  // A heading or a bold line that is only a name, with one word or code under it
+  [new RegExp(String.raw`(^[ \t>]*(?:#{1,6}[ \t]+|\*\*|__)[*_\`]{0,3}(?:[\w-]{1,30} ){0,3}${NAMES}[*_\`]{0,4}[ \t]*\n\s*(?:(?:\`{3,}|~{3,})[^\n]*\n\s*|(?:[-*•>]|\d{1,3}[.)])[ \t]+)?)(?=[^\n]*\w)(?!#|\|)\S+[ \t]*$`, 'gim'), '$1•••'],
+  // Also several, or with a short remark: Passwords, Password (prod)
+  named(NAMES + String.raw`(?:(?<!token)s)?(?:[ \t]\([^()\n]{0,40}\))?` + SEP, 'gi'),
+  named(String.raw`\b[A-Z][A-Z0-9_]*_(?:KEY|TOKEN|SECRET|PASSWORD|PWD)S?` + SEP, 'g'),
   named(String.raw`--(?:[\w-]{0,40}-)?(?:password|token|secret|api[_-]?key|access[_-]?key|secret[_-]?key|private[_-]?key)(?:=|[ \t]+)(?!-)`, 'gi'),
   [/(\bcurl\b[^\n]*?\s(?:-u|--user)[ =]*)(?:(["'])([^"'\n:]*:)[^"'\n]*\2|([^\s"':]+:)[^\s"']+)/g, (_, head, quote, quoted, bare) => head + (quote ? `${quote}${quoted}•••${quote}` : `${bare}•••`)],
   [/(X-Amz-(?:Signature|Security-Token|Credential)=)[^&\s"']+/gi, '$1•••'],
@@ -35,12 +42,49 @@ const SECRETS = [
   [/\b(AKIA|ASIA)[A-Z0-9]{12,}/g, '$1•••'],
   [/\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}/g, '•••'],
 ]
-export const mask = text => SECRETS.reduce((s, [re, to]) => s.replace(re, to), String(text ?? ''))
+
+// In a table the name is in the cell before the value, or on top of its column
+const KEY_CELL = new RegExp(String.raw`^(?:[\w.-]{1,40} ){0,3}(?:[\w.-]{0,40}(?:(?!pass|token)${NAMES}s?|password|passwd|passphrase|token)|(?:[\w.-]{0,40}[_.-])?pass|authorization)(?:\s*\([^)]*\)|\s*\/\s.*|\s+(?:for|of|in|on|to)\s.*)?$`, 'i')
+const readLabel = cell => cell.length > 200 ? '' : cell.replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/<[^>]*>/g, '').replace(/^[^\p{L}\p{N}]+/u, '').replace(/^[\s*_`~"']+|[\s*_`~"':=]+$/g, '')
+// "Pass" beside "Fail" counts tests
+const listKeys = cells => {
+  const labels = cells.map(readLabel), isCount = labels.some(l => /^fail/i.test(l))
+  return labels.flatMap((l, i) => KEY_CELL.test(l) && !(isCount && /^pass$/i.test(l)) ? [i] : [])
+}
+// Says something about a secret, and is none
+const ORDINARY = /^[\s*_]*(?:yes|no|true|false|required|optional|string|none|n\/a|[✅❌✓✗✔✘—–-])[\s*_]*$/iu
+// head is null for the row on top, whose plain words name columns when a line is ruled under it
+export function maskCells(cells, head, isRuled) {
+  const [first = Infinity] = listKeys(cells), shift = head ? cells.lead - head.lead || 0 : 0
+  const isUnderKey = i => !!head && (head.keys.includes(i) || head.keys.includes(i - shift) || (cells.length > head.size && i > head.keys[0]))
+  return cells.map((cell, i) => {
+    const isSecret = head ? i > first || isUnderKey(i) : i > first && !(isRuled && /^[\p{L}\s*_]+$/u.test(cell))
+    return isSecret && cell.trim() && !ORDINARY.test(cell) ? ' ••• ' : cell
+  })
+}
+export const readHead = cells => ({ keys: listKeys(cells), size: cells.length, lead: cells.lead || 0 })
+const isRule = line => !!line && line.includes('-') && /[|+]/.test(line) && /^[ \t>|:+-]+$/.test(line)
+function maskTables(text) {
+  if (!text.includes('|')) return text
+  const lines = text.split('\n')
+  let head = null, isRuled = false
+  for (const [i, line] of lines.entries()) {
+    if (isRule(line)) { isRuled = !!head; continue }
+    if (!line.includes('|') || !(/^[ \t>+-]*\|/.test(line) || isRuled || isRule(lines[i + 1]))) { head = null; isRuled = false; continue }
+    const cells = line.split(/(?<!\\)\|/)
+    // An outer line makes an empty first cell, which a row of the same table may leave out
+    cells.lead = /^[ \t>+-]*$/.test(cells[0]) ? 1 : 0
+    lines[i] = maskCells(cells, head, isRule(lines[i + 1])).join('|')
+    head ||= readHead(cells)
+  }
+  return lines.join('\n')
+}
+export const mask = text => SECRETS.reduce((s, [re, to]) => s.replace(re, to), maskTables(String(text ?? '')))
 
 // Bounded, as a text of marks alone would take seconds
-const BOLD = /(?<![\w/*])\*\*(?=\S)([^\n]{0,1000}?\S)\*\*(?![\w/*])/g
-// Markdown as plain words: the marks go, and a table row reads as a short list
-export const plainWords = text => String(text ?? '')
+export const BOLD = /(?<![\w/*])\*\*(?=\S)([^\n]{0,1000}?\S)\*\*(?![\w/*])/g
+// Markdown as plain words: the marks go, and a table row reads as a short list. Secrets go first, while the marks still say what they are
+export const plainWords = text => mask(text)
   .replace(/^[ \t]*(```|~~~)[^\n]*$/gm, '')
   .replace(/^(?=[^\n]*-{2})(?=[^\n]*\|)[ \t|:-]+$/gm, '')
   .replace(/^[ \t]*\|(.*)$/gm, (_, row) => row.split('|').map(c => c.trim()).filter(Boolean).join(', '))

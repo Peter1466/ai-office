@@ -10,6 +10,7 @@ import { readCheckout } from './checkout.ts'
 import { areHoldersUnknown, liveSessions as codexSessions, readStrays } from './codex.ts'
 import { blockerOf, hasBusyMate, isFromBefore, isHeld, needsOf, stopOf, warningsOf, OLD_AFTER } from './attention.ts'
 import { canDecide } from './decide.ts'
+import { layOut } from './explain.ts'
 import { fixOf, isCurrent, isSettled, isUnreadable, prState, sameFilesOf } from './github.ts'
 import { isOtherProvider, listOthers, makeOther, OTHER, titleOf } from './others.ts'
 import { readRoster } from './roster.ts'
@@ -203,6 +204,13 @@ function teamOf(s, file, isWaiting) {
   return { here, logs: crew.map(c => c.jsonl) }
 }
 
+// The last long answer; writing in the chat, a shorter one or dismissing its row changes nothing
+function findAnswer(p) {
+  const long = p.lead && !p.isUnreadable && p.t.findLong()
+  return long ? { id: `${p.id}:${long.at}`, at: long.at, text: long.text } : null
+}
+const offerAnswer = p => { const found = findAnswer(p); return found && { id: found.id, at: found.at } }
+
 // A finished turn with nothing left running, that raised no need and that nobody has looked at
 function listReady(p, { record, name, people, startedAt, hiddenUntil, now }) {
   const final = p.t.outcome, id = `${p.id}:${final?.at}`
@@ -211,7 +219,7 @@ function listReady(p, { record, name, people, startedAt, hiddenUntil, now }) {
   if (!isDone || !(fileOf(p)?.offset >= p.t.offset) || !final) return []
   // Paseo clears its own mark once the chat has been seen
   if (isFromBefore(final.at, { record, tool: p.tool, startedAt }) || final.at <= hiddenUntil || record?.requiresAttention === false || now - final.at > READY_KEPT || isDismissed({ id })) return []
-  return [{ id, person: p.id, tool: p.tool, agentId: p.agentId, who: p.name, session: name, text: clip(mask(plainWords(final.text)), 300) || 'Finished without a written answer', at: final.at, isOld: now - final.at > OLD_AFTER, place: p.place }]
+  return [{ id, person: p.id, tool: p.tool, agentId: p.agentId, who: p.name, session: name, text: clip(mask(plainWords(final.text)), 300) || 'Finished without a written answer', at: final.at, isOld: now - final.at > OLD_AFTER, place: p.place, answer: p.answer }]
 }
 
 // Paseo keeps one record per agent; the newest one that resumed a session speaks for it
@@ -400,6 +408,7 @@ function readOffice(asked, isCounting = false) {
         p.isUnreadable = p.t.isUnreadable || /^(missing|failed)$/.test(p.doubt || '')
         p.doubt ||= p.isUnreadable ? 'format' : ''
         p.stopped = stopOf(p)
+        p.answer = offerAnswer(p)
         p.place = place
         p.checkout = isCounting ? null : checkoutOf(p, s)
         p.blocker = blockerOf(p, room, fresh, now)
@@ -464,12 +473,13 @@ function readOffice(asked, isCounting = false) {
   const warnings = isCounting ? [] : warningsOf(everyone, fileOf, now)
   const flagged = new Set([...needs.filter(n => !n.isOld), ...warnings].flatMap(x => x.people || x.person))
   const gone = new Set(people.filter(p => isResting(p, { want, people, flagged, tally: fileOf(p), now })))
-  const homeOf = (p, at) => ({ id: p.id, name: p.name, task: p.task, agentId: p.agentId, at, last: p.lastAction?.text || '', place: p.place, review: p.review || null, checkout: p.checkout })
+  const homeOf = (p, at) => ({ id: p.id, name: p.name, task: p.task, agentId: p.agentId, at, last: p.lastAction?.text || '', place: p.place, review: p.review || null, checkout: p.checkout, answer: p.answer || null })
   const home = [...[...gone].map(p => homeOf(p, p.t.mtime)), ...wentHome.map(o => homeOf(o.person, o.at))]
   const listed = others.filter(o => o.isListed)
   const isOwn = n => n.person === want || n.person.startsWith(want + ':')
   const state = {
     now, selected: want, isList: !!view.get('isList'), isFolded: !!view.get('isFolded'), left: home.length, home, ready,
+    answers: everyone.filter(p => p.answer).map(p => ({ person: p.id, name: p.task, agentId: p.agentId, answer: p.answer })).sort((a, b) => b.answer.at - a.answer.at),
     // Alive but left out by the "show" setting, which must not read as ended
     isHidden: want === 'all' ? !sessions.length && !listed.length && live.length + others.length > 0
       : !chosen.length && (live.some(s => s.sessionId === want) || others.some(o => !o.isListed && OTHER + o.agent.id === want)), prs, update: isCounting ? null : newVersion(), alerts: { isOn: settings().notify, canChange: canSetNotify() },
@@ -517,9 +527,21 @@ export function listWorkplaces(agents) {
   return { places, isUnsure }
 }
 
+// One answer laid out for reading, asked for on a click; found again here, so a hidden chat or an older answer gives nothing
+export function readAnswer({ person, id }): { status: "ready" | "gone", at: number, isCut: boolean, intro: any[], sections: any[] } {
+  const gone = { status: 'gone', at: 0, isCut: false, intro: [], sections: [] }
+  const s = liveSessions(paseoRecords()).find(s => s.sessionId === person)
+  if (!s || !isShown(s) || s.error) return gone
+  const file = logOf(s), lead = file && leadOf(s, file, ''), found = lead && !lead.t.isUnreadable && findAnswer(lead)
+  return found?.id === id ? { status: 'ready', at: found.at, ...layOut(found.text) } : gone
+}
+
 export const officeState = want => readOffice(want).state
 // What the panel's badge shows, over every chat
-export const countNeeds = () => ({ needs: readOffice('all', true).state.needs.filter(n => !n.isOther && !n.isOld).length })
+export function countNeeds() {
+  const { needs, answers } = readOffice('all', true).state
+  return { needs: needs.filter(n => !n.isOther && !n.isOld).length, answers: answers.filter(a => a.agentId).map(a => ({ agentId: a.agentId, person: a.person, id: a.answer.id })) }
+}
 
 export const officeSummary = session => {
   const { state, isReading, isUnread } = readOffice(session || 'all')

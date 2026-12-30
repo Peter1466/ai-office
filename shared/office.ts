@@ -55,11 +55,14 @@ const file = z.object({ path: z.string(), at: z.number(), via: z.enum(["edit", "
 // Tokens held in the conversation now, and at the last time it was compacted
 const context = z.object({ used: z.number(), compactions: z.number(), tokensBeforeCompaction: z.number().optional() });
 
+// The last finished answer of a lead, when it is long enough to be worth opening in the reader
+const longAnswer = z.object({ id: z.string(), at: z.number() }).nullable().default(null);
+
 // A finished turn nobody has looked at yet; quieter than a need and never counted with them. id is what office.dismiss takes
 const ready = z.object({
   tool, provider: z.string().default(""),
   id: z.string(), person: z.string(), agentId: z.string(), who: z.string(), session: z.string(),
-  text: z.string(), at: z.number(), isOld: z.boolean().default(false), place: place.nullable().default(null),
+  text: z.string(), at: z.number(), isOld: z.boolean().default(false), place: place.nullable().default(null), answer: longAnswer,
 });
 
 // "other-branch": the same file of one repository changed in two worktrees; listed, never counted
@@ -75,7 +78,7 @@ export const officeRpc = defineRpc({
   output: z.object({
     now: z.number(), selected: z.string(), left: z.number(),
     // Leads who went home: no desk, still listed with their chat
-    home: z.array(z.object({ id: z.string(), name: z.string(), task: z.string(), agentId: z.string(), at: z.number(), last: z.string(), place: place.nullable().default(null), review: review.nullable().default(null), checkout: checkout.nullable().default(null) })).default([]),
+    home: z.array(z.object({ id: z.string(), name: z.string(), task: z.string(), agentId: z.string(), at: z.number(), last: z.string(), place: place.nullable().default(null), review: review.nullable().default(null), checkout: checkout.nullable().default(null), answer: longAnswer })).default([]),
     // Set when a newer version is published
     update: z.object({ current: z.string(), latest: z.string() }).nullable().default(null),
     // The view chosen last: the plain list, or the office
@@ -84,6 +87,8 @@ export const officeRpc = defineRpc({
     isFolded: z.boolean().default(false),
     // Both cover every chat shown, also those outside the view
     ready: z.array(ready).default([]),
+    // The last long answer of every chat shown, newest first
+    answers: z.array(z.object({ person: z.string(), name: z.string(), agentId: z.string(), answer: z.object({ id: z.string(), at: z.number() }) })).default([]),
     needs: z.array(need).default([]), warnings: z.array(warning).default([]),
     prs: z.array(z.object({
       number: z.number(), title: z.string(), url: z.string(),
@@ -116,6 +121,7 @@ export const officeRpc = defineRpc({
       now: action.nullable(), lastAction: action.nullable(), log: z.array(action),
       model: z.string(), tools: z.number(), startedAt: z.number(),
       agentId: z.string().default(""), blocker: blocker.nullable().default(null),
+      answer: longAnswer,
       tokens: z.object({ input: z.number(), cached: z.number(), output: z.number() }).optional(),
       cost: z.string().optional(), busyMs: z.number().optional(),
       proof: proof.nullable().default(null), canAskCheck: z.boolean().default(false), context: context.nullable().default(null),
@@ -165,7 +171,8 @@ export const dismissRpc = defineRpc({
 export const countRpc = defineRpc({
   name: "office.count",
   input: z.object({}),
-  output: z.object({ needs: z.number() }),
+  // answers: the chats in Paseo with a long answer to read, for the pill over their message box
+  output: z.object({ needs: z.number(), answers: z.array(z.object({ agentId: z.string(), person: z.string(), id: z.string() })).default([]) }),
 });
 
 // Asks the chat that opened a pull request to fix it, on the user's click; the words are fixed on the server
@@ -179,6 +186,21 @@ export const setAlertsRpc = defineRpc({
   name: "office.set_alerts",
   input: z.object({ isOn: z.boolean() }),
   output: z.object({ status: z.enum(["sent", "refused", "failed"]), isOn: z.boolean() }),
+});
+
+// The last finished answer of a chat, laid out for reading; asked for on a click, never part of the regular reading
+const span = z.object({ text: z.string(), style: z.enum(["plain", "strong", "code"]) });
+const block = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("text"), spans: z.array(span) }),
+  z.object({ kind: z.literal("list"), isOrdered: z.boolean(), start: z.number().default(1), items: z.array(z.array(span)) }),
+  z.object({ kind: z.literal("code"), language: z.string(), text: z.string() }),
+  z.object({ kind: z.literal("table"), head: z.array(z.string()), rows: z.array(z.array(z.string())) }),
+]);
+export const readAnswerRpc = defineRpc({
+  name: "office.read_answer",
+  input: z.object({ person: z.string().max(300), id: z.string().max(400) }),
+  // "gone": the chat has a newer answer or was written to again. intro is what stands before the first heading
+  output: z.object({ status: z.enum(["ready", "gone"]), at: z.number(), isCut: z.boolean(), intro: z.array(block), sections: z.array(z.object({ title: z.string(), blocks: z.array(block) })) }),
 });
 
 // Keeps the view the user chose, for the next time the office opens

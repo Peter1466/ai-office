@@ -12,6 +12,7 @@ Every working agent is a person with a desk. Idle ones go home after 3 minutes a
 - **Allow once or Deny:** if you turn on `decide`, a shell command that a Claude Code or Codex chat in Paseo wants to run shows whole, with its folder and both buttons. It is off unless you turn it on; the rules are [below](#allow-once-or-deny).
 - **Stopped:** a chat whose last turn ended on a provider error or a usage limit counts as needing you, until it goes on or you dismiss it.
 - **Ready to look at:** chats in view that finished an answer you haven't seen, from Claude Code or Codex. They never count as needing you. Writing in the chat, **Open chat** or **Looked at** clears one, and so does reading it in Paseo. For a chat in a terminal the office can't know you read it there. After a day it is old, and after 7 days it goes.
+- **Read:** opens the last long answer as a calm page: the opening words first, each part folded under its heading, with room for steps, tables and code. Open it with the **Read** button above the message box of a Paseo chat, with **Read the answer from …** at the top of the office, or from a **Ready to look at** row or a card. It uses no tokens, and stays until the chat has a newer long answer.
 - **List view:** the same people as plain rows, grouped by project, those who need you first. It works from the keyboard and with a screen reader, and draws no 3D. The office opens as this list by itself when 3D can't start.
 - **What it can't read:** a chat whose log is missing, fails or is in an unknown shape says so instead of disappearing, and old pull request details are marked. **Check setup** says what the office found on your computer and what to do about it.
 - **Was it checked?** Whether tests or a build ran after an agent's last edit. When the office can't tell, it says so. **Ask it to check** sends the agent a short message.
@@ -85,6 +86,7 @@ Without settings, every running Claude Code and Codex session shows. To change t
   "nicknames": { "my very long session name": "Website" },
   "cannotMerge": ["my-company/app"],
   "workflow": true,
+  "explain": true,
   "codexReview": false,
   "decide": false,
   "notify": true
@@ -95,6 +97,7 @@ Without settings, every running Claude Code and Codex session shows. To change t
 - `nicknames`: a shorter name for a session.
 - `cannotMerge`: repos where someone else merges, so an approved PR there isn't shown as your move.
 - `workflow`: give every new Claude chat you start in Paseo the team workflow below. Off unless you turn it on.
+- `explain`: ask every new Claude or Codex chat you start in Paseo to explain things short and visual: the answer first, then small steps, tables and arrow lines, which **Read** draws as boxes. Off unless you turn it on.
 - `codexReview`: after Claude's own review, let Codex review medium and large tasks, at most twice. Needs `workflow` and a signed-in Codex. **It sends your code to OpenAI.** Off unless you turn it on.
 - `codexModel`: the model Codex reviews with. Empty means Codex's own default.
 - `notify`: a notification when an agent is stuck or stops with a failed check, or a chat outside Paseo asks you something. It contains no chat text. Off unless you turn it on, here or with the **Alerts** switch in the office.

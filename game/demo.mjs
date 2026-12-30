@@ -34,7 +34,7 @@ export const office = (count, isEmpty, at = Date.parse('2026-01-15T12:00:00Z')) 
     p.fileCount = i % 5 === 4 ? 0 : i ? 3 : 24
     p.files = Array.from({ length: Math.min(p.fileCount, 20) }, (_, k) => ({ path: `/demo/shop/src/cart/${['total', 'items', 'tax', 'coupon', 'order'][k % 5]}${k > 4 ? k : ''}.js`, at: now - k * 60000, via: k % 4 === 2 ? 'shell' : 'edit' }))
   }
-  return { now, selected: 'all', left: 0, ready: [], alerts: { isOn: false, canChange: true }, home: [], prs, needs, warnings, canOpen: true, sessions: count ? [{ id: 's', name: 'Demo', project: 'demo' }] : [], people }
+  return { now, selected: 'all', left: 0, ready: [], answers: [], alerts: { isOn: false, canChange: true }, home: [], prs, needs, warnings, canOpen: true, sessions: count ? [{ id: 's', name: 'Demo', project: 'demo' }] : [], people }
 }
 // The same office with names a visitor can read
 export function showcase(at) {
@@ -79,7 +79,10 @@ export function showcase(at) {
   // Whoever has a question waits for the answer rather than going off to play
   for (const p of demo.people) if (demo.needs.some(n => n.person === p.id)) p.status = 'waiting'
   // Two turns that finished and wait to be looked at, one of them since yesterday
-  demo.ready = [[6, 'The checkout docs are up to date.', 6 * 60000, false], [11, 'The release checks all pass.', 30 * 3600000, true]].map(([i, text, ago, isOld]) => ({ id: 'r' + i, person: 'p' + i, agentId: 'agent-' + i, who: demo.people[i].name, session: 'Demo shop', text, at: demo.now - ago, isOld, tool: demo.people[i].tool || 'claude', provider: '', place: null }))
+  demo.ready = [[6, 'The docs now explain how the total is worked out.', 6 * 60000, false], [11, 'The release checks all pass.', 30 * 3600000, true]].map(([i, text, ago, isOld]) => ({ id: 'r' + i, person: 'p' + i, agentId: 'agent-' + i, who: demo.people[i].name, session: 'Demo shop', text, at: demo.now - ago, isOld, tool: demo.people[i].tool || 'claude', provider: '', place: null }))
+  // One of them ends in a long explanation, for the reader
+  demo.people[6].answer = demo.ready[0].answer = { id: 'long6', at: demo.ready[0].at }
+  demo.answers = [{ person: 'p6', name: 'Demo shop', agentId: 'agent-6', answer: demo.people[6].answer }]
   for (const p of demo.people) p.checkout = { branch: 'main', folder: 'shop', isLinked: false }
   demo.people[1].checkout = { branch: 'feat/cart-api', folder: 'shop-cart', isLinked: true }
   demo.people[4].checkout = { branch: 'test/checkout', folder: 'shop-tests', isLinked: true }
@@ -97,4 +100,18 @@ export function showcaseTrees(at) {
     tree('t4', 'nothing', 'shop-search', 'feat/faster-search', { pr: pr(104, 'merged'), remove: 'copy' }),
     tree('t5', 'unknown', 'docs-links', '', { project: 'docs-site', doubts: ['detached', 'ignored'], work: { changed: 0, unpushed: 0, stashes: 0, env: 0, ignored: 4 } }),
   ] }
+}
+const plain = text => ({ text, style: 'plain' }), strong = text => ({ text, style: 'strong' }), code = text => ({ text, style: 'code' })
+const say = (...spans) => ({ kind: 'text', spans: spans.map(s => typeof s === 'string' ? plain(s) : s) })
+const list = (isOrdered, ...items) => ({ kind: 'list', isOrdered, items: items.map(spans => spans.map(s => typeof s === 'string' ? plain(s) : s)) })
+// The long answer the demo opens in the reader
+export const showcaseAnswer = {
+  isCut: false,
+  intro: [say('The checkout total is always worked out on the server. The page only shows it, so a price changed in the browser never reaches the order.'), say('Cart → today’s prices → coupon → tax → saved order'), say('One thing to decide: ', strong('coupons are taken off before tax'), '. That is right for most shops, but not in every country.')],
+  sections: [
+    { title: 'What happens when someone pays', blocks: [list(true, ['The page sends the item numbers and amounts, ', strong('never the prices'), '.'], ['The server reads today’s price of each item from ', code('prices'), '.'], ['It takes off the coupon, if there is one and it is still valid.'], ['It adds tax for the delivery address, and rounds once at the end.'], ['It saves the total with the order, so a later price change does not touch it.'])] },
+    { title: 'An order, line by line', blocks: [say('Two shirts and a mug, with a 10% coupon and 20% tax:'), { kind: 'table', head: ['Line', 'How', 'Amount'], rows: [['Shirts', '2 × $20.00', '$40.00'], ['Mug', '1 × $10.00', '$10.00'], ['Coupon', '10% of $50.00', '-$5.00'], ['Tax', '20% of $45.00', '$9.00'], ['Total', '', '$54.00']] }] },
+    { title: 'Where it is in the code', blocks: [say('Everything is in ', code('src/cart/total.js'), '. This is the part that sets the order:'), { kind: 'code', language: 'js', text: 'export function readTotal(items, coupon, address) {\n  const goods = sum(items.map(i => i.count * i.price))\n  const reduced = goods - discount(goods, coupon)\n  // Rounded once, here, so the lines always add up to the total\n  return round(reduced * (1 + taxRate(address)))\n}' }, say('The tests beside it cover an old coupon, an empty cart and a rate that changes at midnight.')] },
+    { title: 'What I would change next', blocks: [list(false, ['Move the tax rates out of the code, so a new rate needs no release.'], ['Show the coupon as its own line in the cart. People ask support where it went.'], ['Ask someone who knows the rules before selling to a new country.'])] },
+  ],
 }

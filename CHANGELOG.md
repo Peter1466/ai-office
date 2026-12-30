@@ -4,6 +4,13 @@ To update: `paseo plugin update ai-office`
 
 **From 0.1.0:** run `paseo plugin update agent-office`. Your copy keeps the id `agent-office`, shows the new name, and keeps your settings. Only if you want the new id too: `paseo plugin remove agent-office`, then `paseo plugin install git:Peter1466/ai-office`.
 
+## 1.3.0
+
+- **Read:** a long answer opens as a calm page beside the office. The opening words come first, each part is folded under its heading, and steps, tables and code have room. A line like "Request → Check → Reply" is drawn as boxes. Open it with **Read** above the message box of the chat, or at the top of the office. It stays when you write again, uses no tokens and works for Claude Code and Codex, also outside Paseo.
+- **Short, visual explanations:** turn on `explain` and new Claude and Codex chats in Paseo answer an explanation with one short sentence first, then small steps, tables and arrow lines. It is off unless you turn it on.
+- **Secrets in tables and Markdown are hidden too:** a password in a table row, or under a bold or code name, could show in the office before. Update if you use an older version.
+- **Went home, still readable:** clicking somebody in the Team tab who went home with a long answer opens their card, with **Read** and **Open chat**.
+
 ## 1.2.0
 
 - **What everyone is on, under their name:** a teammate's job or a lead's current step, in one short line while they work. Point at the name to read it whole. "Needs you", "Stuck" and the other states still come first.
