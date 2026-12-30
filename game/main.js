@@ -15,6 +15,7 @@ import { startLoop } from './loop.js'
 import { nabil } from './nabil.js'
 import { drawList, onView, setList } from './list.js'
 import { takeTrees, takeCommand } from './worktrees.js'
+import { takeDecision } from './decide.js'
 
 const cat = new Cat(); scene.add(cat.g)
 
@@ -168,6 +169,6 @@ addEventListener('message', e => {
   else if (typeof e.data?.setup === 'object') { if (!office.isDemo) takeSetup(e.data.setup) }
   else if (typeof e.data?.worktrees === 'object') { if (!office.isDemo) { takeTrees(e.data.worktrees); drawPanel() } }
   else if (typeof e.data?.command === 'object') { if (!office.isDemo) takeCommand(e.data.command) }
-  else if (e.data?.answered) { settle(e.data.answered.key, e.data.answered.status); drawPanel(); if (office.data) drawAlerts(); if (office.openId) detail() } else if (e.data?.error) { set($('#counts'), 'Lost touch with the office: ' + e.data.error); isFailed = true; office.wanted = null; checkStale() }
+  else if (e.data?.answered) { const { key, status } = e.data.answered; (key.startsWith('decide:') ? takeDecision : settle)(key, status); drawPanel(); if (office.data) drawAlerts(); if (office.openId) detail() } else if (e.data?.error) { set($('#counts'), 'Lost touch with the office: ' + e.data.error); isFailed = true; office.wanted = null; checkStale() }
 })
 parent.postMessage({ ready: true }, '*')

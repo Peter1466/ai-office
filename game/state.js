@@ -51,7 +51,7 @@ export function send(message) {
 export const sent = new Map(), SAID = { sending: 'Sending…', sent: 'Sent', gone: 'Already answered', refused: 'Open the chat to answer', failed: 'Could not send. Try again', busy: 'It is working. Try again when it stops', unsure: 'It may have arrived. Open the chat', demo: 'Demo: nothing was sent' }
 export const statusOf = (key, stamp = 0) => sent.get(key)?.stamp === stamp ? sent.get(key).status : ''
 // A failed send and a busy agent can both be tried again
-export const isTaken = status => !!status && status !== 'failed' && status !== 'busy'
+export const isTaken = status => !!status && !['failed', 'busy', 'confirm'].includes(status)
 export function sendOnce(key, message, stamp = 0) {
   // Nothing is sent on what may no longer be true
   if (office.isStale || isTaken(statusOf(key, stamp))) return false
@@ -59,12 +59,12 @@ export function sendOnce(key, message, stamp = 0) {
 }
 // What a button that asks an agent's chat for something says
 export const sayAsk = (status, label) => status === 'gone' ? 'No longer there' : status === 'refused' ? 'Open the chat to ask' : SAID[status] || label
-// Being busy passes, so its note does not stay
+// Being busy or out of date passes, so its note does not stay
 const BUSY_SHOWN = 8000
 export function settle(key, status) {
   const entry = sent.get(key); if (!entry) return
   entry.status = status
-  if (status === 'busy') setTimeout(() => sent.get(key) === entry && sent.delete(key), BUSY_SHOWN)
+  if (status === 'busy' || status === 'changed') setTimeout(() => sent.get(key) === entry && sent.delete(key), BUSY_SHOWN)
 }
 // Needs of the watched teams; other chats and old ones are listed apart and interrupt nobody
 export const watched = needs => (needs || []).filter(n => !n.isOther && !n.isOld)

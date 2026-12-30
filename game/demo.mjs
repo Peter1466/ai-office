@@ -47,6 +47,11 @@ export function showcase(at) {
   Object.assign(demo.people[5], { tool: 'other', provider: 'OpenCode', name: 'OpenCode Security', model: '', tools: 0, log: [], now: null, lastAction: null, tokens: undefined, cost: undefined, busyMs: undefined, proof: null, canAskCheck: false, context: null, files: [], fileCount: 0 })
   // A second session, so the picture shows who leads whom
   Object.assign(demo.people[8], { lead: true, task: 'Payments page' }); demo.people[0].task = 'Demo shop checkout'
+  // One ordinary command to allow or deny, and one that asks twice
+  const command = (i, command, says, patch) => ({ ...demo.needs.find(n => n.person === 'p' + i), id: 'c' + i, agentId: 'agent-' + i, kind: 'permission', text: 'Run a command', context: '', options: [], descriptions: [], answer: 'decide', isOffer: false, canDismiss: false,
+    permission: { command, folder: '/demo/shop', says, isBackground: false, isOutsideSandbox: false, isRisky: false, seal: 'demo-' + i, ...patch } })
+  demo.needs.splice(1, 0, command(3, 'npm test -- --coverage src/cart', 'Run the cart tests with coverage'),
+    command(7, 'rm -rf dist && git push --force-with-lease origin feat/cart-api', 'Clear the old build and update the branch', { isBackground: true, isOutsideSandbox: true, isRisky: true }))
   for (const n of demo.needs) if (!n.isOther) { n.who = demo.people.find(p => p.id === n.person).name; n.session = 'Demo shop'; Object.assign(n, { tool: demo.people.find(p => p.id === n.person).tool, provider: demo.people.find(p => p.id === n.person).provider }) }
   // One of each thing the panel can show about a question, a chat and a pull request
   const others = demo.needs.filter(n => n.isOther)

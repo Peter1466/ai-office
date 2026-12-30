@@ -1,6 +1,7 @@
 // The one panel: what needs you first, then pull requests, warnings, today and the team.
 import { $, set, office, names, canChat, openChat, openUrl, isGithub, byTurn, TURN, isDone, watched, send, sent, sendOnce, statusOf, isTaken, SAID, sayAsk, isSheet, placeLine, toolName, waited, showLabel, hasModifier } from './state.js'
 import { show, closeCard } from './hud.js'
+import { drawDecision, isOffered, watchDecisions } from './decide.js'
 import { focusOn, reframe } from './view.js'
 import { readTrees, drawTreeRows, readTreesState, resetTrees, hasTrees } from './worktrees.js'
 
@@ -9,7 +10,7 @@ const ASKS = { question: 'Question', plan: 'Plan to approve', permission: 'Permi
 const DISMISSED = { sent: 'Dismissed', gone: 'Already gone', refused: 'This one cannot be dismissed' }
 const LOOKED = { sent: 'Looked at', gone: 'Already gone', refused: 'Open the chat instead' }
 // A click this soon after the rows moved was aimed at whatever was there before
-const SETTLE = 500
+export const SETTLE = 500
 let movedAt = -Infinity
 export const isSettling = e => e.detail > 0 && performance.now() - movedAt < SETTLE
 const WARNS = { 'same-file': 'Same file', 'prod-write': 'Prod write', stuck: 'Stuck', failing: 'Failing' }
@@ -59,6 +60,7 @@ export const press = (cls, text, onClick) => { const b = el('button', cls, text)
 // The buttons or the reply box for a question the panel may answer
 function controls(n) {
   if (n.answer === 'none' || !n.answer) return [choices(n)]
+  if (n.answer === 'decide') return drawDecision(n)
   const key = 'need:' + n.id, status = statusOf(key), isDone = isTaken(status), answer = message => { if (sendOnce(key, { answer: { id: n.id, ...message } })) draw() }
   const note = status && el('span', 'state', SAID[status]); if (note) note.setAttribute('role', 'status')
   if (n.answer === 'options') {
@@ -101,11 +103,13 @@ const isTerminalQuestion = n => n.tool === 'codex' && n.kind === 'question' && n
 const hint = n => isTerminalQuestion(n) && el('span', 'hint', 'Answer it in its terminal')
 // Where a chat runs, for one that cannot be opened from here
 const where = n => !n.agentId && n.place && el('span', 'where', placeLine(n.place))
+// Beside a command shown whole, a shortened wording of it would only mislead
+const wording = (n, context) => n.answer === 'decide' && isOffered(n) ? [el('span', 'what', 'Wants to run this command')] : [el('span', 'what', n.text), context && el('span', 'ctx', context)]
 function needRow(n) {
   // A background job has no desk, so without a chat it is only read
   const isChat = canChat(n.agentId), open = isChat ? () => openChat(n.agentId) : n.kind === 'background' ? null : () => show(n.person), label = isChat ? 'Open chat' : showLabel(n.person)
   const meta = [el('em', 'ask', ASKS[n.kind]), tool(n), offer(n), el('b', '', n.who), el('i', '', n.session), isNew(n.at) && el('mark', '', 'New'), age(n.at)]
-  const parts = [el('span', 'what', n.text), n.context && el('span', 'ctx', n.context), where(n), hint(n)]
+  const parts = [...wording(n, n.context), where(n), hint(n)]
   const b = isPlain(n) ? row(open, meta, ...parts, choices(n), open && go(label)) : answerRow(n, meta, parts, open, label)
   b.dataset.person = n.person; b.dataset.id = n.id; return b
 }
@@ -113,7 +117,7 @@ function needRow(n) {
 function otherRow(n) {
   const isChat = canChat(n.agentId), open = isChat ? () => openChat(n.agentId) : null
   const meta = [el('em', 'quiet', ASKS[n.kind]), tool(n), offer(n), el('b', '', n.session), isNew(n.at) && el('mark', '', 'New'), age(n.at, 'waiting ')]
-  const parts = [el('span', 'what', n.text), n.kind === 'background' && n.context && el('span', 'ctx', n.context), where(n), hint(n)]
+  const parts = [...wording(n, n.kind === 'background' && n.context), where(n), hint(n)]
   const b = isPlain(n) ? row(open, meta, ...parts, choices(n), isChat && go('Open chat')) : answerRow(n, meta, parts, open, 'Open chat')
   b.classList.add('other'); b.dataset.id = n.id; return b
 }
@@ -237,6 +241,7 @@ function draw() {
     target?.focus(); if (caret && target?.tagName === 'INPUT') target.setSelectionRange(...caret)
   }
   for (const t of box.querySelectorAll('time')) { const w = waited(d.now - t.dataset.since); set(t, t.dataset.lead + (t.dataset.tail && w === 'now' ? 'just now' : w + t.dataset.tail)) }
+  watchDecisions()
   if (isToggled) reframe()
 }
 export const drawPanel = draw

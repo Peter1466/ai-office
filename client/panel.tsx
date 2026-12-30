@@ -3,7 +3,7 @@ import { HtmlFrame, type HtmlFrameHandle } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { View } from "react-native";
-import { answerRpc, askCheckRpc, askFixRpc, dismissRpc, officeRpc, rememberRpc, removeCommandRpc, setAlertsRpc, setupRpc, summaryRpc, worktreesRpc } from "../shared/office";
+import { answerRpc, askCheckRpc, askFixRpc, decideRpc, dismissRpc, officeRpc, rememberRpc, removeCommandRpc, setAlertsRpc, setupRpc, summaryRpc, worktreesRpc } from "../shared/office";
 import { page } from "./page";
 import { isWindowBehind, watchWindow } from "./web";
 
@@ -28,6 +28,7 @@ function OfficeView({ theme, navigation }: Pick<PluginScreenProps, "theme" | "na
   const sendAskCheck = useRpc(askCheckRpc);
   const sendDismiss = useRpc(dismissRpc);
   const sendAskFix = useRpc(askFixRpc);
+  const sendDecide = useRpc(decideRpc);
   const sendAlerts = useRpc(setAlertsRpc);
   const sendRemember = useRpc(rememberRpc);
   const readSetup = useRpc(setupRpc);
@@ -82,7 +83,7 @@ function OfficeView({ theme, navigation }: Pick<PluginScreenProps, "theme" | "na
     if (sending.current.has(key)) return;
     sending.current.add(key);
     call()
-      .then(({ status }) => reply(key, status), () => reply(key, "failed"))
+      .then(({ status }) => { reply(key, status); if (status === "changed") void refetch(); }, () => reply(key, "failed"))
       .finally(() => sending.current.delete(key));
   };
   const openChat = (agentId: string) => {
@@ -103,6 +104,20 @@ function OfficeView({ theme, navigation }: Pick<PluginScreenProps, "theme" | "na
     if (need.answer === "text" && typeof text === "string" && text.trim() && text.length <= 2000)
       return deliver(key, () => sendAnswer({ needId: id, text }));
     reply(key, "refused");
+  };
+  // Only ids, the seal and the choice go on, and only for the command as it was last read
+  const decide = ({ id, seal, decision, isConfirmed }: { id?: unknown; seal?: unknown; decision?: unknown; isConfirmed?: unknown }) => {
+    if (typeof id !== "string" || typeof seal !== "string" || typeof isConfirmed !== "boolean" || (decision !== "allow" && decision !== "deny")) return;
+    const key = `decide:${id}:${seal}`;
+    const need = data?.needs.find((n) => n.id === id);
+    if (error || !data) return reply(key, "failed");
+    if (!need) return reply(key, "gone");
+    if (need.answer !== "decide" || !need.permission) return reply(key, "refused");
+    if (need.permission.seal !== seal) {
+      void refetch();
+      return reply(key, "changed");
+    }
+    deliver(key, () => sendDecide({ needId: id, seal, decision, isConfirmed }));
   };
   const askCheck = (person: string) => {
     const key = `check:${person}`;
@@ -184,6 +199,7 @@ function OfficeView({ theme, navigation }: Pick<PluginScreenProps, "theme" | "na
           if ("readWorktrees" in message && typeof message.readWorktrees === "boolean") sendWorktrees(message.readWorktrees);
           if ("removeCommand" in message && typeof message.removeCommand === "string") sendRemoveCommand(message.removeCommand);
           if ("answer" in message && typeof message.answer === "object" && message.answer !== null) answer(message.answer);
+          if ("decide" in message && typeof message.decide === "object" && message.decide !== null) decide(message.decide);
           if ("askCheck" in message && typeof message.askCheck === "string") askCheck(message.askCheck);
           if ("askFix" in message && typeof message.askFix === "string") askFix(message.askFix);
           if ("alerts" in message && typeof message.alerts === "boolean") setAlerts(message.alerts);

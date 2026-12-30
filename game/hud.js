@@ -227,7 +227,7 @@ export function showWanted() { const id = office.wanted; if (id && office.data.s
 // Once you do something else the card must not open and take the focus
 for (const type of ['click', 'keydown']) addEventListener(type, () => { office.wanted = null }, true)
 let noteShown = 0
-function note(text) { set($('#note'), text); clearTimeout(noteShown); noteShown = setTimeout(() => set($('#note'), ''), 5000) }
+export function note(text) { set($('#note'), text); clearTimeout(noteShown); noteShown = setTimeout(() => set($('#note'), ''), 5000) }
 export function closeCard() {
   if (!office.openId) return
   const isHeld = $('#card').contains(document.activeElement)
