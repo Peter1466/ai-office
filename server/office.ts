@@ -16,6 +16,7 @@ import { isOtherProvider, listOthers, makeOther, OTHER, titleOf } from './others
 import { readRoster } from './roster.ts'
 import { filesOf, lastChangeOf, proofOf } from './proof.ts'
 import { readReview } from './review.ts'
+import { resumeOf } from './resume.ts'
 import { view } from './keep.ts'
 import { placeOf } from './place.ts'
 import { isAwaiting, opened, openedBy, rememberChats, tallies } from './scan.ts'
@@ -401,7 +402,7 @@ function readOffice(asked, isCounting = false, agentId = '') {
       const room = { session: s, record, name: nick(s.name, s.title), people: mine }
       const place = record ? null : placeOf(s)
       const requests = readRequests(s, record, mine, roster.fresh)
-      const asked = unanswered(needsOf({ ...room, now, requests, readAt: roster.fresh?.at })).map(n => ({ ...n, place }))
+      const asked = unanswered(needsOf({ ...room, now, requests, readAt: roster.fresh?.at })).map(n => ({ ...n, place, resume: resumeOf(n, mine[0].t.resetsAt, now) }))
       // An old reply raises no sign and keeps nobody at a desk
       const fresh = asked.filter(n => !n.isOld)
       for (const p of mine) {

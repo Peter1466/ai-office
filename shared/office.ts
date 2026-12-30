@@ -25,6 +25,9 @@ const permission = z.object({
   isBackground: z.boolean().default(false), isOutsideSandbox: z.boolean().default(false), isRisky: z.boolean().default(false), seal: z.string(),
 });
 
+// Whether a stopped chat can be told to go on: "early" is before its limit resets, at that time; "sent" was asked before
+const resume = z.object({ state: z.enum(["ready", "early", "sent", "codex", "terminal"]), at: z.number().default(0) });
+
 // Something only you can answer; agentId is the Paseo chat to open, empty when the session has none
 const need = z.object({
   tool, provider: z.string().default(""),
@@ -38,6 +41,7 @@ const need = z.object({
   // An offer ("Want me to…?") counts, below real questions; an old one is folded away and not counted
   isOffer: z.boolean().default(false), isOld: z.boolean().default(false), canDismiss: z.boolean().default(false),
   place: place.nullable().default(null),
+  resume: resume.nullable().default(null),
 });
 
 // Whether a check (test, build, lint) ran after the last edit; a fact from the log, never a judgement
@@ -171,6 +175,14 @@ export const askCodexRpc = defineRpc({
   name: "office.ask_codex",
   input: z.object({ person: z.string() }),
   output: z.object({ status: z.enum(["sent", "gone", "refused", "busy", "failed", "unsure"]) }),
+});
+
+// Tells a stopped chat, on the user's click, to go on; the words are fixed on the server, and each stop is answered once
+export const resumeRpc = defineRpc({
+  name: "office.resume",
+  input: z.object({ needId: z.string() }),
+  // "gone": it went on by itself; "again": asked before; "asking": it waits for an OK; "queued": a message already waits in the chat
+  output: z.object({ status: z.enum(["sent", "gone", "again", "early", "busy", "asking", "queued", "refused", "failed", "unsure"]) }),
 });
 
 // Clears a reply or an old background job from the list, on the user's click; never something that holds a chat

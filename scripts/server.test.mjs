@@ -1094,7 +1094,7 @@ function fakePaseo(snapshot = {}) {
   const sent = []
   const paseo = { agents: { ref: id => {
     const now = { status: 'idle', pendingPermissions: [], archivedAt: null, ...snapshot }
-    return { id, ...now, refresh: async () => ({ agent: now }),
+    return { id, ...now, refresh: async () => ({ agent: now }), queue: { list: async () => ({ held: false, items: snapshot.queue || [] }) },
       send: async (text, options) => { await sleep(5); sent.push({ id, text, options }) },
       respondToPermission: async options => { await sleep(5); sent.push({ id, ...options }) } }
   } } }
@@ -4923,3 +4923,113 @@ test('what is too long is cut and says so, and odd answers are laid out quickly'
   assert.doesNotMatch(JSON.stringify(layOut('a '.repeat(19_990) + 'ghp_' + 'Zq9xVb7Nm4'.repeat(4))), /Zq9/, 'a secret on the cut')
   for (const mark of ['*', '_', '`', '**a ', '__a ', '[', '[](', '| ', '|-', '# ', '- ', '-', '>', '> ', '1. a\n', '- a\n  - b\n', '```\n', '\n', ' ', '\\', '**a**\n', '| a |\n|-|\n', '~~~', '#']) assertLinear(40_000, n => layOut('x ' + mark.repeat(n / mark.length) + '\nx'), JSON.stringify(mark))
 })
+
+const { resume } = await load('resume.ts')
+const { readReset } = await load('reset.ts')
+const stopOf = id => officeState('all').needs.find(n => n.person === id && n.kind === 'stopped')
+const makeStopped = (error = 'server_error', text) => { const s = makeSession([asked('Start'), failed(error, text, 3)]); inPaseo(s); return s }
+test('a stopped chat in Paseo is told to go on once, whatever Paseo calls the stop', async () => {
+  configure(BASE)
+  for (const status of ['error', 'idle']) {
+    const s = makeStopped(), need = stopOf(s.id), { paseo, sent } = fakePaseo({ status })
+    assert.deepEqual(need.resume, { state: 'ready', at: 0 })
+    const twice = await Promise.all([resume({ needId: need.id }, paseo), resume({ needId: need.id }, paseo)])
+    assert.deepEqual(twice.map(r => r.status), ['sent', 'again'], status)
+    assert.equal(sent.length, 1)
+    assert.deepEqual([sent[0].id, sent[0].text, sent[0].options.activeTurnBehavior], ['agent-' + s.id, 'Continue where you stopped.', 'queue'])
+    assert.match(sent[0].options.messageId, /^ai-office-[0-9a-f]{32}$/)
+    assert.equal(stopOf(s.id).resume.state, 'sent')
+    // It went on, and stopped for the same reason: another stop, which can be continued too
+    s.add(asked('Continue where you stopped.', { ago: 2 }))
+    assert.equal((await resume({ needId: need.id }, paseo)).status, 'gone')
+    s.add(failed('server_error', undefined, 1))
+    assert.equal(stopOf(s.id).resume.state, 'ready')
+    assert.equal((await resume({ needId: stopOf(s.id).id }, paseo)).status, 'sent')
+    assert.notEqual(sent[1].options.messageId, sent[0].options.messageId)
+  }
+})
+test('a chat told to go on is not told again after a reload, also when the send never answered', async () => {
+  configure(BASE)
+  const s = makeStopped(), need = stopOf(s.id)
+  const { paseo } = fakePaseo(), ref = paseo.agents.ref
+  let hasBegun
+  const begun = new Promise(done => { hasBegun = done })
+  paseo.agents.ref = id => ({ ...ref(id), send: () => { hasBegun(); return new Promise(() => {}) } })
+  void resume({ needId: need.id }, paseo)
+  await begun
+  // Another process is what a reloaded plugin is: only the files are left
+  const code = `const { resume } = await import(${JSON.stringify(pathToFileURL(path.join(SERVER, 'resume.ts')).href)}); let sent = 0
+    const agent = { status: 'error', refresh: async () => {}, queue: { list: async () => ({ items: [] }) }, send: async () => { sent++ } }
+    const { status } = await resume({ needId: ${JSON.stringify(need.id)} }, { agents: { ref: () => agent } }); console.log(status, sent); process.exit(0)`
+  const { stdout } = spawnSync(process.execPath, ['--input-type=module', '-e', code], { encoding: 'utf8' })
+  assert.equal(stdout.trim(), 'again 0')
+})
+test('nothing is sent to a stopped chat that cannot take it, and the answer says why', async () => {
+  configure(BASE)
+  const s = makeStopped(), need = stopOf(s.id)
+  const cases = [[{ status: 'running' }, 'busy'], [{ status: 'initializing' }, 'busy'], [{ status: 'error', pendingPermissions: [permission()] }, 'asking'],
+    [{ status: 'error', queue: [{ id: 'mine' }] }, 'queued'], [{ status: 'closed' }, 'refused'], [{ status: 'error', archivedAt: ago(1) }, 'refused']]
+  for (const [snapshot, status] of cases) {
+    const { paseo, sent } = fakePaseo(snapshot)
+    assert.deepEqual([(await resume({ needId: need.id }, paseo)).status, sent.length], [status, 0], status)
+  }
+  const deaf = { agents: { ref: () => ({ refresh: async () => { throw new Error('offline') } }) } }
+  assert.equal((await resume({ needId: need.id }, deaf)).status, 'failed')
+  assert.equal((await resume({ needId: 'nobody:stopped:1' }, fakePaseo().paseo)).status, 'gone')
+  // None of these used the stop up
+  assert.equal(stopOf(s.id).resume.state, 'ready')
+  assert.equal((await resume({ needId: need.id }, fakePaseo({ status: 'error' }).paseo)).status, 'sent')
+})
+test('a message Paseo keeps in its queue is not called sent', async t => {
+  configure(BASE)
+  const s = makeStopped(), { paseo } = fakePaseo({ status: 'error' }), ref = paseo.agents.ref, items = []
+  paseo.agents.ref = id => ({ ...ref(id), send: async (_, { messageId }) => { items.push({ id: messageId, held: true }) }, queue: { list: async () => ({ held: true, items }) } })
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let answer
+  const asking = resume({ needId: stopOf(s.id).id }, paseo).then(r => { answer = r })
+  while (!answer) { t.mock.timers.tick(250); await new Promise(setImmediate) }
+  await asking
+  assert.equal(answer.status, 'unsure')
+  assert.equal(stopOf(s.id).resume.state, 'sent')
+})
+test('a chat outside Paseo offers no Continue', async () => {
+  configure(BASE)
+  const s = makeSession([asked('Start'), failed('server_error')]), { paseo, sent } = fakePaseo()
+  assert.deepEqual(stopOf(s.id).resume, { state: 'terminal', at: 0 })
+  assert.deepEqual([(await resume({ needId: stopOf(s.id).id }, paseo)).status, sent.length], ['refused', 0])
+})
+test('before a usage limit resets the row says when, and nothing is sent', async () => {
+  configure(BASE)
+  const at = new Date(Date.now() + 2 * 60 * MINUTE); at.setMinutes(0, 0, 0)
+  const s = makeStopped('rate_limit', `You've hit your limit · resets ${at.getHours() % 12 || 12}${at.getHours() < 12 ? 'am' : 'pm'}`), { paseo, sent } = fakePaseo({ status: 'error' })
+  assert.deepEqual(stopOf(s.id).resume, { state: 'early', at: at.getTime() })
+  assert.deepEqual([(await resume({ needId: stopOf(s.id).id }, paseo)).status, sent.length], ['early', 0])
+  assert.equal(stopOf(makeStopped('rate_limit', 'You have hit your limit').id).resume.state, 'ready', 'not said')
+})
+test('the reset time is read in the words Claude uses, and only when it is sure', () => {
+  const at = new Date(2026, 0, 30, 14, 10).getTime(), here = Intl.DateTimeFormat().resolvedOptions().timeZone
+  const read = text => readReset(`You've hit your limit · resets ${text}`, at), on = (...date) => new Date(2026, ...date).getTime()
+  assert.equal(read('3pm'), on(0, 30, 15))
+  assert.equal(read(`3:45pm (${here})`), on(0, 30, 15, 45))
+  assert.equal(read('12am'), on(0, 31, 0))
+  assert.equal(read('2pm'), on(0, 31, 14), 'past today')
+  assert.equal(read('Feb 2, 9am'), on(1, 2, 9)); assert.equal(read('Feb 2 at 9:30am'), on(1, 2, 9, 30))
+  assert.equal(read('3pm (Mars/Olympus)'), 0); assert.equal(read('Jun 2, 9am'), 0, 'no limit is that long'); assert.equal(read('soon'), 0)
+})
+test('a stopped Codex chat says why it has no Continue, and gets one once answering Codex is on', needsCodex, () => withCodex(async () => {
+  configure(BASE)
+  const { codexAnswers } = await load('attention.ts'), reset = Math.floor(Date.now() / 1000) + 3600
+  const full = event('token_count', { rate_limits: { primary: { used_percent: 100, resets_at: reset }, secondary: { used_percent: 40, resets_at: reset + 9999 } } }, 3)
+  const stop = info => event('task_complete', { last_agent_message: null, error: { message: 'x', codex_error_info: info } }, 2)
+  const limited = makeThread([...prompted('Start demo'), full, stop('usage_limit_exceeded')]), broken = makeThread([...prompted('Start demo'), full, stop('server_overloaded')])
+  for (const s of [limited, broken]) inPaseo(s)
+  await untilCodex(r => [limited, broken].every(s => r.needs.some(n => n.person === s.id)))
+  const { paseo, sent } = fakePaseo({ status: 'error' })
+  assert.deepEqual([stopOf(limited.id).resume, stopOf(broken.id).resume], [{ state: 'codex', at: reset * 1000 }, { state: 'codex', at: 0 }])
+  assert.deepEqual([(await resume({ needId: stopOf(broken.id).id }, paseo)).status, sent.length], ['refused', 0])
+  codexAnswers.isOn = true
+  try {
+    assert.deepEqual([stopOf(limited.id).resume.state, stopOf(broken.id).resume.state], ['early', 'ready'])
+    assert.deepEqual([(await resume({ needId: stopOf(broken.id).id }, paseo)).status, sent.length], ['sent', 1])
+  } finally { codexAnswers.isOn = false }
+}))

@@ -5,6 +5,7 @@ import path from 'node:path'
 import os from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { isAlive, readJson } from './claude.ts'
+import { isPlausibleReset } from './reset.ts'
 import { run } from './run.ts'
 import { clip, mask } from './text.ts'
 
@@ -199,6 +200,8 @@ function readFailure({ error, reason }) {
   return /usage_limit|spend_limit|session_budget/.test(JSON.stringify(error.codex_error_info ?? '')) ? 'limit' : 'error'
 }
 const endTurn = ({ payload, timestamp }) => ({ type: 'system', subtype: 'turn_duration', timestamp, stopped: readFailure(payload), isCancelled: payload.type === 'turn_aborted' && !readFailure(payload) })
+// The latest reset among the limits that are used up
+const readResetsAt = (limits, at) => Math.max(0, ...[limits.primary, limits.secondary].filter(w => w?.used_percent >= 100).map(w => w.resets_at * 1000).filter(ms => isPlausibleReset(ms, at)))
 const parse = text => { try { return JSON.parse(text) } catch { return {} } }
 // Waiting on a teammate and briefing one are not commands
 const STEPS = { spawn_agent: { name: 'Agent', kind: 'team', text: 'Briefing a teammate' }, wait_agent: { name: 'TaskOutput', kind: 'team', text: 'Waiting for the team' } }
@@ -209,6 +212,7 @@ export function createReader() {
   // Only a chat set to ask the person can be waiting on them
   let model = '', folder = '', isAskingPerson = true
   const questions = new Set()
+  let resetsAt = 0
   // Every turn this can read ends items; one that ended without any, or a line of an unknown kind, is another format
   let hasItem = false, isStrange = false
   // Read from the middle of a log, the start of the turn may be in the part left out
@@ -261,8 +265,9 @@ export function createReader() {
     if (row.type !== 'event_msg') return []
     if (p.type === 'task_started') return [{ type: 'system', subtype: 'turn_start', timestamp }]
     isStrange ||= p.type === 'task_complete' && !hasItem
-    if (p.type === 'task_complete' || p.type === 'turn_aborted') return [endTurn(row)]
+    if (p.type === 'task_complete' || p.type === 'turn_aborted') return [{ ...endTurn(row), resetsAt }]
     if (p.type === 'token_count') {
+      if (p.rate_limits) resetsAt = readResetsAt(p.rate_limits, Date.parse(timestamp))
       const last = p.info?.last_token_usage, total = p.info?.total_token_usage
       if (!last) return []
       const cached = last.cached_input_tokens || 0

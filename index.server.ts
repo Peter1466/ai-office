@@ -4,11 +4,12 @@ import { noteWatched } from "./server/github";
 import { choose, stopNotify, syncNotify } from "./server/notify";
 import { countNeeds, officeState, officeSummary, readAnswer } from "./server/office";
 import { rememberView } from "./server/keep";
+import { resume } from "./server/resume";
 import { watchPaseo } from "./server/roster";
 import { readSetup } from "./server/setup";
 import { addWorkflow } from "./server/workflow";
 import { checkArchive, readRemoveCommand, readWorktrees } from "./server/worktrees";
-import { answerRpc, askCheckRpc, askCodexRpc, askFixRpc, chooseRpc, countRpc, decideRpc, dismissRpc, officeRpc, readAnswerRpc, rememberRpc, removeCommandRpc, setupRpc, summaryRpc, worktreesRpc } from "./shared/office";
+import { answerRpc, askCheckRpc, askCodexRpc, askFixRpc, chooseRpc, countRpc, decideRpc, dismissRpc, officeRpc, readAnswerRpc, rememberRpc, removeCommandRpc, resumeRpc, setupRpc, summaryRpc, worktreesRpc } from "./shared/office";
 
 export default function contribute(server: PluginServerContext) {
   server.handle(officeRpc, async ({ session, isPanel, agentId }, { paseo }) => {
@@ -27,6 +28,7 @@ export default function contribute(server: PluginServerContext) {
   server.handle(decideRpc, async (input, { paseo }) => decide(input, paseo));
   server.handle(askCheckRpc, async (input, { paseo }) => askCheck(input, paseo));
   server.handle(askCodexRpc, async (input, { paseo }) => askCodex(input, paseo));
+  server.handle(resumeRpc, async (input, { paseo }) => resume(input, paseo));
   server.handle(askFixRpc, async (input, { paseo }) => askFix(input, paseo));
   server.handle(chooseRpc, async (input) => choose(input, server.notifications));
   server.handle(dismissRpc, async (input) => dismiss(input));

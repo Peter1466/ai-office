@@ -50,8 +50,8 @@ export function send(message) {
 // What became of each thing sent on your click, so nothing is sent twice; a new stamp makes it askable again
 export const sent = new Map(), SAID = { sending: 'Sending…', sent: 'Sent', gone: 'Already answered', refused: 'Open the chat to answer', failed: 'Could not send. Try again', busy: 'It is working. Try again when it stops', unsure: 'It may have arrived. Open the chat', demo: 'Demo: nothing was sent' }
 export const statusOf = (key, stamp = 0) => sent.get(key)?.stamp === stamp ? sent.get(key).status : ''
-// A failed send and a busy agent can both be tried again
-export const isTaken = status => !!status && !['failed', 'busy', 'confirm'].includes(status)
+// What did not reach the chat can be tried again
+export const isTaken = status => !!status && !['failed', 'busy', 'asking', 'queued', 'early', 'confirm'].includes(status)
 export function sendOnce(key, message, stamp = 0) {
   // Nothing is sent on what may no longer be true
   if (office.isStale || isTaken(statusOf(key, stamp))) return false
