@@ -39,11 +39,25 @@ const JOBS = { 'qa-tester': 'QA', 'Team lead': 'lead' }
 const jobOf = role => JOBS[role] || role.replace(/^.*:/, '').replace(/-/g, ' ')
 const since = ms => { const m = Math.max(1, Math.round(ms / 60000)); return m < 60 ? m + 'm' : Math.floor(m / 60) + 'h' }
 const sayAge = (at, now) => now - at < 60000 ? 'just now' : `${since(now - at)} ago`
+const WHY = {
+  pipe: what => `Ran ${what}, but a pipe hid the result`,
+  loop: what => `Ran ${what}, but a loop or condition hid the result`,
+  after: what => `Ran ${what}, but a later command hid the result`,
+  mixed: what => `Ran ${what} with other commands. One failed, can't tell which`,
+  tried: what => `Ran ${what}, but the same command also changed files`,
+  empty: what => `Ran ${what}, but it may have run no tests`,
+  folder: what => `Ran ${what}, but can't tell in which folder`,
+  background: what => `Started ${what} in the background, no result yet`,
+  stopped: what => `${what} stopped before it gave a result`,
+  write: what => `Ran ${what}, but files may have changed since`,
+}
 // Whether a check ran after the last edit, in words that only say what the log shows
 function proofLine(p, now) {
   const proof = p.proof; if (!proof) return ''
   if (proof.state === 'passed') return 'Checked ' + sayAge(proof.checkedAt, now)
-  return { failed: 'Check failed', stale: 'Edited since the last check', none: 'No check seen', unknown: "Can't tell if this was checked" }[proof.state]
+  if (proof.state === 'unknown') return proof.what && WHY[proof.reason]?.(proof.what) || "Can't tell if this was checked"
+  if (proof.state === 'none' && proof.reason === 'ci') return 'No check seen, only looked at CI'
+  return { failed: 'Check failed', stale: 'Edited since the last check', none: 'No check seen' }[proof.state]
 }
 const SKIPPED = { off: 'it is turned off', 'no-git': 'not a git repository', 'not-installed': 'Codex is not installed', 'not-signed-in': 'Codex is not signed in', 'no-tokens': 'no tokens left', 'model-refused': 'the model was refused', 'too-long': 'it took too long', failed: 'it failed' }
 // What Codex's last review said; no answer is never called running
@@ -201,7 +215,7 @@ function drawTeam(d) {
     const team = p.session || ''; if (!teams.has(team)) teams.set(team, []); teams.get(team).push([p, li])
     const [name, role, where, task, step, proof] = li.children
     li.disabled = false; li.dataset.status = lookOf(p); set(name, p.name); set(role, [toolName(p), p.role, labelOf(p)].filter(Boolean).join(' · ')); drawCheckout(where, p.checkout); set(task, p.task); set(step, says(p))
-    proof.dataset.state = p.proof?.state || ''; set(proof, proofLine(p, d.now)); proof.hidden = !p.proof || p.proof.state === 'unknown'
+    proof.dataset.state = p.proof?.state || ''; set(proof, proofLine(p, d.now)); proof.hidden = !p.proof
   }
   for (const h of d.home || []) {
     // With something to read, the card offers that and the chat

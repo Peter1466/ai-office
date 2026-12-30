@@ -45,7 +45,7 @@ Off until you turn them on:
 - See which chats stopped on a provider error or a usage limit; they count as needing you.
 - Dismiss a reply you don't need to answer. Replies older than a day fold into Older by themselves.
 - See Claude Code background agents that are blocked on you, and chats that wait for a command still running.
-- See whether tests or a build ran after an agent's last edit, and ask an idle Claude agent to check. When the office can't tell, it says so.
+- See whether tests or a build ran after an agent's last edit, and ask an idle Claude agent to check. When the office can't tell, it says why, for example that a pipe hid the result.
 - See the next step for each pull request your agents opened, its size, and which others change the same files, also after the chat that opened it closed.
 - See the branch and worktree each agent works in.
 - Open Worktrees to see the worktrees of every project with a live chat or an open workspace, up to 100, who works in it, and what deleting it would lose, and copy the command that removes it. When it can't read everything, it says it can't tell.

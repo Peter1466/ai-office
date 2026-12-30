@@ -79,11 +79,14 @@ const valueAfter = (args, short, long) => {
 
 // Words that only carry another command
 const RUNNERS = /^(!|\{|if|while|until|env|time|nice|sudo|command|exec|then|do|else|npx|bunx|timeout|nohup|\d+[smhd]?|-\S*|\w+=.*)$/
+// Their options that take the next word too
+const VALUED = { env: /^(-u|--unset)$/, timeout: /^(-s|--signal|-k|--kill-after)$/ }
 const LEADS = { uv: 'run', poetry: 'run', pipenv: 'run', bundle: 'exec', pnpm: 'exec', yarn: 'dlx' }
 function unwrap(words) {
-  let i = 0
+  let i = 0, runner = ''
   while (i < words.length) {
-    if (RUNNERS.test(words[i])) i++
+    if (VALUED[runner]?.test(words[i])) i += 2
+    else if (RUNNERS.test(words[i])) { if (Object.hasOwn(VALUED, words[i])) runner = words[i]; i++ }
     else if (LEADS[words[i]] && LEADS[words[i]] === words[i + 1]) i += 2
     else if (/^python3?$/.test(base(words[i])) && words[i + 1] === '-m') i += 2
     else break
@@ -100,6 +103,7 @@ const TOOLS = {
   pytest: () => true, unittest: () => true, mypy: () => true, pyright: () => true, ruff: a => has(a, 'check'), flake8: () => true, pylint: () => true, tox: () => true, nox: () => true,
   cargo: a => has(a, 'test', 'build', 'check', 'clippy', 'nextest'), rspec: () => true, rake: a => has(a, 'test', 'spec'), phpunit: () => true, phpstan: () => true, psalm: () => true,
   composer: a => has(a, 'test'), mvn: a => a.some(x => /^(test|verify|compile|package)$/.test(x)), gradle: a => a.some(x => /(^|:)(test|build|check|lint)$/.test(x)),
+  sbt: a => a.some(x => /(^|[/:\s])(test|testOnly|testQuick|compile)(\s|$)/.test(x)),
   gradlew: a => TOOLS.gradle(a), dotnet: a => has(a, 'test', 'build'), swift: a => has(a, 'test', 'build'), xcodebuild: a => a.some(x => x === 'test' || x === 'build'),
   deno: a => has(a, 'test', 'check', 'lint'), flutter: a => has(a, 'test', 'analyze'), dart: a => has(a, 'test', 'analyze'), mix: a => has(a, 'test', 'compile'),
   ctest: () => true, cmake: a => a.includes('--build'), terraform: a => has(a, 'validate'), shellcheck: () => true,
@@ -236,27 +240,65 @@ function showCheck(words) {
   if (shown.some(w => /\s/.test(w) && UNSURE.test(w))) return words.slice(0, /^[\w:.-]+$/.test(words[1] || '') ? 2 : 1).join(' ')
   return shown.map(w => /\s/.test(w) ? `"${w.replace(/"/g, '\\"')}"` : w).join(' ')
 }
+// The name of a check in a sentence: the program and what it was told to do
+function nameCheck(words) {
+  const [head, ...args] = showCheck(words).split(' '), script = /^(node|python3?|bash|sh|zsh|ruby|php)$/.test(base(head)) && !args.includes('--test') && args.find(a => !a.startsWith('-'))
+  if (script) return base(script)
+  const isWord = a => /^[a-z][\w:-]*$/i.test(a || ''), count = args[0] === '--test' ? 1 : !isWord(args[0]) ? 0 : args[0] === 'run' && isWord(args[1]) ? 2 : 1
+  return [base(head), ...args.slice(0, count)].join(' ')
+}
 const findChecks = (commands, extra) => commands.map((c, i) => (isCheck(c.words, extra) ? i : -1)).filter(i => i >= 0)
+
+// The commands of a script; one that ends in "bash -c '...'" is read as what is inside
+function unfoldShell(script) {
+  const commands = commandsOf(script), last = commands.at(-1), [head = '', ...args] = last ? unwrap(last.words) : []
+  const at = args.findIndex(a => /^-[a-z]*c$/.test(a)), options = args.slice(0, at)
+  if (!/^(bash|sh|zsh)$/.test(base(head)) || at < 0 || !options.every((a, i) => /^[-+]/.test(a) || /^[-+]\w*o$/.test(options[i - 1]))) return commands
+  const inner = commandsOf(args[at + 1] || '')
+  if (!inner.length) return commands
+  inner.at(-1).then += last.then
+  // The inner shell starts with settings of its own
+  const sets = { words: ['set', options.some((a, i) => a === 'pipefail' && /^-\w*o$/.test(options[i - 1])) ? '-o' : '+o', 'pipefail'], stdin: '', from: null, then: ';' }
+  return [...commands.slice(0, -1), sets, ...inner]
+}
+// Which commands run with "set -o pipefail" on, where a pipe no longer hides a failure
+function findPipefail(commands) {
+  let isOn = false
+  return commands.map(({ words, then }, i) => {
+    const at = words[0] === 'set' ? words.indexOf('pipefail') : -1
+    if (at > 0 && /^[-+]\w*o$/.test(words[at - 1])) isOn = words[at - 1][0] === '-' && commands[i - 1]?.then !== '||'
+    const was = isOn
+    // One set in brackets ends with them
+    if (then.includes(')')) isOn = false
+    return was
+  })
+}
+const isCiLook = ([head, ...args]) => base(head) === 'gh' && /^(pr checks|run (view|watch|list))\b|^pr view .*statusCheckRollup/.test(args.join(' '))
 
 // What a script may write, and whether any of it comes after its last check
 export function readWrites(script = '', extra = [], wanted = SOURCE) {
-  const commands = commandsOf(script), last = findChecks(commands, extra).at(-1) ?? -1, at = startFolder(), writes = []
+  const commands = unfoldShell(script), last = findChecks(commands, extra).at(-1) ?? -1, at = startFolder(), writes = []
   commands.forEach((command, i) => {
     followFolder(command.words, at)
     const [head = '', flag, dir] = unwrap(command.words), folder = base(head) === 'git' && flag === '-C' ? at.expand(dir || '') : at.folder
     for (const file of listWrites(command, wanted)) writes.push({ folder, file: at.expand(file), isAfter: i > last })
   })
-  return { writes, hasCheck: last >= 0, canWriteAfter: last >= 0 && commands.slice(last + 1).some(canWrite) }
+  return { writes, isCiLook: commands.some(c => isCiLook(unwrap(c.words))), hasCheck: last >= 0, canWriteAfter: last >= 0 && commands.slice(last + 1).some(canWrite) }
 }
 
 // The last check a script runs, and what its exit status can be trusted to say about it
 export function checkOf(script = '', extra = []) {
-  const commands = commandsOf(script)
+  const commands = unfoldShell(script)
   const found = findChecks(commands, extra)
   if (!found.length) return null
-  const isPipefail = /\bset\s+-[a-z]*o\s+pipefail\b/.test(script), isLooping = commands.some(c => /^(for|while|until|if|!)$/.test(c.words[0]))
-  const carries = then => then === '&&' || (isPipefail && then === '|')
+  const hasPipefail = findPipefail(commands)
+  // After "a ||" the check may never have run
+  const isLooping = commands.some(c => /^(for|while|until|if|!)$/.test(c.words[0])) || commands[found[0] - 1]?.then === '||'
   const last = commands.length - 1, isEnd = then => /^[;\n)}]*$/.test(then)
+  const carries = (c, i) => (i === last ? isEnd(c.then) : c.then === '&&' || (hasPipefail[i] && c.then === '|'))
+  const hiding = commands.find((c, i) => i >= found[0] && !carries(c, i))?.then
+  // These two never fail on their own, so a failure through them is the check's
+  const isPassedOn = commands.slice(found.at(-1)).every((c, i) => carries(c, found.at(-1) + i) && c.then !== '&&' && (!i || /^(tail|cat)$/.test(base(c.words[0]))))
   const at = startFolder()
   for (const { words } of commands.slice(0, found.at(-1))) followFolder(words, at)
   // Any of them may be the one that failed, so all are named
@@ -270,9 +312,12 @@ export function checkOf(script = '', extra = []) {
     isTried: commands.some(c => listWrites(c).length),
     command: clip(mask(label), 80),
     // Success of the whole script means every check in it succeeded
-    isPassShown: !isLooping && commands.slice(found[0]).every((c, i, all) => (i === all.length - 1 ? isEnd(c.then) : carries(c.then))),
+    isPassShown: !isLooping && hiding === undefined,
     // Failure of the whole script means a check failed: the script ends on one
-    isFailShown: !isLooping && found.at(-1) === last && isEnd(commands[last].then),
+    isFailShown: !isLooping && isPassedOn,
+    what: clip(mask([...new Set(run.map(nameCheck))].join(', ')), 40),
+    // What keeps the exit status from being the check's
+    hiddenBy: /(^|[^|])\|([^|]|$)/.test(hiding ?? '') ? 'pipe' : isLooping ? 'loop' : hiding === undefined ? '' : /(^|[^&])&([^&]|$)/.test(hiding) ? 'background' : 'after',
   }
 }
 
@@ -281,7 +326,7 @@ const FAILURES = [
   /\berror TS\d+\b/, /^✖ [1-9]\d* problems?/m, /^BUILD FAIL(ED|URE)/m, /^npm (ERR!|error) /m, /^make(\[\d+\])?: \*\*\*/m, /^FAILED /m,
   /^error(\[E\d+\])?: (could not compile|aborting)/m, /^\S+\.go:\d+:\d+: /m,
 ]
-const RAN_NOTHING = /\[no tests to run\]|\bno tests? (found|ran|collected)\b|^(# |ℹ )tests 0$/im
+const RAN_NOTHING = /\[no tests to run\]|\bno tests? (found|ran|collected)\b|\bNo tests (to run for|were executed)\b|^(# |ℹ )tests 0$/im
 export const hasFailure = output => FAILURES.some(re => re.test(output))
 export const ranNothing = output => RAN_NOTHING.test(output)
 

@@ -1,6 +1,6 @@
 // Runs the real page in headless Chrome: draw calls, frame rate and CPU, or repeatable screenshots.
 // node scripts/bench.mjs [perf|shots|list|smoke|panel|readme] [project root] [output folder]
-// ONLY=client,decide,stopped,blind,reader runs only those parts of panel
+// ONLY=client,decide,stopped,blind,reader,proof runs only those parts of panel
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -309,6 +309,43 @@ async function checkRecall(check) {
   await run(`document.querySelector('#card .close').click(); document.querySelector('#switch').click(); __step(5)`)
   check('somebody is found by a file they changed', await found('ledger') === 'p1'); d.home = [{ id: 'gone', name: 'Lead', task: 'Old', agentId: '', at: now, last: '', files: [{ path: 'src/deep/invoice.ts', at: now, via: 'edit' }], recall: null }]; await post(d); await run('__step(5)'); check('also when they went home', await found('invoice') === 'gone'); check('a folder finds nobody until a slash is typed', await found('deep') === '' && await found('deep/ledger') === 'p1'); check('and by what they were asked', await found('total</b> right') === 'p0')
   await size(414, 800); await run(`document.querySelector('#find').value = ''; document.querySelector('#find').oninput(); document.querySelector('#groups [data-id=p0]').click(); __step(10)`); check('it fits a narrow panel', await run(`(() => { const r = document.querySelector('#card .recall').getBoundingClientRect(), c = document.querySelector('#card').getBoundingClientRect(); return r.left >= c.left && r.right <= c.right })()`)); await size(1400, 900)
+}
+
+// When the office can't tell whether a check ran, it says why, on the card and in the team list
+async function checkProofReasons(check) {
+  const text = sel => run(`document.querySelector(${JSON.stringify(sel)})?.textContent || ''`)
+  const size = (width, height) => send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
+  const shot = async name => (await run('window.__painted()'), fs.writeFileSync(path.join(out, name + '.png'), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64')))
+  const proved = patch => {
+    const d = office(12); d.needs = d.needs.filter(n => n.person !== 'p9')
+    Object.assign(d.people[9], { status: 'idle', now: null, lastAction: null, blocker: null, canAskCheck: true, proof: { state: 'unknown', command: 'go test ./...', what: 'go test', reason: 'pipe', checkedAt: 0, editedAt: 1, ...patch } })
+    return d
+  }
+  const say = async (patch) => { await post(proved(patch)); await run('__step(5)'); return text('#card .proof span') }
+  const row = '#list [data-id=p9] small', line = '#card .proof span'
+  const openRow = () => run(`const t = document.querySelector('#tabs [data-tab=team]'); if (t.getAttribute('aria-selected') !== 'true') t.click(); __step(10); document.querySelector('#list [data-id=p9]').click(); __step(30)`)
+  const isShown = sel => run(`(() => { const e = document.querySelector('${sel}'); return !e.hidden && e.offsetHeight > 0 })()`)
+  await size(1400, 900); await open('#virtual'); await run('__step(2)'); await post(proved()); await run('__step(10)'); await openRow()
+  const words = {
+    pipe: 'Ran go test, but a pipe hid the result', loop: 'Ran go test, but a loop or condition hid the result', after: 'Ran go test, but a later command hid the result',
+    mixed: "Ran go test with other commands. One failed, can't tell which", tried: 'Ran go test, but the same command also changed files', empty: 'Ran go test, but it may have run no tests',
+    folder: "Ran go test, but can't tell in which folder", background: 'Started go test in the background, no result yet', stopped: 'go test stopped before it gave a result', write: 'Ran go test, but files may have changed since',
+  }
+  for (const [reason, said] of Object.entries(words)) { const got = await say({ reason }); check(`the card says "${said}" (${got})`, got === said) }
+  check('a check seen only on CI says so', await say({ state: 'none', reason: 'ci', command: '', what: '' }) === 'No check seen, only looked at CI')
+  for (const [name, patch] of [['no reason', { reason: '' }], ['an unlisted reason', { reason: 'other' }], ['no name for the check', { what: '' }]]) check(`with ${name} it only says it can't tell`, await say(patch) === "Can't tell if this was checked")
+  await say(); await shot('proof-wide')
+  check('the card keeps the whole command on hover, and the muted colour', await run(`document.querySelector('${line}').title === 'go test ./...' && getComputedStyle(document.querySelector('${line}')).color === 'rgb(100, 113, 111)'`))
+  check('an unknown check can be asked about', await isShown('#card .check') && await run(`!document.querySelector('#card .check').disabled`))
+  check('and puts no sign over anybody', await run(`(() => { const t = [...document.querySelectorAll('button.tag')].find(t => t.firstChild.textContent === 'Worker 9'); return t.children[1].hidden || t.dataset.blocker === 'work' })()`))
+  await run(`document.querySelector('#card .close').click(); document.querySelector('#list [data-id=p9]').scrollIntoView({ block: 'center' }); __step(10)`)
+  check('the team list says it too, in words', await text(row) === words.pipe && await isShown(row)); await shot('proof-list-wide')
+  const long = 'x'.repeat(40), fits = (sel, box) => run(`(() => { const e = document.querySelector('${sel}'), r = e.getBoundingClientRect(), b = document.querySelector('${box}').getBoundingClientRect(); return e.offsetHeight > 0 && e.scrollWidth <= e.clientWidth + 1 && r.left >= b.left - 1 && r.right <= b.right + 1 && document.documentElement.scrollWidth <= 400 })()`)
+  await size(400, 800); await open('#virtual'); await run('__step(2)'); await post(proved({ what: long })); await run('__step(10)')
+  await run(`document.querySelector('#tabs [data-tab=team]').click(); __step(10); document.querySelector('#list [data-id=p9]').scrollIntoView({ block: 'center' }); __step(5)`)
+  check('a long name fits the list on a phone', await fits(row, '#list [data-id=p9]')); await shot('proof-list-narrow')
+  await openRow(); check('and the card', await fits(line, '#card')); await shot('proof-card-narrow')
+  await size(1400, 900)
 }
 
 // The switches sit above the setup check, and Codex is asked only on a second, separate click
@@ -1330,7 +1367,7 @@ if (mode === 'smoke') {
   await open('#virtual'); await run('__step(2)'); await feed(12); await run('__n.draws = 0; __step(90)'); check('reduced motion draws, but seldom', await run('__n.draws') > 0)
 } else if (mode === 'panel') {
   const check = (label, ok) => { console.log((ok ? 'ok    ' : 'FAIL  ') + label); if (!ok) errors.push(label) }
-  if (process.env.ONLY) for (const one of process.env.ONLY.split(',')) await { client: checkClient, decide: checkDecide, stopped: checkStopped, away: checkAway, blind: checkBlind, reader: checkReader, progress: checkProgress, choices: checkChoices, recall: checkRecall, list: checkList, review: checkReview }[one](check)
+  if (process.env.ONLY) for (const one of process.env.ONLY.split(',')) await { client: checkClient, decide: checkDecide, stopped: checkStopped, away: checkAway, blind: checkBlind, reader: checkReader, progress: checkProgress, choices: checkChoices, recall: checkRecall, list: checkList, review: checkReview, proof: checkProofReasons }[one](check)
   else {
   checkIcon(check); await checkClient(check)
   const press = async key => { await send('Input.dispatchKeyEvent', { type: 'keyDown', key }); await run('__step(3)'); await send('Input.dispatchKeyEvent', { type: 'keyUp', key }) }
@@ -1601,7 +1638,7 @@ if (mode === 'smoke') {
   check('a pull request says how big it is', await text('#items .item:has(.size) .size') === '+120 -8, 4 files')
   check('and which other one changes the same files', await text('#items .same') === 'Same files as #103: a.js, b.js, c.js and 2 more')
   await post({ ...asked(), people: asked().people.map((p, i) => i === 3 ? { ...p, proof: { state: 'unknown', command: '', checkedAt: 0, editedAt: 1 } } : p) }); await run('__step(10)'); await openTab('team')
-  check("Can't tell is left off the team list", await run(`document.querySelector('#list [data-id=p3] small').hidden`))
+  check("Can't tell is said on the team list too", await text('#list [data-id=p3] small') === "Can't tell if this was checked" && await run(`!document.querySelector('#list [data-id=p3] small').hidden`))
   await click('#list [data-id=p3]'); check('and said on the card, with where the chat runs', await text('#card .proof span') === "Can't tell if this was checked" && (await text('#card .role')).endsWith('GoLand · shop'))
   await click('#card .close')
   // Codex people and what the office cannot be sure of about them
@@ -1698,6 +1735,7 @@ if (mode === 'smoke') {
   await checkList(check)
   await checkTrees(check)
   await checkReview(check)
+  await checkProofReasons(check)
   await checkDecide(check)
   await checkStopped(check)
   await checkAway(check)
