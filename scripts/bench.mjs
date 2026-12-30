@@ -567,6 +567,8 @@ if (mode === 'smoke') {
   await sent(); await click('#list [data-id=bare]')
   check('and opens a card without a desk', (await sent()) === '' && await text('#card h2') === 'Lead · Fable 5' && await text('#card em') === 'Went home' && await text('#card .doing') === 'Ran the tests' && await run(`!document.querySelector('#card').hidden && getComputedStyle(document.querySelector('#screen')).display === 'none' && document.querySelector('#card .chat').hidden && document.querySelector('#card .files').hidden`))
   await click('#card .close'); await openTab('needs')
+  await sent(); await run(`const s = document.querySelector('#pick'); s.value = 's'; s.dispatchEvent(new Event('change'))`)
+  check('a pick in the session list is shown and kept', (await sent()) === '{"session":"s"} {"remember":{"session":"s"}}')
   // Show at desk for somebody the view does not hold asks for everyone, then opens the card
   const elsewhere = () => { const d = office(12); d.selected = 's'; d.people = d.people.filter(p => p.id !== 'p3'); return d }
   await post(elsewhere()); await run('__step(10)'); await sent(); await click('[data-id=n3] .go, button[data-id=n3]')
@@ -894,6 +896,9 @@ if (mode === 'smoke') {
   await open(''); await feed(12)
   await run(`Object.defineProperty(document, 'hidden', { configurable: true, get: () => true }); document.dispatchEvent(new Event('visibilitychange'))`); await sleep(1000); rows.push(await measure('view hidden'))
   clearInterval(feeder)
+  const listed = () => post({ ...office(12), isList: true })
+  await open(''); await listed(); const reading = setInterval(() => listed().catch(() => {}), 1000)
+  await sleep(8000); rows.push(await measure('list view')); clearInterval(reading)
   await open(''); await feed(0); await sleep(4000); rows.push(await measure('no agents'))
   console.table(rows)
   console.log(`page script: ${Math.round(game.length / 1024)} KB`)
