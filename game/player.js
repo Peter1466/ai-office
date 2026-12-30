@@ -1,11 +1,12 @@
 // You: walking about, fetching coffee, sitting on the couch and clicking things.
 import * as THREE from 'three'
 import { Person } from './person.js'
-import { $, set, office, workers, taken } from './state.js'
+import { $, set, office, workers, taken, keyOf } from './state.js'
 import { scene, camera, orbit, renderer, letGo } from './view.js'
 import { show, closeCard } from './hud.js'
 import { showTab, hidePanel, nextNeed } from './inbox.js'
 import { nabil } from './nabil.js'
+import { chooseView, takeListKey, clearFilter, focusList } from './list.js'
 
 // You
 export const player = new Person('you', { shirt: '#22282b', skin: '#e2ab80', cap: '#f2b632' }); player.face = -2.4; scene.add(player.g)
@@ -66,16 +67,21 @@ export function movePlayer(t, dt) {
   }
 }
 addEventListener('keydown', e => {
-  // In the reply box Escape only leaves the box
-  if (e.key === 'Escape') return e.target.tagName === 'INPUT' ? e.target.blur() : office.openId ? closeCard() : hidePanel()
-  if (/^(SELECT|INPUT|TEXTAREA)$/.test(e.target.tagName) || e.metaKey || e.ctrlKey || e.altKey) return
-  const k = e.key.toLowerCase(); if (k === 'e') return use()
+  const k = keyOf(e)
+  // In the reply box Escape only leaves the box; a filter is left before the card is closed
+  if (k === 'escape') return e.target.tagName === 'INPUT' && e.target.id !== 'find' ? e.target.blur() : office.isList && clearFilter() ? undefined : office.openId ? closeCard() : hidePanel()
+  if (/^(SELECT|INPUT|TEXTAREA)$/.test(e.target.tagName) || e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return
+  if (k === 'v') return e.repeat ? undefined : chooseView(!office.isList)
+  if (office.isList && takeListKey(e, k)) return e.preventDefault()
   if (k === 'n') return nextNeed()
   if (k === 'p') return showTab('prs')
-  if (k === 't') return showTab('team')
+  if (k === 't') return office.isList ? focusList() : showTab('team')
+  // There is nobody to walk about in the list, and the arrows scroll it
+  if (office.isList) return
+  if (k === 'e') return use()
   if (/^(w|a|s|d|arrow(up|down|left|right))$/.test(k)) { keys.add(k); e.preventDefault() }
 })
-addEventListener('keyup', e => keys.delete(e.key.toLowerCase())); addEventListener('blur', () => keys.clear())
+addEventListener('keyup', e => keys.delete(keyOf(e))); addEventListener('blur', () => keys.clear())
 
 const ray = new THREE.Raycaster(); let down = null
 renderer.domElement.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY] })

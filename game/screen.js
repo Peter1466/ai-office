@@ -1,5 +1,5 @@
 // What is on a worker's screens, drawn from the real command, edit, file or search.
-import { UNREADABLE, toolName } from './state.js'
+import { doubtLine, toolName } from './state.js'
 const MONO = '"SF Mono",Menlo,Consolas,monospace', SANS = '"Avenir Next",system-ui,sans-serif'
 const KEYWORD = /\b(func|return|if|else|for|range|const|let|var|type|struct|import|from|export|function|class|new|def|select|where|and|or|nil|null|true|false|err|error|package|async|await|case|switch|SELECT|FROM|WHERE|ORDER BY|LIMIT|UPDATE|INSERT|SET)\b/
 const TOKENS = /(\/\/.*|"[^"]*"?|'[^']*'?|`[^`]*`?|\b\d+\b|\b[A-Za-z_]\w*\b(?=\()|\b[A-Za-z_]+\b|\s+|.)/g
@@ -35,14 +35,14 @@ export function paintScreen(scr, p, t, isStill) {
   const text = (str, x, y, col, font, max = w - x - 16) => { c.font = font; c.fillStyle = col; c.fillText(fit(c, str, max), x, y) }
   // The still screens change once a minute at most, so they are not drawn or sent to the graphics card again until then
   const isAway = s === 'idle' || s === 'done' || !!p.isUnreadable
-  const still = p.isUnreadable ? 'unread' + s : s === 'waiting' ? s + (act?.text || '') : s === 'idle' || s === 'done' ? s + !!p.isShellRunning + Math.floor(Date.now() / 60000) : null
+  const still = p.isUnreadable ? 'unread' + s + p.doubt : s === 'waiting' ? s + (act?.text || '') : s === 'idle' || s === 'done' ? s + !!p.isShellRunning + Math.floor(Date.now() / 60000) : null
   if (still && scr.key === still) return
   scr.key = still
   c.textAlign = 'left'; c.textBaseline = 'middle'
   if (isAway) {
     const f = c.createLinearGradient(0, 0, w, h); f.addColorStop(0, '#16323b'); f.addColorStop(1, '#274f57'); c.fillStyle = f; c.fillRect(0, 0, w, h); c.textAlign = 'center'
     if (p.isUnreadable) {
-      c.font = `600 34px ${SANS}`; wrap(c, UNREADABLE, w - 80, 4).forEach((l, i, all) => text(l, w / 2, h / 2 + (i - (all.length - 1) / 2) * 46, '#f2f7f5', `600 34px ${SANS}`, w - 40)); scr.t.needsUpdate = true; return
+      c.font = `600 34px ${SANS}`; wrap(c, doubtLine(p), w - 80, 4).forEach((l, i, all) => text(l, w / 2, h / 2 + (i - (all.length - 1) / 2) * 46, '#f2f7f5', `600 34px ${SANS}`, w - 40)); scr.t.needsUpdate = true; return
     }
     text(s === 'done' ? '✓' : new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false }), w / 2, h / 2 - 22, s === 'done' ? '#7be39b' : '#f2f7f5', `700 96px ${SANS}`, w)
     text(p.isShellRunning ? 'Background command still running' : s === 'done' ? 'Report handed in' : act?.kind === 'error' ? act.text : 'Ready for the next task', w / 2, h / 2 + 64, '#b9d2d2', `500 28px ${SANS}`, w - 40); scr.t.needsUpdate = true; return

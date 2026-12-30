@@ -1,5 +1,5 @@
 // Runs the real page in headless Chrome: draw calls, frame rate and CPU, or repeatable screenshots.
-// node scripts/bench.mjs [perf|shots|smoke|panel|readme] [project root] [output folder]
+// node scripts/bench.mjs [perf|shots|list|smoke|panel|readme] [project root] [output folder]
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -73,6 +73,15 @@ const sessions = (spec, away = []) => {
   data.people = data.people.filter(p => !away.includes(p.id))
   return data
 }
+// Two projects in two chats, one person at home, for the list view
+const projects = () => {
+  const data = showcase(office(1).now - 14 * 60000)
+  data.sessions = [{ id: 'p0', name: 'Demo shop', project: 'shop' }, { id: 'p8', name: 'Payments page', project: 'payments' }]
+  data.people.forEach((p, i) => { p.session = i < 8 ? 'p0' : 'p8' })
+  data.sessions.push({ id: 'gone', name: 'Release notes', project: 'docs-site' })
+  data.home = [{ id: 'gone', name: 'Lead · Fable', task: 'Tidy the release notes', agentId: '', at: data.now - 25 * 60000, last: 'Ran the tests', place: { app: 'Terminal', folder: 'docs-site' } }]
+  return data
+}
 // What the page asks of the panel; that it is seen or focused is news, not a request
 const recordRequests = () => run(`window.__sent = []; addEventListener('message', e => { if (!['people', 'marker', 'isSeen', 'isFocused'].some(k => k in e.data)) __sent.push(JSON.stringify(e.data)) })`)
 // Messages arrive in the order posted, so once a marker is back everything before it has been handled
@@ -118,8 +127,9 @@ async function checkClient(check) {
   check('and share one query, every 10 s', queries.length === 2 && queries.every(q => q.refetchInterval === 10000 && String(q.queryKey) === String(queries[0].queryKey)))
   app.reading = { needs: 0 }; check('nothing trails the row at zero', !!full.addSidebarHeaderItem && !render(full.addSidebarHeaderItem).trailing)
   await queries[0]?.queryFn(); check('the count is all they ask for', JSON.stringify(calls.splice(0)) === '[["office.count",{}]]')
-  app.reading = office(12); const reads = async item => { queries.length = 0; render(item); await queries[0]?.queryFn(); return calls.splice(0)[0]?.[1].agentId }
-  check('the screen reads for everyone and the panel for its chat', await reads(full.addScreen) === '' && await reads(full.addAgentPanel) === 'agent-1')
+  app.reading = office(12); const reads = async item => { queries.length = 0; render(item); await queries[0]?.queryFn(); return JSON.stringify(calls.splice(0)[0]?.[1]) }
+  const asRemembered = '{"session":"","isPanel":true}'
+  check('the screen and the panel both ask for the view chosen last', await reads(full.addScreen) === asRemembered && await reads(full.addAgentPanel) === asRemembered)
   // The page only asks; these are the checks the panel makes before anything is sent
   const url = 'https://github.com/demo/demo/pull/103', reading = office(12); Object.assign(reading.prs[2], { fix: 'checks' }); app.reading = reading
   const posted = [], find = node => node?.type === 'HtmlFrame' ? node.props : node?.props && find(node.props.children)
@@ -131,11 +141,186 @@ async function checkClient(check) {
   const stray = 'https://github.com/demo/demo/pull/999', quiet = reading.prs[0].url
   check('one that is not listed is not', await ask({ askFix: stray }) === JSON.stringify([[], [answer('fix:' + stray, 'gone')]]))
   check('nor one with nothing to fix', await ask({ askFix: quiet }) === JSON.stringify([[], [answer('fix:' + quiet, 'refused')]]))
+  check('a chosen view is kept', await ask({ remember: { session: 's' } }) === JSON.stringify([[['office.remember', { session: 's' }]], []]))
+  check('and so is the list switch', await ask({ remember: { isList: true } }) === JSON.stringify([[['office.remember', { isList: true }]], []]))
+  check('nothing else is passed on as a choice', await ask({ remember: { isList: 'yes', session: 7, other: 1 } }) === JSON.stringify([[], []]) && await ask({ remember: {} }) === JSON.stringify([[], []]))
+  const done = { id: 's:1', agentId: 'agent-done', person: 'p1', who: 'Worker 1', session: 'Demo', text: 'Done.', at: reading.now, tool: 'claude', provider: '', isOld: false, place: null }
+  reading.ready = [done]; const chats = []
+  node = { type: full.addAgentPanel.Component, props: { ...props, navigation: { openAgent: to => chats.push(to.agentId) } } }; while (typeof node.type === 'function') node = node.type(node.props)
+  const marked = find(node); if (marked.ref) marked.ref.current = frame.ref.current
+  calls.length = 0; marked.onMessage({ open: 'agent-done' }); await new Promise(r => setImmediate(r))
+  check('opening a chat marks its finished turn looked at', chats.join() === 'agent-done' && JSON.stringify(calls) === '[["office.dismiss",{"needId":"s:1"}]]')
+  calls.length = 0; marked.onMessage({ open: 'agent-1' }); await new Promise(r => setImmediate(r)); check('and no other', calls.length === 0 && chats.join() === 'agent-done,agent-1')
+  check('a finished turn can be marked looked at', await ask({ dismiss: 's:1' }) === JSON.stringify([[['office.dismiss', { needId: 's:1' }]], [answer('dismiss:s:1', 'sent')]]))
+  app.call = (name, input) => (calls.push([name, input]), Promise.resolve({ status: 'sent', rows: [] }))
+  posted.length = 0; calls.length = 0; marked.onMessage({ setup: true }); await new Promise(r => setImmediate(r))
+  check('the setup check is read when asked for', JSON.stringify([calls, posted]) === '[[["office.setup",{}]],[{"setup":{"rows":[]}}]]')
+  check('switching the view alone keeps nothing', await ask({ session: 'all' }) === JSON.stringify([[], []]))
   check('the alerts switch is passed on', await ask({ alerts: true }) === JSON.stringify([[['office.set_alerts', { isOn: true }]], [answer('alerts', 'sent')]]))
   reading.alerts = { isOn: false, canChange: false }; node = { type: full.addAgentPanel.Component, props }; while (typeof node.type === 'function') node = node.type(node.props)
   const locked = find(node); if (locked.ref) locked.ref.current = frame.ref.current
   posted.length = 0; calls.length = 0; locked.onMessage({ alerts: true })
   check('but not when the settings cannot be written', calls.length === 0 && posted[0]?.answered.status === 'refused')
+}
+
+// Finished turns sit under the needs and count for nothing
+async function checkReady(check) {
+  const sent = async () => { await delivered(); return run(`__sent.splice(0).join(' ')`) }
+  const text = sel => run(`document.querySelector(${JSON.stringify(sel)})?.textContent || ''`), click = sel => run(`document.querySelector(${JSON.stringify(sel)}).click(); __step(10)`)
+  const done = (i, ago, patch) => ({ id: 's:' + i, person: 'p' + i, agentId: 'agent-' + i, who: 'Worker ' + i, session: 'Demo', text: 'Let me know which option you prefer.', at: office(12).now - ago, tool: 'claude', provider: '', isOld: false, place: null, ...patch })
+  const reading = () => ({ ...office(12), ready: [done(8, 60000), done(10, 3600000, { agentId: '' }), done(11, 30 * 3600000, { isOld: true })] })
+  const groups = () => run(`[...document.querySelectorAll('#items .group')].map(g => g.firstChild.textContent + ':' + g.querySelector('span').textContent).join()`)
+  await open('#virtual'); await run('__step(2)'); await recordRequests(); await post(office(12)); await run('__step(10)'); await post(reading()); await run('__step(30)'); await sent()
+  check('finished turns are listed under the needs, the old one under Older', await groups() === 'Ready to look at:2,Other chats:5,Older:1' && await run(`[...document.querySelectorAll('#items .item')].map(i => i.dataset.id).join()`) === 'n3,n4,n5,n7,s:10,s:8')
+  check('and count for nothing', await text('#tabs [data-tab=needs] span') === '4' && await text('#chips [data-status=waiting]') === '4 need you' && await run(`document.querySelector('.tag.nabil small').hidden`))
+  await click('[data-id="s:8"] .go'); check('its chat can be opened', (await sent()) === '{"open":"agent-8"}')
+  await click('[data-id="s:10"] .go'); check('without one its card is', (await sent()) === '' && await text('#card h2') === 'Worker 10'); await click('#card .close'); await run('__step(30)')
+  await click('[data-id="s:8"] .drop'); await run(`document.querySelector('[data-id="s:8"] .drop').click()`)
+  check('Looked at is sent once', (await sent()) === '{"dismiss":"s:8"}' && await text('[data-id="s:8"] .state') === 'Sending…')
+  await post({ answered: { key: 'dismiss:s:8', status: 'sent' } }); await run('__step(3)'); check('and says so', await text('[data-id="s:8"] .state') === 'Looked at')
+  await click('#items .group'); check('the group folds', await run(`!document.querySelector('[data-id="s:8"]')`))
+}
+
+// The setup view draws what the server found, as text
+async function checkSetup(check) {
+  const sent = async () => { await delivered(); return run(`__sent.splice(0).join(' ')`) }
+  const text = sel => run(`document.querySelector(${JSON.stringify(sel)})?.textContent || ''`), click = sel => run(`document.querySelector(${JSON.stringify(sel)}).click(); __step(10)`)
+  await open('#virtual'); await run('__step(2)'); await recordRequests(); await post(office(12)); await run('__step(10)'); await sent()
+  await click('#open-setup')
+  check('the head button asks for the setup check', (await sent()) === '{"setup":true}' && await text('#items .empty') === 'Checking…' && await run(`!document.querySelector('#body').hidden && !document.querySelector('#tabs [aria-selected=true]')`))
+  await post({ setup: { rows: [{ id: 'github', state: 'problem', title: 'GitHub', found: '<img src=x>', fix: 'Run gh auth login in a terminal.' }, { id: 'codex', state: 'off', title: 'Codex', found: 'No folder', fix: '' }] } }); await run('__step(5)')
+  check('each row says its state in words, its finding and what to do', await run(`[...document.querySelectorAll('#items .setup')].map(r => r.textContent).join('|')`) === 'ProblemGitHub<img src=x>Run gh auth login in a terminal.|OffCodexNo folder' && await run(`!document.querySelector('#items img')`))
+  await sent(); await click('#items .act'); check('Check again asks once more', (await sent()) === '{"setup":true}' && await text('#items .empty') === 'Checking…')
+  await post({ setup: { error: 'no answer' } }); check('a failed check says so', await text('#items .empty') === 'Could not check: no answer')
+  await click('#tabs [data-tab=needs]'); check('a tab leads back', await run(`document.querySelectorAll('#items .item[data-person]').length`) === 4)
+  await post(office(0)); await run('__step(5)')
+  await sent(); check('an empty office offers the setup check', await run(`[...document.querySelectorAll('#items .act')].map(b => b.textContent).join()`) === 'See a demo,Check setup')
+  await run(`[...document.querySelectorAll('#items .act')][1].click(); __step(5)`); check('from there too', (await sent()) === '{"setup":true}')
+}
+
+// Old news looks old and sends nothing, and a doubt about somebody is said
+async function checkStale(check) {
+  const sent = async () => { await delivered(); return run(`__sent.splice(0).join(' ')`) }
+  const text = sel => run(`document.querySelector(${JSON.stringify(sel)})?.textContent || ''`), isOff = sel => run(`document.querySelector(${JSON.stringify(sel)})?.disabled === true`)
+  const click = sel => run(`document.querySelector(${JSON.stringify(sel)}).click(); __step(5)`), isStale = () => run(`!document.querySelector('#stale').hidden && document.body.classList.contains('stale')`)
+  const wait = seconds => run(`__step(${seconds}, 1000); __timers(); __step(3)`), hide = hidden => run(`Object.defineProperty(document, 'hidden', { configurable: true, get: () => ${hidden} }); document.dispatchEvent(new Event('visibilitychange'))`)
+  const fixable = () => { const d = office(12); Object.assign(d.prs[2], { fix: 'checks' }); d.needs[3].canDismiss = true; Object.assign(d.people[1], { canAskCheck: true }); return d }
+  const option = '[data-id=n3] .opts button', reply = '[data-id=n7] .reply button'
+  await open('#virtual'); await run('__step(2)'); await recordRequests(); await post(fixable()); await run('__step(30)'); await sent()
+  await wait(14); check('a fresh reading is not called old', !await isStale())
+  await post({ error: 'the plugin stopped' }); await run('__step(3)')
+  check('after an error the page says when it last read', await isStale() && /^Last read \d+s ago\. What you see may have changed\.$/.test(await text('#stale')))
+  check('and nothing can be sent', await isOff(option) && await isOff(reply) && await isOff('[data-id=n7] .drop') && await isOff('#alerts'))
+  await sent(); await run(`document.querySelector('[data-id=n7] input').value = 'yes'; document.querySelector('[data-id=n7] input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))`)
+  check('not even by Enter in a reply box', (await sent()) === '')
+  await click('[data-id=n4]'); check('a chat can still be opened', (await sent()) === '{"open":"agent-4"}')
+  await click('#tabs [data-tab=prs]'); check('a pull request cannot be asked to be fixed', await isOff('#items .check'))
+  await click('#tabs [data-tab=team]'); await click('#list [data-id=p1]'); check('nor a check asked for', await isOff('#card .check'))
+  await click('#card .close'); await post(fixable()); await run('__step(10)'); await click('#tabs [data-tab=needs]'); await run('__step(30)')
+  check('the next reading turns it all back on', !await isStale() && !await isOff(option) && !await isOff('#alerts'))
+  await wait(16); check('15 s without a reading says so too', await isStale() && await isOff(option))
+  await wait(120); check('in minutes after a while', (await text('#stale span')) === 'Last read 2m ago.')
+  await post(fixable()); await hide(true); await wait(60); await hide(false); await run('__timers(); __step(3)')
+  check('a page just seen again is given 2 s', !await isStale())
+  await wait(3); check('and then says so', await isStale())
+  await post(fixable()); const doubted = office(12)
+  Object.assign(doubted.people[1], { isUnreadable: true, doubt: 'missing', status: 'idle', now: null, lastAction: null, blocker: null })
+  Object.assign(doubted.people[2], { isUnreadable: true, doubt: 'format', status: 'idle', now: null, blocker: null })
+  Object.assign(doubted.people[9], { doubt: 'state', blocker: null }); Object.assign(doubted.people[10], { isUnreadable: true, doubt: 'failed', status: 'idle', now: null, blocker: null })
+  Object.assign(doubted.people[11], { doubt: 'paseo' })
+  Object.assign(doubted.prs[1], { isStale: true, readAt: doubted.now - 5 * 60000 })
+  await post(doubted); await run('__step(10)'); await click('#tabs [data-tab=team]')
+  const row = i => text(`#list [data-id=p${i}]`)
+  check('a missing log is said', (await row(1)).includes("Log not found") && (await row(1)).includes("The office can't find this chat's log"))
+  check('an unknown log format names Claude Code, not Codex', (await row(2)).includes("This Claude Code version writes a log the office can't read yet"))
+  check('a log that failed is said', (await row(10)).includes("The office could not read this chat's log"))
+  check('an unknown state keeps the step and says the doubt', (await row(9)).includes('Editing file_9.js · It reports a state'))
+  check('and so does Paseo not answering', (await row(11)).includes('Paseo is not answering, so this may be old'))
+  await click('#tabs [data-tab=prs]'); check('a pull request GitHub did not answer about says how old it is', (await text('[data-id="https://github.com/demo/demo/pull/102"] .same')) === 'GitHub did not answer. Last read 5m ago')
+}
+
+// The plain list: what it draws, how it is driven by keys, and that rows never move under you
+async function checkList(check) {
+  const sent = async () => { await delivered(); return run(`__sent.splice(0).join(' ')`) }
+  const key = async (name, code = '', text) => { await send('Input.dispatchKeyEvent', { type: 'keyDown', key: name, code, text }); await run('__step(3)'); await send('Input.dispatchKeyEvent', { type: 'keyUp', key: name, code }) }
+  const rows = () => run(`[...document.querySelectorAll('#groups button')].map(b => b.dataset.id).join()`), focused = () => run(`document.activeElement.closest('#groups button')?.dataset.id || document.activeElement.id || document.activeElement.tagName`)
+  const isListed = () => run(`document.body.classList.contains('listed') && !document.querySelector('#rows').hidden`), isCardOpen = () => run(`!document.querySelector('#card').hidden`), name = () => run(`document.querySelector('#card h2').textContent`)
+  const listed = () => ({ ...projects(), isList: true })
+  await send('Emulation.setDeviceMetricsOverride', { width: 1400, height: 900, deviceScaleFactor: 1, mobile: false })
+  await visit('file://' + await hooked() + '?list#virtual'); await run('__step(2)')
+  await post(listed()); await run('__n.draws = 0; __step(90)')
+  check('a remembered list view draws nothing and builds no room or people', await isListed() && await run('__n.draws === 0 && !__office.office.room && !__office.workers.size && !document.querySelectorAll(\'button.tag:not(.you):not(.nabil)\').length'))
+  await open('#virtual'); await run('__step(2)'); await recordRequests(); await post(listed()); await run('__step(10)'); await sent()
+  check('the page takes no focus on load or on a reading', await focused() === 'BODY' && (await post(listed()), await focused()) === 'BODY')
+  check('the list replaces the view and hides the Team tab', await run(`getComputedStyle(document.querySelector('#view')).visibility === 'hidden' && document.querySelector('#tabs [data-tab=team]').hidden`))
+  check('rows are grouped by project, the most urgent first, the lead above the team and home last', await rows() === 'p0,p3,p4,p5,p7,p1,p2,p6,p8,p9,p10,p11,gone' && await run(`[...document.querySelectorAll('#groups h2')].map(h => h.textContent).join() === 'shop,payments,docs-site'`))
+  check('a row is read out as name, state, time and task', await run(`document.querySelector('#groups [data-id=p3]').getAttribute('aria-label') === 'Opus Architect, needs you, 11 minutes, Review the data model'`))
+  check('the list says nothing is out of order', await run(`document.querySelector('#sort').hidden`))
+  await key('j'); check('J goes to the first row', await focused() === 'p0')
+  await key('j'); await key('j'); await key('k'); check('J and K step through the rows', await focused() === 'p3')
+  await key('ت', 'KeyJ'); check('J works with an Arabic layout', await focused() === 'p4')
+  await key('ن', 'KeyK'); check('and so does K', await focused() === 'p3')
+  await sent(); await key('Enter'); check('Enter opens the chat', (await sent()) === '{"open":"agent-3"}' && !await isCardOpen())
+  await key('j'); await key('Enter'); check('and without one the card', (await sent()) === '' && await isCardOpen() && await name() === 'Sonnet Tester')
+  await key('Escape'); check('Esc closes the card', !await isCardOpen())
+  await run(`document.querySelector('#groups [data-id=p3]').focus()`); await key(' ', 'Space', ' ')
+  check('Space opens the card and the focus stays on the row', await isCardOpen() && await name() === 'Opus Architect' && await focused() === 'p3' && await run(`document.querySelector('#groups [data-id=p3]').getAttribute('aria-current') === 'true'`))
+  await key('j'); check('J then changes the card', await name() === 'Sonnet Tester' && await focused() === 'p4')
+  await key(' ', 'Space', ' '); check('Space closes it again', !await isCardOpen() && await focused() === 'p4')
+  check('arrows are left to scroll the list', await run(`dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', code: 'ArrowDown', cancelable: true }))`))
+  await key('n'); check('N still steps through the needs', await run(`document.activeElement.dataset.person`) === 'p3')
+  await key('t'); check('T goes to the list', await focused() === 'p0')
+  await key('/', 'Slash'); check('/ goes to the filter without typing a slash', await focused() === 'find' && await run(`document.querySelector('#find').value`) === '')
+  const type = async chars => { for (const ch of chars) await key(ch, '', ch) }
+  const seen = () => run(`[...document.querySelectorAll('#groups li:not([hidden]) > button')].filter(b => b.offsetParent).map(b => b.dataset.id).join()`)
+  await type('cart'); check('the filter looks at the task, and keys typed there are text', await seen() === 'p1,p9' && await run(`document.querySelector('#find').value === 'cart' && document.querySelector('#found').textContent === '2 shown'`) && await isListed())
+  await key('Escape'); check('Esc leaves the filter', await focused() !== 'find' && await run(`document.querySelector('#find').value`) === '' && (await seen()).split(',').length === 13)
+  await key('ظ', 'Slash'); check('/ works with an Arabic layout', await focused() === 'find')
+  await type('payments'); check('the filter looks at the project', await seen() === 'p8,p9,p10,p11')
+  await key('Enter'); check('Enter goes to what it found', await focused() === 'p8')
+  await key('Escape'); await run(`document.activeElement.blur(); document.querySelector('#find').value = 'stuck'; document.querySelector('#find').dispatchEvent(new Event('input'))`)
+  check('the filter looks at the state', await seen() === 'p9')
+  await run(`document.querySelector('#find').value = 'zzz'; document.querySelector('#find').dispatchEvent(new Event('input'))`)
+  check('nobody matching says so', await run(`document.querySelector('#nobody').textContent.startsWith('Nobody matches')`)); await key('Escape')
+  await run(`document.querySelector('[data-id=n7] input').focus()`); await type('vj'); check('typing v in a reply box stays text', await run(`document.querySelector('[data-id=n7] input').value`) === 'vj' && await isListed())
+  await run(`document.querySelector('#find').value = 'cart'; document.querySelector('[data-id=n7] input').focus()`); await key('Escape')
+  check('Esc in a reply box only leaves the box, filtered or not', await focused() !== 'INPUT' && await run(`document.querySelector('#find').value`) === 'cart')
+  await key('Escape'); await run(`document.activeElement.blur()`)
+  // Rows stay put under the pointer and under the focus
+  const top = id => run(`document.querySelector('#groups [data-id=${id}]').getBoundingClientRect().top`)
+  const longer = () => { const d = listed(); d.people[11].status = 'waiting'; d.needs.push({ ...d.needs[0], id: 'late', person: 'p11', at: d.now - 3600000 }); return d }
+  const box = await run(`(() => { const r = document.querySelector('#groups [data-id=p9]').getBoundingClientRect(); return [r.x + 100, r.y + r.height / 2] })()`)
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: box[0], y: box[1] })
+  const was = await top('p9'); await post(longer()); await run('__step(5)')
+  check('a row under the pointer keeps its place when a longer wait arrives', await top('p9') === was && await rows() === 'p0,p3,p4,p5,p7,p1,p2,p6,p8,p9,p10,p11,gone')
+  check('the count and a button say there is something new', await run(`document.querySelector('#tabs [data-tab=needs] span').textContent === '5' && !document.querySelector('#sort').hidden && document.querySelector('#groups [data-id=p11] em').textContent === 'Needs you'`))
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 899 }); await post(longer()); await run('__step(5)')
+  check('once the pointer leaves, the next reading sorts', (await rows()).startsWith('p8,p11,') && await run(`document.querySelector('#sort').hidden`))
+  await post(listed()); await run(`document.querySelector('#groups [data-id=p9]').focus()`); const held = await top('p9')
+  const changed = longer(); changed.people = changed.people.filter(p => p.id !== 'p1'); changed.people.push({ ...changed.people[1], id: 'fresh', name: 'Newcomer', session: 'p0' }, { ...changed.people[1], id: 'other', name: 'Other one', lead: true, session: 'zed' })
+  await post(changed); await run('__step(5)')
+  check('nor under the focus, and new rows do not push it down', await top('p9') === held && await focused() === 'p9' && (await rows()).endsWith('gone,fresh,other'))
+  check('a row that went stays, greyed, as Gone', await run(`document.querySelector('#groups [data-id=p1] em').textContent === 'Gone' && document.querySelector('#groups [data-id=p1]').getAttribute('aria-disabled') === 'true'`))
+  await run(`document.querySelector('#sort').click(); __step(5)`)
+  check('Sort now sorts, and drops the gone', (await rows()).startsWith('p8,p11,') && !(await rows()).includes('p1,') && await run(`document.querySelector('#sort').hidden`))
+  // Switching, and what is kept
+  await run(`document.activeElement.blur()`); await post(listed()); await sent(); await key('v'); await run('__step(30)')
+  check('V goes back to the office and keeps that', !await isListed() && (await sent()) === '{"remember":{"isList":false}}' && await run(`document.querySelectorAll('button.tag:not(.you):not(.nabil)').length === 12 && document.querySelector('.tag.nabil small').hidden`))
+  await run('__n.draws = 0; __step(30)'); check('and the office is drawn again', await run('__n.draws') > 0)
+  await post(listed()); check('a later reading does not undo your choice', !await isListed())
+  await key('ر', 'KeyV'); check('V works with an Arabic layout', await isListed() && (await sent()) === '{"remember":{"isList":true}}')
+  await run('__n.draws = 0; __step(30)'); check('and nothing is drawn again', await run('__n.draws') === 0)
+  await run(`document.querySelector('#switch').click(); __step(5)`); await sent(); await run(`document.querySelector('#switch').click(); __step(5)`)
+  check('a visible button does the same', await isListed() && (await sent()) === '{"remember":{"isList":true}}' && await run(`document.querySelector('#switch').textContent === 'Office'`))
+  await post({ ...office(0), isList: true }); await run('__step(5)')
+  check('an empty list says what to do', await run(`document.querySelector('#nobody').textContent.startsWith('No Claude Code or Codex sessions yet') && !!document.querySelector('#nobody .act')`))
+  await run(`document.querySelector('#nobody .act').click(); __step(5)`); await sent(); await key('v'); await key('v')
+  check('a demo keeps nothing', (await sent()) === '' && await run(`!document.querySelector('#demo').hidden`))
+  await send('Emulation.setDeviceMetricsOverride', { width: 400, height: 800, deviceScaleFactor: 1, mobile: false })
+  await open('#virtual'); await run('__step(2)'); await post(listed()); await run('__step(5)')
+  check('on a phone the panel starts folded to its tabs', await run(`document.querySelector('#body').hidden`))
+  check('and the list sits between the header and the tabs', await run(`(() => { const [h, r, s] = ['#head', '#rows', '#side'].map(q => document.querySelector(q).getBoundingClientRect()); return h.bottom <= r.top && r.bottom <= s.top && r.height > 300 && document.documentElement.scrollWidth <= 400 })()`))
+  await send('Emulation.setDeviceMetricsOverride', { width: 1400, height: 900, deviceScaleFactor: 2, mobile: false })
 }
 
 await send('Runtime.enable'); await send('Page.enable'); await send('Performance.enable')
@@ -378,7 +563,28 @@ if (mode === 'smoke') {
   check('the card takes the focus and gives it back', inCard && await run(`document.activeElement.dataset.id`) === 'p0')
   const bare = { id: 'bare', name: 'Lead · Fable 5', task: 'Old work', agentId: '', at: office(12).now - 600000, last: 'Ran the tests' }
   await post({ ...office(12), left: 1, home: [bare] }); await run('__step(5)')
-  check('a home row with no chat is not a button to press', await run(`document.querySelector('#list [data-id=bare]').disabled && !document.querySelector('#list [data-id=bare]').textContent.includes('Open chat')`))
+  check('a home row with no chat offers the details instead', await run(`!document.querySelector('#list [data-id=bare]').disabled && document.querySelector('#list [data-id=bare] small').textContent === 'Show details'`))
+  await sent(); await click('#list [data-id=bare]')
+  check('and opens a card without a desk', (await sent()) === '' && await text('#card h2') === 'Lead · Fable 5' && await text('#card em') === 'Went home' && await text('#card .doing') === 'Ran the tests' && await run(`!document.querySelector('#card').hidden && getComputedStyle(document.querySelector('#screen')).display === 'none' && document.querySelector('#card .chat').hidden && document.querySelector('#card .files').hidden`))
+  await click('#card .close'); await openTab('needs')
+  await sent(); await run(`const s = document.querySelector('#pick'); s.value = 's'; s.dispatchEvent(new Event('change'))`)
+  check('a pick in the session list is shown and kept', (await sent()) === '{"session":"s"} {"remember":{"session":"s"}}')
+  // Show at desk for somebody the view does not hold asks for everyone, then opens the card
+  const elsewhere = () => { const d = office(12); d.selected = 's'; d.people = d.people.filter(p => p.id !== 'p3'); return d }
+  await post(elsewhere()); await run('__step(10)'); await sent(); await click('[data-id=n3] .go, button[data-id=n3]')
+  check('a need outside the view asks for everyone, keeping nothing', (await sent()) === '{"session":"all"}' && await run(`document.querySelector('#card').hidden`))
+  await post(elsewhere()); check('and waits for that reading', await run(`document.querySelector('#card').hidden`))
+  await post(office(12)); await run('__step(10)')
+  check('then the card opens', await run(`!document.querySelector('#card').hidden`) && await text('#card h2') === 'Worker 3')
+  await click('#card .close'); await post(elsewhere()); await run('__step(10)'); await click('[data-id=n3] .go, button[data-id=n3]'); await click('#tabs [data-tab=needs]'); await post(office(12)); await run('__step(10)')
+  check('another click forgets the wait', await run(`document.querySelector('#card').hidden`))
+  await openTab('needs'); await post({ ...office(12), left: 1, people: office(12).people.filter(p => p.id !== 'p3'), home: [{ ...bare, id: 'p3' }] }); await run('__step(10)')
+  check('somebody at home is offered as details, not a desk', await text('[data-id=n3] .go') === 'Show details')
+  await click('[data-id=n3] .go, button[data-id=n3]'); check('and the card opens', await text('#card h2') === 'Lead · Fable 5')
+  await click('#card .close'); const nobody = office(12); nobody.people = nobody.people.filter(p => p.id !== 'p3'); await post(nobody); await run('__step(10)'); await click('[data-id=n3] .go, button[data-id=n3]')
+  check('somebody who is gone is said to be', await text('#note') === 'Not in the office any more' && await run(`document.querySelector('#card').hidden`))
+  const job = office(12); Object.assign(job.needs[1], { kind: 'background', agentId: '', context: 'claude attach 7f3a' }); await post(job); await run('__step(10)')
+  check('a background job has no desk to show', await run(`!document.querySelector('[data-id=n4] .go') && document.querySelector('[data-id=n4]').tagName !== 'BUTTON'`))
   // On a small window the tags stay out from under the header
   const size = (width, height) => send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
   await size(700, 450); await fresh(); await run('dispatchEvent(new Event("resize")); document.querySelector("#fit").click(); __step(300)')
@@ -573,6 +779,10 @@ if (mode === 'smoke') {
   const worn = id => run(`(() => { const all = new Set(); __office.workers.get('${id}').body.g.traverse(o => { const c = o.geometry?.attributes.color; if (!c) return; for (let i = 0; i < c.count; i++) all.add('#' + [c.getX(i), c.getY(i), c.getZ(i)].map(v => Math.round(255 * (v <= .0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - .055)).toString(16).padStart(2, '0')).join('')) }); return [...all].join() })()`)
   const grey = await worn('p5'), clay = await worn('p0')
   check('another agent wears plain grey-blue, with no sparkle', grey.includes('#7e93aa') && !grey.includes('#d97757') && !grey.includes('#fbf0dc') && await run(`!__office.workers.get('p5').body.spark`) && clay.includes('#d97757'))
+  await checkReady(check)
+  await checkSetup(check)
+  await checkStale(check)
+  await checkList(check)
 } else if (mode === 'readme') {
   // The pictures for the README and Paseo's plugin list, from made-up data only
   await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false })
@@ -591,6 +801,29 @@ if (mode === 'smoke') {
   await click('#card .close', 10); await click('#fit', 120); await click('#tabs [data-tab=needs]', 10)
   for (let i = 0; i < 9; i++) { await send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 690, y: 480, deltaX: 0, deltaY: -120 }); await run('__step(8)') }
   await run('__step(60)'); await picture('needs-you')
+} else if (mode === 'list') {
+  const shot = async name => (await sleep(300), fs.writeFileSync(path.join(out, name + '.png'), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64')))
+  const size = (width, height) => send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
+  const press = async (key, code) => { await send('Input.dispatchKeyEvent', { type: 'keyDown', key, code }); await run('__step(3)'); await send('Input.dispatchKeyEvent', { type: 'keyUp', key, code }) }
+  const start = async (width, height, data = projects()) => { await size(width, height); await open('#virtual'); await run('__step(2)'); await post({ ...data, isList: true }); await run('__step(30)') }
+  for (const [width, height, name] of [[1400, 900, 'wide'], [1000, 800, 'medium'], [800, 500, 'short'], [400, 800, 'narrow']]) {
+    await start(width, height); await shot('list-' + name); await press('j'); await press(' '); await run('__step(10)'); await shot('list-' + name + '-card')
+  }
+  await start(1400, 900); await press('/'); await run(`const f = document.querySelector('#find'); f.value = 'cart'; f.dispatchEvent(new Event('input'))`); await shot('list-filter')
+  await run(`const g = document.querySelector('#find'); g.value = 'zzz'; g.dispatchEvent(new Event('input'))`); await shot('list-nobody')
+  for (const [width, height, name] of [[1400, 900, 'wide'], [400, 800, 'narrow']]) { await start(width, height, office(0)); await shot('list-empty-' + name) }
+  await start(1400, 900, { ...office(12), sessions: [{ id: 's', name: 'Demo', project: 'demo' }], isHidden: true, people: [], needs: [] }); await shot('list-hidden')
+  await start(1400, 900, { ...projects(), people: [], needs: [] }); await shot('list-home')
+  for (const [width, height, name] of [[1400, 900, 'wide'], [400, 800, 'narrow']]) {
+    const tab = () => run(`const t = document.querySelector('#tabs [data-tab=needs]'); if (t.getAttribute('aria-selected') !== 'true') t.click(); __step(10)`)
+    await start(width, height); await tab(); await run(`document.querySelector('#body').scrollTop = 9999; __step(3)`); await shot('ready-' + name)
+    await post({ error: 'the plugin stopped' }); await run('__step(5)'); await shot('stale-' + name)
+    await start(width, height); await run(`document.querySelector('#open-setup').click(); __step(10)`)
+    await post({ setup: { rows: [['claude', 'ok', 'Claude Code', '3 chats open, all read. Version 2.1.358', ''], ['codex', 'off', 'Codex', 'No Codex folder found', ''], ['paseo', 'ok', 'Paseo', 'Answers', ''], ['github', 'problem', 'GitHub', 'gh is not signed in', 'Run gh auth login in a terminal.'], ['office', 'unknown', 'Office', 'The settings file did not answer in time', 'Press Check again.']].map(([id, state, title, found, fix]) => ({ id, state, title, found, fix })) } }); await run('__step(5)'); await shot('setup-' + name)
+    await size(width, height); await open('#virtual'); await run('__step(2)'); await post(projects()); await run('__step(600)'); await tab(); await shot('office-' + name)
+  }
+  await start(1400, 900, office(0)); await run(`document.querySelector('#open-setup').click(); __step(10)`); await post({ setup: { rows: [] } }); await run(`document.querySelector('#tabs [data-tab=needs]').click(); __step(5)`); await shot('list-empty-wide')
+  await run(`(() => { const D = Date; window.Date = class extends D { getHours() { return 22 } }; })(); __timers(); __step(3)`); await start(1400, 900); await run(`document.body.classList.add('night')`); await shot('list-night')
 } else if (mode === 'shots') {
   // Colour transitions run on the real clock, so they get a moment to finish
   const shot = async name => (await sleep(300), fs.writeFileSync(path.join(out, name + '.png'), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64')))
@@ -663,6 +896,9 @@ if (mode === 'smoke') {
   await open(''); await feed(12)
   await run(`Object.defineProperty(document, 'hidden', { configurable: true, get: () => true }); document.dispatchEvent(new Event('visibilitychange'))`); await sleep(1000); rows.push(await measure('view hidden'))
   clearInterval(feeder)
+  const listed = () => post({ ...office(12), isList: true })
+  await open(''); await listed(); const reading = setInterval(() => listed().catch(() => {}), 1000)
+  await sleep(8000); rows.push(await measure('list view')); clearInterval(reading)
   await open(''); await feed(0); await sleep(4000); rows.push(await measure('no agents'))
   console.table(rows)
   console.log(`page script: ${Math.round(game.length / 1024)} KB`)
