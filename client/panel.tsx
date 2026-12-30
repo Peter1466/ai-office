@@ -3,7 +3,7 @@ import { HtmlFrame, type HtmlFrameHandle } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { View } from "react-native";
-import { answerRpc, askCheckRpc, askFixRpc, dismissRpc, officeRpc, rememberRpc, setAlertsRpc, setupRpc, summaryRpc } from "../shared/office";
+import { answerRpc, askCheckRpc, askFixRpc, dismissRpc, officeRpc, rememberRpc, removeCommandRpc, setAlertsRpc, setupRpc, summaryRpc, worktreesRpc } from "../shared/office";
 import { page } from "./page";
 import { isWindowBehind, watchWindow } from "./web";
 
@@ -31,6 +31,10 @@ function OfficeView({ theme, navigation }: Pick<PluginScreenProps, "theme" | "na
   const sendAlerts = useRpc(setAlertsRpc);
   const sendRemember = useRpc(rememberRpc);
   const readSetup = useRpc(setupRpc);
+  const readWorktrees = useRpc(worktreesRpc);
+  const readRemoveCommand = useRpc(removeCommandRpc);
+  // The worktrees the page was last given, which is all it may ask about or open from
+  const worktrees = useRef<Awaited<ReturnType<typeof readWorktrees>>["rows"]>([]);
   // What is on its way, so one click is never sent twice
   const sending = useRef(new Set<string>());
   const { data, error, refetch, isFetchedAfterMount } = useQuery({
@@ -56,7 +60,7 @@ function OfficeView({ theme, navigation }: Pick<PluginScreenProps, "theme" | "na
 
   // The page is sandboxed and only asks; everything it asks for is checked here
   const openPr = (url: string) => {
-    const isListed = !!data && [...data.prs, ...data.warnings].some((item) => item.url === url);
+    const isListed = !!data && [...data.prs, ...data.warnings, ...worktrees.current.map((row) => row.pr)].some((item) => item?.url === url);
     if (isListed && url.startsWith("https://github.com/")) void openExternalUrl(url);
   };
   const sendSummary = () => {
@@ -82,7 +86,7 @@ function OfficeView({ theme, navigation }: Pick<PluginScreenProps, "theme" | "na
       .finally(() => sending.current.delete(key));
   };
   const openChat = (agentId: string) => {
-    const isListed = !!agentId && !!data && [...data.people, ...data.needs, ...data.home, ...data.ready].some((p) => p.agentId === agentId);
+    const isListed = !!agentId && !!data && [...data.people, ...data.needs, ...data.home, ...data.ready, ...worktrees.current.flatMap((row) => row.chats)].some((p) => p.agentId === agentId);
     if (!isListed || !navigation?.openAgent) return;
     navigation.openAgent({ agentId });
     // Opening a chat is looking at what it finished
@@ -122,6 +126,29 @@ function OfficeView({ theme, navigation }: Pick<PluginScreenProps, "theme" | "na
     deliver("alerts", () => sendAlerts({ isOn }));
   };
 
+  const sendWorktrees = (isFresh: boolean) => {
+    const key = `worktrees:${isFresh}`;
+    if (sending.current.has(key)) return;
+    sending.current.add(key);
+    readWorktrees({ isFresh })
+      .then(
+        (reading) => { worktrees.current = reading.rows; frame.current?.postMessage({ worktrees: reading }); },
+        (failure: Error) => frame.current?.postMessage({ worktrees: { error: failure.message } }),
+      )
+      .finally(() => sending.current.delete(key));
+  };
+  // Only for a listed worktree that offers it; the command is shown and copied by the page, never run
+  const sendRemoveCommand = (id: string) => {
+    const reply = (status: string, command = "") => frame.current?.postMessage({ command: { id, status, command } });
+    const key = `remove:${id}`;
+    if (!worktrees.current.some((row) => row.id === id && row.remove === "copy")) return reply("failed");
+    if (sending.current.has(key)) return;
+    sending.current.add(key);
+    readRemoveCommand({ id })
+      .then(({ status, command }) => reply(status, command), () => reply("failed"))
+      .finally(() => sending.current.delete(key));
+  };
+
   // Only the two things the office can keep; a failed save costs nothing but the next opening
   const remember = ({ session, isList }: { session?: unknown; isList?: unknown }) => {
     const chosen = { ...(typeof session === "string" && session.length <= 200 && { session }), ...(typeof isList === "boolean" && { isList }) };
@@ -154,6 +181,8 @@ function OfficeView({ theme, navigation }: Pick<PluginScreenProps, "theme" | "na
           if ("url" in message && typeof message.url === "string") openPr(message.url);
           if ("summary" in message) sendSummary();
           if ("setup" in message) sendSetup();
+          if ("readWorktrees" in message && typeof message.readWorktrees === "boolean") sendWorktrees(message.readWorktrees);
+          if ("removeCommand" in message && typeof message.removeCommand === "string") sendRemoveCommand(message.removeCommand);
           if ("answer" in message && typeof message.answer === "object" && message.answer !== null) answer(message.answer);
           if ("askCheck" in message && typeof message.askCheck === "string") askCheck(message.askCheck);
           if ("askFix" in message && typeof message.askFix === "string") askFix(message.askFix);

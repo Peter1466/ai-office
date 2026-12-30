@@ -70,6 +70,21 @@ export function showcase(at) {
   for (const p of demo.people) if (demo.needs.some(n => n.person === p.id)) p.status = 'waiting'
   // Two turns that finished and wait to be looked at, one of them since yesterday
   demo.ready = [[8, 'The cart API is built and its tests pass.', 6 * 60000, false], [11, 'The release checks all pass.', 30 * 3600000, true]].map(([i, text, ago, isOld]) => ({ id: 'r' + i, person: 'p' + i, agentId: 'agent-' + i, who: demo.people[i].name, session: 'Demo shop', text, at: demo.now - ago, isOld, tool: 'claude', provider: '', place: null }))
+  for (const p of demo.people) p.checkout = { branch: 'main', folder: 'shop', isLinked: false }
+  demo.people[1].checkout = { branch: 'feat/cart-api', folder: 'shop-cart', isLinked: true }
+  demo.people[4].checkout = { branch: 'test/checkout', folder: 'shop-tests', isLinked: true }
   for (const p of demo.prs) p.title = ['Add the checkout page', 'Cart totals', 'Fix the login redirect', 'Faster search', 'New empty states', 'Update the docs', 'Old experiment'][p.number - 101]
   return demo
+}
+// One worktree of each verdict, for the demo and for bench.mjs
+export function showcaseTrees(at) {
+  const chat = (i, name) => ({ person: 'p' + i, name, agentId: 'agent-' + i }), pr = (number, state) => ({ number, state, url: 'https://github.com/demo/demo/pull/' + number })
+  const tree = (id, verdict, folder, branch, patch) => ({ id, project: 'shop', folder, branch, chats: [], hiddenChats: 0, pr: null, verdict, work: { changed: 0, unpushed: 0, stashes: 0, env: 0, ignored: 0 }, doubts: [], remove: 'none', ...patch })
+  return { at, left: 0, rows: [
+    tree('t1', 'main', 'shop', 'main', { chats: [chat(0, 'Lead · Opus')] }),
+    tree('t2', 'use', 'shop-cart', 'feat/cart-api', { chats: [chat(1, 'Sonnet Builder')], hiddenChats: 1, pr: pr(102, 'draft') }),
+    tree('t3', 'work', 'shop-login', 'fix/login-redirect', { pr: pr(103, 'open'), work: { changed: 3, unpushed: 2, stashes: 0, env: 1, ignored: 0 } }),
+    tree('t4', 'nothing', 'shop-search', 'feat/faster-search', { pr: pr(104, 'merged'), remove: 'copy' }),
+    tree('t5', 'unknown', 'docs-links', '', { project: 'docs-site', doubts: ['detached', 'ignored'], work: { changed: 0, unpushed: 0, stashes: 0, env: 0, ignored: 4 } }),
+  ] }
 }

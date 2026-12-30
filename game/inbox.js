@@ -2,6 +2,7 @@
 import { $, set, office, names, canChat, openChat, openUrl, isGithub, byTurn, TURN, isDone, watched, send, sent, sendOnce, statusOf, isTaken, SAID, sayAsk, isSheet, placeLine, toolName, waited, showLabel, hasModifier } from './state.js'
 import { show, closeCard } from './hud.js'
 import { focusOn, reframe } from './view.js'
+import { readTrees, drawTreeRows, readTreesState, resetTrees, hasTrees } from './worktrees.js'
 
 const ASKS = { question: 'Question', plan: 'Plan to approve', permission: 'Permission', reply: 'Reply', background: 'Background agent' }
 // A dismissal reads differently from an answer
@@ -10,7 +11,7 @@ const LOOKED = { sent: 'Looked at', gone: 'Already gone', refused: 'Open the cha
 // A click this soon after the rows moved was aimed at whatever was there before
 const SETTLE = 500
 let movedAt = -Infinity
-const isSettling = e => e.detail > 0 && performance.now() - movedAt < SETTLE
+export const isSettling = e => e.detail > 0 && performance.now() - movedAt < SETTLE
 const WARNS = { 'same-file': 'Same file', 'prod-write': 'Prod write', stuck: 'Stuck', failing: 'Failing' }
 const EMPTY = { needs: 'Nothing needs you', prs: 'No pull requests yet. Those your agents open show up here, read with the GitHub CLI (gh auth login).', warnings: 'No warnings', today: 'Reading the day…' }
 const DEMO_DAY = 'Merged today\n- #106 Update the docs\n\nWaiting on you\n- Keep the old value, or take the new one?\n\nStill running\n- Build the cart API'
@@ -42,19 +43,19 @@ try { seenAt = Number(localStorage.getItem('seenAt')) || 0 } catch { /* no stora
 function markSeen() { if (!office.data || office.isDemo) return; seenAt = office.data.now; try { localStorage.setItem('seenAt', seenAt) } catch { /* no storage */ } }
 addEventListener('blur', markSeen); document.addEventListener('visibilitychange', () => document.hidden && markSeen())
 
-const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e }
+export const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e }
 const items = d => ({ needs: d.needs || [], prs: [...(d.prs || [])].sort(byTurn), warnings: d.warnings || [] })
 
-function row(onClick, meta, ...parts) {
+export function row(onClick, meta, ...parts) {
   const b = el(onClick ? 'button' : 'div', 'item'), head = el('span', 'meta'); head.append(...meta.filter(Boolean)); b.append(head, ...parts.filter(Boolean)); if (onClick) b.onclick = e => isSettling(e) || onClick(e)
   return b
 }
 // The time is filled in on every reading, so the rows are only rebuilt when their words change
-const age = (since, lead = '', tail = '') => { const t = el('time'); t.dataset.since = since; t.dataset.lead = lead; t.dataset.tail = tail; return t }
+export const age = (since, lead = '', tail = '') => { const t = el('time'); t.dataset.since = since; t.dataset.lead = lead; t.dataset.tail = tail; return t }
 const isNew = since => seenAt > 0 && since > seenAt
 const go = text => el('span', 'go', text)
 
-const press = (cls, text, onClick) => { const b = el('button', cls, text); b.type = 'button'; b.onclick = onClick; return b }
+export const press = (cls, text, onClick) => { const b = el('button', cls, text); b.type = 'button'; b.onclick = onClick; return b }
 // The buttons or the reply box for a question the panel may answer
 function controls(n) {
   if (n.answer === 'none' || !n.answer) return [choices(n)]
@@ -181,13 +182,14 @@ function warningRow(w) {
   return row(act, [el('em', 'warn', WARNS[w.kind]), el('b', '', names(w.people)), isNew(w.at) && el('mark', '', 'New'), age(w.at)], el('span', 'what', w.text), act && go(isGithub(w.url) ? 'Open pull request' : showLabel(person)))
 }
 const ask = () => { report = office.isDemo ? { text: DEMO_DAY } : null; if (!office.isDemo) send({ summary: true }) }
-async function copy(button, text, shown) {
+// Says whether it was copied; when not, the text is left selected
+export async function copy(button, text, shown) {
   try { await navigator.clipboard.writeText(text) } catch {
     // Frames without clipboard access still allow the old way
-    const box = el('textarea'); box.value = text; document.body.append(box); box.select(); const isCopied = document.execCommand('copy'); box.remove()
-    if (!isCopied) { getSelection().selectAllChildren(shown); return set(button, 'Press ⌘C') }
+    const held = document.activeElement, box = el('textarea'); box.value = text; document.body.append(box); box.select(); const isCopied = document.execCommand('copy'); box.remove(); held?.focus({ preventScroll: true })
+    if (!isCopied) { getSelection().selectAllChildren(shown); set(button, 'Press ⌘C'); return false }
   }
-  set(button, 'Copied')
+  set(button, 'Copied'); return true
 }
 const askSetup = () => { setup = office.isDemo ? { rows: DEMO_SETUP } : null; if (!office.isDemo) send({ setup: true }) }
 // What the office found on this machine, one row for each thing it needs
@@ -220,14 +222,14 @@ function draw() {
   for (const b of $('#tabs').children) { const t = b.dataset.tab, n = b.querySelector('span'); b.setAttribute('aria-selected', open && t === tab); if (n) { n.hidden = !counts[t]; set(n, String(counts[t])) } }
   const isToggled = $('#body').hidden === open; $('#body').hidden = !open
   $('#list').hidden = tab !== 'team'; const box = $('#items'); box.hidden = tab === 'team'
-  const list = all[tab], key = JSON.stringify([tab, list, tab === 'needs' && d.ready, report, setup, seenAt, isOthersOpen, isOlderOpen, isReadyOpen, d.canOpen, office.isDemo, office.isList, office.isStale, (d.home || []).map(h => h.id), [...sent], emptyOffice(d), list && names(all.warnings.flatMap(w => w.people))])
+  const list = all[tab], key = JSON.stringify([tab, list, tab === 'worktrees' && readTreesState(), tab === 'needs' && d.ready, report, setup, seenAt, isOthersOpen, isOlderOpen, isReadyOpen, d.canOpen, office.isDemo, office.isList, office.isStale, (d.home || []).map(h => h.id), [...sent], emptyOffice(d), list && names(all.warnings.flatMap(w => w.people))])
   if (tab !== 'team' && key !== drawn) {
     // Coming from another tab is not the rows moving under the pointer
-    const isGuarded = tab === 'needs' || tab === 'prs' && drawnTab === 'prs'
+    const isGuarded = tab === 'needs' || tab === drawnTab && (tab === 'prs' || tab === 'worktrees')
     drawn = key; drawnTab = tab; const active = box.contains(document.activeElement) ? document.activeElement : null, held = active?.closest('[data-id]'), at = held ? -1 : [...box.children].indexOf(active)
     const caret = active?.tagName === 'INPUT' ? [active.selectionStart, active.selectionEnd] : null
     const tops = () => new Map([...box.querySelectorAll('.item[data-id]')].map(e => [e.dataset.id, e.offsetTop])), before = tops()
-    box.replaceChildren(...tab === 'today' ? todayRows() : tab === 'setup' ? setupRows() : tab === 'needs' ? needRows(list) : list.length ? tab === 'prs' ? prRows(list) : list.map(warningRow) : [el('p', 'empty', EMPTY[tab])])
+    box.replaceChildren(...tab === 'today' ? todayRows() : tab === 'setup' ? setupRows() : tab === 'worktrees' ? drawTreeRows() : tab === 'needs' ? needRows(list) : list.length ? tab === 'prs' ? prRows(list) : list.map(warningRow) : [el('p', 'empty', EMPTY[tab])])
     if (isGuarded && before.size && [...tops()].some(([id, y]) => before.get(id) !== y)) movedAt = performance.now()
     if (active && !held && active.dataset.role) box.querySelector(`[data-role="${active.dataset.role}"]`)?.focus()
     else if (at >= 0) box.children[at]?.focus()
@@ -238,10 +240,15 @@ function draw() {
   if (isToggled) reframe()
 }
 export const drawPanel = draw
-export function showTab(name) { if (name === 'today' && (tab !== 'today' || !report)) ask(); if (name === 'setup') askSetup(); tab = name; isOpen = true; closeCard(); draw() }
+export function showTab(name) {
+  if (name === 'today' && (tab !== 'today' || !report)) ask(); if (name === 'setup') askSetup()
+  // Read when the tab comes into view, not when it is already there
+  if (name === 'worktrees' && (tab !== name || $('#body').hidden || !hasTrees())) readTrees(false)
+  tab = name; isOpen = true; closeCard(); draw()
+}
 export function hidePanel() { isOpen = false; draw() }
 // Nothing typed, sent or summarized crosses between a demo and the real office
-export function resetPanel() { sent.clear(); drafts.clear(); report = setup = null; if (tab === 'today') ask(); if (tab === 'setup') askSetup() }
+export function resetPanel() { sent.clear(); drafts.clear(); resetTrees(); report = setup = null; if (tab === 'today') ask(); if (tab === 'setup') askSetup(); if (tab === 'worktrees' && !$('#body').hidden) readTrees(false) }
 export function takeReport(r) { report = r; draw() }
 export function takeSetup(r) { setup = r; draw() }
 $('#open-setup').onclick = () => showTab('setup')

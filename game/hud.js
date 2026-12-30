@@ -1,7 +1,7 @@
 // The text around the 3D view: name tags, the side card, the team list and the header.
 import * as THREE from 'three'
 import { fit, screenHeight } from './screen.js'
-import { $, set, office, workers, LABEL, ago, canChat, openChat, watched, send, sendOnce, sent, SAID, statusOf, isTaken, sayAsk, placeLine, isShellBusy, labelOf, toolName, doubtLine, unreadLabel, maybeLine, orderChildren, findShown } from './state.js'
+import { $, set, office, workers, LABEL, ago, canChat, openChat, watched, send, sendOnce, sent, SAID, statusOf, isTaken, sayAsk, placeLine, isShellBusy, labelOf, toolName, doubtLine, unreadLabel, maybeLine, orderChildren, findShown, sayCheckout } from './state.js'
 import { camera, renderer, frameAll, focusOn } from './view.js'
 
 // The side card gets its own drawing at the sharpness of the display, not a stretched copy of the small one
@@ -136,6 +136,9 @@ export function writeHeader(d) {
   drawTeam(d); drawAlerts()
   return { title, counts }
 }
+function drawCheckout(line, checkout, place) {
+  const text = sayCheckout(checkout, place); line.hidden = !text; set(line, text)
+}
 // Whoever needs you, then whoever is busy, then whoever is on a break
 const rank = p => p.status === 'waiting' || p.blocker?.kind === 'you' ? 0 : p.status === 'working' || p.status === 'thinking' || isShellBusy(p) ? 1 : 2
 // The team list: one group for each session when there are several, then whoever went home
@@ -143,19 +146,21 @@ function drawTeam(d) {
   const list = $('#list'), rowsById = new Map([...list.children].map(e => [e.dataset.id, e])), teams = new Map(), home = []
   const rowOf = id => {
     let li = rowsById.get(id); rowsById.delete(id)
-    if (!li) { li = document.createElement('button'); li.dataset.id = id; li.innerHTML = '<b></b><em></em><div></div><span></span><small></small>' }
+    if (!li) { li = document.createElement('button'); li.dataset.id = id; li.innerHTML = '<b></b><em></em><i></i><div></div><span></span><small></small>' }
     return li
   }
   for (const p of d.people) {
     const li = rowOf(p.id); li.onclick = () => show(p.id)
     const team = p.session || ''; if (!teams.has(team)) teams.set(team, []); teams.get(team).push([p, li])
-    li.disabled = false; li.dataset.status = p.status; set(li.children[0], p.name); set(li.children[1], [toolName(p), p.role, labelOf(p)].filter(Boolean).join(' · ')); set(li.children[2], p.task); set(li.children[3], says(p))
-    const proof = li.children[4]; proof.dataset.state = p.proof?.state || ''; set(proof, proofLine(p, d.now)); proof.hidden = !p.proof || p.proof.state === 'unknown'
+    const [name, role, where, task, step, proof] = li.children
+    li.disabled = false; li.dataset.status = p.status; set(name, p.name); set(role, [toolName(p), p.role, labelOf(p)].filter(Boolean).join(' · ')); drawCheckout(where, p.checkout); set(task, p.task); set(step, says(p))
+    proof.dataset.state = p.proof?.state || ''; set(proof, proofLine(p, d.now)); proof.hidden = !p.proof || p.proof.state === 'unknown'
   }
   for (const h of d.home || []) {
     const li = rowOf(h.id), isChat = canChat(h.agentId); li.onclick = () => isChat ? openChat(h.agentId) : show(h.id); li.disabled = false; home.push(li)
-    li.dataset.status = 'done'; set(li.children[0], h.name); set(li.children[1], `Went home · ${ago(d.now - h.at)} ago`); set(li.children[2], h.task); set(li.children[3], h.last)
-    const link = li.children[4]; link.dataset.state = 'chat'; set(link, isChat ? 'Open chat' : 'Show details'); link.hidden = false
+    const [name, role, where, task, step, link] = li.children
+    li.dataset.status = 'done'; set(name, h.name); set(role, `Went home · ${ago(d.now - h.at)} ago`); drawCheckout(where, h.checkout); set(task, h.task); set(step, h.last)
+    link.dataset.state = 'chat'; set(link, isChat ? 'Open chat' : 'Show details'); link.hidden = false
   }
   const want = [], urgency = rows => Math.min(...rows.map(([p]) => rank(p)))
   for (const [team, rows] of [...teams].sort((a, b) => urgency(a[1]) - urgency(b[1]))) {
@@ -234,6 +239,7 @@ export function closeCard() {
 function drawAway(p, data) {
   set($('#card h2'), p.name); set($('#card em'), 'Went home'); set($('#card .role'), placeLine(p.place)); set($('#card .task'), p.task); set($('#card .doing'), p.last); set($('#card .facts'), `went home ${ago(data.now - p.at)} ago`)
   for (const sel of ['.blocked', '.proof', '.context']) $('#card ' + sel).hidden = true
+  drawCheckout($('#card .branch'), p.checkout, p.place)
   drawReview(p, data.now); drawFiles({ id: p.id }); $('#card ol').replaceChildren()
 }
 export function detail() {
@@ -241,7 +247,7 @@ export function detail() {
   $('#card').classList.toggle('away', !!p.isAway)
   $('#card .chat').hidden = !canChat(p.agentId); $('#card .chat').onclick = () => openChat(p.agentId)
   if (p.isAway) { $('#card').dataset.status = 'done'; return drawAway(p, data) }
-  $('#card').dataset.status = p.status; set($('#card h2'), p.name); set($('#card em'), labelOf(p)); set($('#card .role'), [toolName(p), p.role, p.model.replace(/^claude-/, ''), placeLine(p.place)].filter(Boolean).join(' · ')); set($('#card .task'), p.task)
+  $('#card').dataset.status = p.status; set($('#card h2'), p.name); set($('#card em'), labelOf(p)); set($('#card .role'), [toolName(p), p.role, p.model.replace(/^claude-/, ''), placeLine(p.place)].filter(Boolean).join(' · ')); set($('#card .task'), p.task); drawCheckout($('#card .branch'), p.checkout, p.place)
   set($('#card .doing'), says(p)); set($('#card .facts'), [spent(p), p.busyMs && `${ago(p.busyMs)} working`, p.tool !== 'other' && `${p.tools} actions`, `here for ${ago(data.now - p.startedAt)}`, p.now && `this step ${ago(data.now - p.now.at)}`].filter(Boolean).join(' · '))
   const blocked = $('#card .blocked'); blocked.hidden = !p.blocker; if (p.blocker) set(blocked, /\d/.test(p.blocker.text) ? p.blocker.text : `${p.blocker.text} · ${since(data.now - p.blocker.since)}`)
   drawProof(p, data); drawReview(p, data.now); drawFiles(p)
