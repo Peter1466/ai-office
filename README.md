@@ -18,7 +18,7 @@ Every working agent is a person with a desk. Idle ones go home after 3 minutes a
 - **Where you left off:** the card of a chat shows what you asked last and what it answered, so you don't have to ask "where are we?" after a break. It is read from the chat's log and uses no tokens.
 - **List view:** the same people as plain rows, grouped by project, those who need you first. Find somebody by the name of one of the last 30 files they changed or by words of your last request. It works from the keyboard and with a screen reader, and draws no 3D. The office opens as this list by itself when 3D can't start.
 - **What it can't read:** a chat whose log is missing, fails or is in an unknown shape says so instead of disappearing, and old pull request details are marked. **Check setup** says what the office found on your computer and what to do about it.
-- **Was it checked?** Whether tests or a build ran after an agent's last edit. When the office can't tell, it says so. **Ask it to check** sends the agent a short message.
+- **Was it checked?** Whether tests or a build ran after an agent's last edit. When the office can't tell, it says why, for example that a pipe hid the result. **Ask it to check** sends the agent a short message.
 - **Branch:** the branch and worktree each agent works in, on its card and its row.
 - **Files:** what each agent changed. Edits made through shell commands can be missing.
 - **PRs:** the next step for each pull request your agents opened, its size, and which others change the same files. They stay after the chat closed: open ones for 14 days, merged ones for the rest of the day.

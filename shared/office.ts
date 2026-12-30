@@ -41,7 +41,11 @@ const need = z.object({
 });
 
 // Whether a check (test, build, lint) ran after the last edit; a fact from the log, never a judgement
-const proof = z.object({ state: z.enum(["passed", "failed", "stale", "none", "unknown"]), command: z.string(), checkedAt: z.number(), editedAt: z.number() });
+const proof = z.object({
+  state: z.enum(["passed", "failed", "stale", "none", "unknown"]), command: z.string(), checkedAt: z.number(), editedAt: z.number(),
+  // Why an unknown one can't be told, with the check's short name; the page owns the words
+  what: z.string().default(""), reason: z.enum(["", "pipe", "loop", "after", "script", "mixed", "tried", "empty", "folder", "background", "stopped", "write", "ci"]).default(""),
+});
 // What the review folder of a chat says about Codex's last review; the page owns the words
 const review = z.object({
   state: z.enum(["asked", "approved", "changes", "unclear", "skipped"]), round: z.number(), count: z.number().default(0),

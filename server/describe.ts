@@ -20,12 +20,12 @@ function describeCommand(command = '') {
 // Splits a script into its commands, keeping quoted text whole and handing each heredoc to the command reading it
 function commandsOf(script) {
   const commands = [], heredocs = []
-  let words = [], word = null, quote = '', isPiped = false, command = { stdin: '' }
+  let words = [], word = null, quote = '', isPiped = false, depth = 0, command = { stdin: '' }
   const add = c => { word = (word ?? '') + c }
   const endWord = () => { if (word !== null) words.push(word); word = null }
   const endCommand = (then = '') => {
     endWord()
-    if (words.length) commands.push(Object.assign(command, { words, from: isPiped ? commands.at(-1) : null, then }))
+    if (words.length) commands.push(Object.assign(command, { words, depth, from: isPiped ? commands.at(-1) : null, then }))
     else if (commands.length && then !== '\n') commands.at(-1).then += then
     isPiped = then === '|'; words = []; command = { stdin: '' }
   }
@@ -53,7 +53,8 @@ function commandsOf(script) {
     else if (';&|()`'.includes(c) && !(c === '(' && word?.endsWith('$'))) {
       const isDouble = next === c && (c === '&' || c === '|')
       endCommand(isDouble ? c + c : c); if (isDouble) i++
-    } else if (c === '(') { word = word.slice(0, -1) || null; endCommand() }
+      if (c === '(') depth++; else if (c === ')' && depth) depth--
+    } else if (c === '(') { word = word.slice(0, -1) || null; endCommand(); depth++ }
     else add(c)
   }
   endCommand()
@@ -79,11 +80,14 @@ const valueAfter = (args, short, long) => {
 
 // Words that only carry another command
 const RUNNERS = /^(!|\{|if|while|until|env|time|nice|sudo|command|exec|then|do|else|npx|bunx|timeout|nohup|\d+[smhd]?|-\S*|\w+=.*)$/
+// Their options that take the next word too
+const VALUED = { env: /^(-u|--unset)$/, timeout: /^(-s|--signal|-k|--kill-after)$/ }
 const LEADS = { uv: 'run', poetry: 'run', pipenv: 'run', bundle: 'exec', pnpm: 'exec', yarn: 'dlx' }
 function unwrap(words) {
-  let i = 0
+  let i = 0, runner = ''
   while (i < words.length) {
-    if (RUNNERS.test(words[i])) i++
+    if (VALUED[runner]?.test(words[i])) i += 2
+    else if (RUNNERS.test(words[i])) { if (Object.hasOwn(VALUED, words[i])) runner = words[i]; i++ }
     else if (LEADS[words[i]] && LEADS[words[i]] === words[i + 1]) i += 2
     else if (/^python3?$/.test(base(words[i])) && words[i + 1] === '-m') i += 2
     else break
@@ -100,16 +104,18 @@ const TOOLS = {
   pytest: () => true, unittest: () => true, mypy: () => true, pyright: () => true, ruff: a => has(a, 'check'), flake8: () => true, pylint: () => true, tox: () => true, nox: () => true,
   cargo: a => has(a, 'test', 'build', 'check', 'clippy', 'nextest'), rspec: () => true, rake: a => has(a, 'test', 'spec'), phpunit: () => true, phpstan: () => true, psalm: () => true,
   composer: a => has(a, 'test'), mvn: a => a.some(x => /^(test|verify|compile|package)$/.test(x)), gradle: a => a.some(x => /(^|:)(test|build|check|lint)$/.test(x)),
+  sbt: a => a.some(x => /(^|[/:\s])(test|testOnly|testQuick|compile)(\s|$)/.test(x)),
   gradlew: a => TOOLS.gradle(a), dotnet: a => has(a, 'test', 'build'), swift: a => has(a, 'test', 'build'), xcodebuild: a => a.some(x => x === 'test' || x === 'build'),
   deno: a => has(a, 'test', 'check', 'lint'), flutter: a => has(a, 'test', 'analyze'), dart: a => has(a, 'test', 'analyze'), mix: a => has(a, 'test', 'compile'),
   ctest: () => true, cmake: a => a.includes('--build'), terraform: a => has(a, 'validate'), shellcheck: () => true,
   make: a => a.some(x => SCRIPT.test(x)), just: a => a.some(x => SCRIPT.test(x)),
 }
-function packageScript(args) {
+function packageScript(name, args) {
   let i = 0
   while (args[i]?.startsWith('-')) i += /^(--filter|--prefix|--workspace|--cwd|-F|-C|-w)$/.test(args[i]) ? 2 : 1
   const at = /^(run|run-script)$/.test(args[i] || '') ? i + 1 : i
-  return SCRIPT.test(args[at] || '') || (at === i && !!TOOLS[args[i]]?.(args.slice(i + 1)))
+  // "npm ci" installs, "yarn ci" runs a script
+  return (SCRIPT.test(args[at] || '') && !(at === i && args[at] === 'ci' && name !== 'yarn')) || (at === i && !!TOOLS[args[i]]?.(args.slice(i + 1)))
 }
 // Asking a tool about itself, or only listing what it would do, checks nothing
 const ONLY_TELLS = /^--?(help|version|list|list-tests|listTests|dry-run|collect-only|showConfig|init)(=.*)?$/
@@ -124,7 +130,7 @@ export function isCheck(words, extra = []) {
   const script = /^(node|python3?|bash|sh|zsh|ruby|php)$/.test(name) ? args.find(a => !a.startsWith('-')) || '' : head
   const line = [head, ...args].join(' ')
   if (extra.some(e => e && (line === e || line.startsWith(e + ' ') || script.endsWith(e)))) return true
-  return /^(npm|pnpm|yarn|bun)$/.test(name) ? packageScript(args) : !!TOOLS[name]?.(args)
+  return /^(npm|pnpm|yarn|bun)$/.test(name) ? packageScript(name, args) : !!TOOLS[name]?.(args)
 }
 
 export const SOURCE = /\.(go|ts|tsx|js|jsx|mjs|cjs|py|rs|java|kt|scala|cs|rb|php|sql|c|h|cc|cpp|swift|proto|sh|vue|svelte|css|scss)$/
@@ -211,7 +217,12 @@ function canWrite(command) {
   return true
 }
 // Follows "cd" and assignments: null is the chat's own folder, empty is a folder the script does not spell out
-function followFolder(words, at) {
+function followFolder(command, at) {
+  const { words, depth } = command
+  // A "cd" in brackets ends with them
+  for (; at.closing && at.outer.length; at.closing--) at.folder = at.outer.pop()
+  while (at.outer.length < depth) at.outer.push(at.folder)
+  at.closing = countClosed(command)
   for (const w of words) {
     const eq = /^(\w+)=(.+)$/s.exec(w)
     if (eq) at.vars[eq[1]] = at.expand(eq[2])
@@ -220,7 +231,7 @@ function followFolder(words, at) {
 }
 function startFolder() {
   const vars = {}
-  return { folder: null, vars, expand: w => w.replace(/\$\{?(\w+)\}?/g, (all, name) => vars[name] ?? all) }
+  return { folder: null, outer: [], closing: 0, vars, expand: w => w.replace(/\$\{?(\w+)\}?/g, (all, name) => vars[name] ?? all) }
 }
 const SECRET_NAME = /pass|pwd|token|secret|key|auth|credential|dsn/i
 // What a quoted word may still hide once its quotes are gone
@@ -236,29 +247,102 @@ function showCheck(words) {
   if (shown.some(w => /\s/.test(w) && UNSURE.test(w))) return words.slice(0, /^[\w:.-]+$/.test(words[1] || '') ? 2 : 1).join(' ')
   return shown.map(w => /\s/.test(w) ? `"${w.replace(/"/g, '\\"')}"` : w).join(' ')
 }
+// The name of a check in a sentence: the program and what it was told to do
+function nameCheck(words) {
+  const [head, ...args] = showCheck(words).split(' '), script = /^(node|python3?|bash|sh|zsh|ruby|php)$/.test(base(head)) && !args.includes('--test') && args.find(a => !a.startsWith('-'))
+  if (script) return base(script)
+  const isWord = a => /^[a-z][\w:-]*$/i.test(a || ''), count = args[0] === '--test' ? 1 : !isWord(args[0]) ? 0 : args[0] === 'run' && isWord(args[1]) ? 2 : 1
+  return [base(head), ...args.slice(0, count)].join(' ')
+}
 const findChecks = (commands, extra) => commands.map((c, i) => (isCheck(c.words, extra) ? i : -1)).filter(i => i >= 0)
+
+// The commands of a script; one that ends in "bash -c '...'" is read as what is inside
+function unfoldShell(script) {
+  const commands = commandsOf(script), last = commands.at(-1), [head = '', ...args] = last ? unwrap(last.words) : []
+  const at = args.findIndex(a => /^-[a-z]*c$/.test(a)), options = args.slice(0, at)
+  if (!/^(bash|sh|zsh)$/.test(base(head)) || at < 0 || !options.every((a, i) => /^[-+]/.test(a) || /^[-+]\w*o$/.test(options[i - 1]))) return commands
+  if (last.words.includes('!') || isAfterOr(commands, commands.length - 1)) return commands
+  const inner = commandsOf(args[at + 1] || '')
+  if (!inner.length) return commands
+  inner.at(-1).then += last.then
+  // The inner shell starts with settings of its own
+  const sets = { words: ['set', options.some((a, i) => a === 'pipefail' && /^-\w*o$/.test(options[i - 1])) ? '-o' : '+o', 'pipefail'], stdin: '', depth: last.depth, from: null, then: '&&' }
+  return [...commands.slice(0, -1), sets, ...inner.map(c => ({ ...c, depth: c.depth + last.depth }))]
+}
+// The brackets a command ends, without a pair of its own or a pattern of "case"
+function countClosed({ then, depth }) {
+  let opened = 0, closed = 0
+  for (const c of then) if (c === '(') opened++; else if (c === ')') { if (opened) opened--; else closed++ }
+  return Math.min(closed, depth)
+}
+const isAfterOr = (commands, i) => /^\)*\|\|/.test(commands[i - 1]?.then || '')
+// Which commands run with "set -o pipefail" on, where a pipe no longer hides a failure
+function findPipefail(commands) {
+  let isOn = false, since = 0
+  return commands.map((command, i) => {
+    const { words, depth } = command
+    const at = words[0] === 'set' ? words.indexOf('pipefail') : -1
+    if (at > 0 && /^[-+]\w*o$/.test(words[at - 1])) { isOn = words[at - 1][0] === '-' && !isAfterOr(commands, i); since = depth }
+    const was = isOn
+    // One set in brackets ends with them
+    if (depth - countClosed(command) < since) isOn = false
+    return was
+  })
+}
+const CLOSERS = { if: 'fi', for: 'done', while: 'done', until: 'done', case: 'esac' }
+// Which commands may not have run, or run more than once, or whose answer is turned around
+function findConditional(commands) {
+  const open = []
+  return commands.map(({ words, depth, then }, i) => {
+    const isElse = isAfterOr(commands, i), hasOpened = (commands[i - 1]?.then || '').includes('(')
+    while (open.length && depth < open.at(-1).depth) open.pop()
+    if (open.at(-1)?.end === words[0]) open.pop()
+    if (isElse && hasOpened) open.push({ depth })
+    for (const w of words) {
+      if (CLOSERS[w]) open.push({ end: CLOSERS[w], depth })
+      else if (w === '{') { if (isElse) open.push({ end: '}', depth }) } else if (!/^(do|then|else|!)$/.test(w)) break
+    }
+    // "! (" stands alone, before what it turns around
+    if (words.at(-1) === '!' && then.startsWith('(')) open.push({ depth: depth + 1 })
+    return open.length > 0 || (isElse && !hasOpened) || words.includes('!')
+  })
+}
+// A script that may stop early with success never got to its check
+function canStopEarly({ words }, i, commands) {
+  const [head, code = '$?'] = unwrap(words)
+  // After "||" the last status is a failure
+  return head === 'exit' && !/^[1-9]/.test(code) && !(code === '$?' && isAfterOr(commands, i))
+}
+const isCiLook = ([head, ...args]) => base(head) === 'gh' && /^(pr checks|run (view|watch|list))\b|^pr view .*statusCheckRollup/.test(args.join(' '))
 
 // What a script may write, and whether any of it comes after its last check
 export function readWrites(script = '', extra = [], wanted = SOURCE) {
-  const commands = commandsOf(script), last = findChecks(commands, extra).at(-1) ?? -1, at = startFolder(), writes = []
+  const commands = unfoldShell(script), last = findChecks(commands, extra).at(-1) ?? -1, at = startFolder(), writes = []
   commands.forEach((command, i) => {
-    followFolder(command.words, at)
+    followFolder(command, at)
     const [head = '', flag, dir] = unwrap(command.words), folder = base(head) === 'git' && flag === '-C' ? at.expand(dir || '') : at.folder
     for (const file of listWrites(command, wanted)) writes.push({ folder, file: at.expand(file), isAfter: i > last })
   })
-  return { writes, hasCheck: last >= 0, canWriteAfter: last >= 0 && commands.slice(last + 1).some(canWrite) }
+  return { writes, isCiLook: commands.some(c => isCiLook(unwrap(c.words))), hasCheck: last >= 0, canWriteAfter: last >= 0 && commands.slice(last + 1).some(canWrite) }
 }
 
 // The last check a script runs, and what its exit status can be trusted to say about it
 export function checkOf(script = '', extra = []) {
-  const commands = commandsOf(script)
+  const commands = unfoldShell(script)
   const found = findChecks(commands, extra)
   if (!found.length) return null
-  const isPipefail = /\bset\s+-[a-z]*o\s+pipefail\b/.test(script), isLooping = commands.some(c => /^(for|while|until|if|!)$/.test(c.words[0]))
-  const carries = then => then === '&&' || (isPipefail && then === '|')
+  const hasPipefail = findPipefail(commands), isConditional = findConditional(commands), before = commands.slice(0, found[0])
+  const isLooping = found.some(i => isConditional[i]) || before.some(canStopEarly)
   const last = commands.length - 1, isEnd = then => /^[;\n)}]*$/.test(then)
+  const carries = (c, i) => (i === last ? isEnd(c.then) : c.then === '&&' || (hasPipefail[i] && c.then === '|'))
+  const hidingAt = commands.findIndex((c, i) => i >= found[0] && !carries(c, i)), hiding = commands[hidingAt]?.then || ''
+  // These two never fail on their own, so a failure through them is the check's
+  const isPassedOn = commands.slice(found.at(-1)).every((c, i) => carries(c, found.at(-1) + i) && c.then !== '&&' && (!i || (/^(tail|cat)$/.test(base(c.words[0])) && before.every(b => /^(cd|set|unset|export|\w+=.*)$/.test(b.words[0])))))
+  // A sentence names one culprit only when it is surely that one
+  const isHiddenHere = found.includes(hidingAt) && !/\$\?|pipestatus|\bexit\b/i.test(script)
+  const hiddenBy = isHiddenHere && /(^|[^|])\|([^|]|$)/.test(hiding) ? 'pipe' : isLooping ? 'loop' : hidingAt < 0 ? '' : hiding === '&' && hidingAt === last ? 'background' : isHiddenHere && /^(;|\n|\|\|)/.test(hiding) ? 'after' : 'script'
   const at = startFolder()
-  for (const { words } of commands.slice(0, found.at(-1))) followFolder(words, at)
+  for (const command of commands.slice(0, found.at(-1) + 1)) followFolder(command, at)
   // Any of them may be the one that failed, so all are named
   const run = found.map(i => unwrap(commands[i].words))
   const label = [...new Set(run.map(showCheck))].join(', ')
@@ -270,9 +354,12 @@ export function checkOf(script = '', extra = []) {
     isTried: commands.some(c => listWrites(c).length),
     command: clip(mask(label), 80),
     // Success of the whole script means every check in it succeeded
-    isPassShown: !isLooping && commands.slice(found[0]).every((c, i, all) => (i === all.length - 1 ? isEnd(c.then) : carries(c.then))),
+    isPassShown: !isLooping && hidingAt < 0,
     // Failure of the whole script means a check failed: the script ends on one
-    isFailShown: !isLooping && found.at(-1) === last && isEnd(commands[last].then),
+    isFailShown: !isLooping && isPassedOn,
+    what: clip(mask([...new Set(run.filter((_, i) => !isHiddenHere || found[i] <= hidingAt).map(nameCheck))].join(', ')), 40),
+    // What keeps the exit status from being the check's
+    hiddenBy,
   }
 }
 
@@ -281,7 +368,7 @@ const FAILURES = [
   /\berror TS\d+\b/, /^✖ [1-9]\d* problems?/m, /^BUILD FAIL(ED|URE)/m, /^npm (ERR!|error) /m, /^make(\[\d+\])?: \*\*\*/m, /^FAILED /m,
   /^error(\[E\d+\])?: (could not compile|aborting)/m, /^\S+\.go:\d+:\d+: /m,
 ]
-const RAN_NOTHING = /\[no tests to run\]|\bno tests? (found|ran|collected)\b|^(# |ℹ )tests 0$/im
+const RAN_NOTHING = /\[no tests to run\]|\bno tests? (found|ran|collected)\b|\bNo tests (to run for|were executed)\b|^(# |ℹ )tests 0$/im
 export const hasFailure = output => FAILURES.some(re => re.test(output))
 export const ranNothing = output => RAN_NOTHING.test(output)
 

@@ -73,6 +73,7 @@ export function takeShellEdits(tally, block, outcome, at) {
   tally.scripts.delete(id)
   // A call that was refused never ran, so it wrote nothing
   if (block.is_error && !outcome?.interrupted && !/^Exit code \d/.test(resultText(block.content))) return
+  if (script?.isCiLook) tally.ciAt = script.startedAt
   const files = Array.isArray(diff?.files) ? diff.files.map(f => f?.filePath).filter(f => typeof f === 'string').map(tidy) : []
   // Strictly later than the script's own check, even when both rows share a millisecond
   const ended = Math.max(at, (script?.startedAt ?? 0) + 1)
@@ -97,38 +98,48 @@ export function startScript(tally, id, command, at, folderOfRow) {
 }
 
 // The latest answer per folder and command; an unreadable one is remembered apart, so it is not mistaken for no check at all
-function record(tally, check, result, at) {
-  const { command, id, startedAt, folder } = check, key = `${folder}\n${id}`
+function record(tally, check, result, at, reason = '') {
+  const { command, what, id, startedAt, folder } = check, key = `${folder}\n${id}`
   // A folder the script does not spell out could be any repository
   const map = result && folder !== '' ? tally.checks : tally.unsure
   map.delete(key)
-  map.set(key, map === tally.checks ? { command, id, startedAt, folder, at, result } : { startedAt, folder, id })
+  map.set(key, map === tally.checks ? { command, what, id, startedAt, folder, at, result } : { command, what, startedAt, folder, id, reason: result ? 'folder' : reason })
   if (map.size > CHECKS_KEPT) map.delete(map.keys().next().value)
 }
+const IN_BACKGROUND = /^Command (running in |was [\w ]{0,40})background\b/
+// "timeout" ended it, which is no answer
+const isTimeout = output => /^Exit code 124\b/.test(output)
 // A result the log does not show for sure is left out, so it can never read as passed
 function judge(check, isError, output, outcome) {
   if (outcome?.interrupted || (isError && !/^Exit code \d/.test(output))) return undefined
   // A visible exit status of zero is the answer, whatever words the output holds
   if (!isError && check.isPassShown) return ranNothing(output) ? null : 'passed'
-  if (hasFailure(output) || (isError && check.isFailShown)) return check.isTried ? null : 'failed'
+  if (hasFailure(output) || (isError && check.isFailShown && !isTimeout(output))) return check.isTried ? null : 'failed'
   return null
+}
+// Why the result of a check can't be told
+function explain(check, isError, output) {
+  if (check.isTried && (hasFailure(output) || (isError && check.isFailShown))) return 'tried'
+  return check.hiddenBy || (isTimeout(output) ? 'stopped' : isError ? 'mixed' : 'empty')
 }
 // Takes a tool result, or the text of a background task's notification
 export function settle(tally, block, at, outcome) {
   if (typeof block === 'string') {
     const id = /<tool-use-id>([\w-]+)<\/tool-use-id>/.exec(block)?.[1], check = tally.checking.get(id)
     if (!check) return
-    const status = /<status>(\w+)<\/status>/.exec(block)?.[1]
-    record(tally, check, status === 'completed' && check.isPassShown ? 'passed' : status === 'failed' && check.isFailShown ? 'failed' : null, at)
+    const isStopped = /\bexit code 124\b/.test(block), status = isStopped ? 'stopped' : /<status>(\w+)<\/status>/.exec(block)?.[1]
+    record(tally, check, status === 'completed' && check.isPassShown ? 'passed' : status === 'failed' && check.isFailShown ? 'failed' : null, at, check.hiddenBy || (status === 'failed' ? 'mixed' : 'stopped'))
     tally.checking.delete(id)
     return
   }
   const id = block.tool_use_id, check = tally.checking.get(id)
-  // Sent to the background: the answer comes later
-  if (!check || outcome?.backgroundTaskId) return
+  if (!check) return
+  const output = resultText(block.content)
+  // Sent to the background: the answer comes later. Some rows say so only in words
+  if (outcome?.backgroundTaskId || IN_BACKGROUND.test(output)) return record(tally, check, null, at, 'background')
   // A call that was refused or stopped checked nothing, not even unreadably
-  const result = judge(check, block.is_error, resultText(block.content), outcome)
-  if (result !== undefined) record(tally, check, result, at)
+  const result = judge(check, block.is_error, output, outcome)
+  if (result !== undefined) record(tally, check, result, at, explain(check, block.is_error, output))
   tally.checking.delete(id)
 }
 
@@ -175,17 +186,21 @@ export function proofOf(tally, team = []) {
   if (!edit) return null
   const covering = map => [...map.values()].filter(c => isCovering(c.folder, edit))
   const all = listLatest([...covering(tally.checks), ...team.flatMap(t => covering(t.checks).filter(c => c.result === 'passed'))])
-  const unsure = [...tally.unsure.values()].filter(c => c.startedAt >= edit.at && (c.folder === '' || isCovering(c.folder, edit)))
+  const listUnsure = t => [...t.unsure.values()].filter(c => c.startedAt >= edit.at && (c.folder === '' || isCovering(c.folder, edit)))
+  const unsure = listUnsure(tally)
   const isRunAgain = c => unsure.some(u => u.id === c.id && u.folder === c.folder && u.startedAt > c.startedAt)
   const since = all.filter(c => c.startedAt >= edit.at), failures = since.filter(c => c.result === 'failed')
   // One check that failed is not undone by another, or a narrower one, that passed
   const failed = failures.find(c => !isRunAgain(c))
   // Something checked since the edit but its end cannot be read: say nothing rather than guess
-  const unknown = { state: 'unknown', command: '', checkedAt: 0, editedAt: edit.at }
-  if (!failed && (failures.length || (!since.length && unsure.length))) return unknown
+  const sayUnknown = ({ command, what }, reason) => ({ state: 'unknown', command, what, reason, checkedAt: 0, editedAt: edit.at })
+  const newest = list => list.reduce((a, b) => (b.startedAt > a.startedAt ? b : a))
+  if (!failed && (failures.length || (!since.length && unsure.length))) return sayUnknown(newest(unsure), newest(unsure).reason)
   const check = failed || since[0] || all[0]
-  if (!check) return { state: 'none', command: '', checkedAt: 0, editedAt: edit.at }
+  const theirs = check ? [] : team.flatMap(listUnsure)
+  if (theirs.length) return sayUnknown(newest(theirs), newest(theirs).reason)
+  if (!check) return { state: 'none', command: '', what: '', reason: tally.ciAt >= edit.at ? 'ci' : '', checkedAt: 0, editedAt: edit.at }
   const state = check.startedAt < edit.at ? 'stale' : check.result
-  if (state !== 'stale' && hasUnseenWrite(tally, since[0])) return unknown
-  return { state, command: check.command, checkedAt: check.at, editedAt: edit.at }
+  if (state !== 'stale' && hasUnseenWrite(tally, since[0])) return sayUnknown(since[0], 'write')
+  return { state, command: check.command, what: check.what, reason: '', checkedAt: check.at, editedAt: edit.at }
 }

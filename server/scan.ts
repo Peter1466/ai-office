@@ -25,7 +25,7 @@ export const newTally = () => ({
   offset: 0, ino: 0, rest: Buffer.alloc(0), isRead: false, asked: new Map(), found: new Map(),
   ids: new Map(), tokens: { input: 0, cached: 0, output: 0 }, busy: 0, mark: 0,
   asking: new Set(), writing: new Map(), writes: new Map(), risky: new Map(), prod: [],
-  files: new Map(), edit: null, checking: new Map(), checks: new Map(), unsure: new Map(), scripts: new Map(), blind: new Map(), monitors: new Map(), background: new Map(), context: { used: 0, compactions: 0 },
+  files: new Map(), edit: null, checking: new Map(), checks: new Map(), unsure: new Map(), scripts: new Map(), blind: new Map(), ciAt: 0, monitors: new Map(), background: new Map(), context: { used: 0, compactions: 0 },
   calls: new Map(), reply: { at: 0, cacheTime: 0 }, lead: '',
 })
 const MAPS = ['asked', 'found', 'ids', 'writing', 'writes', 'risky', 'files', 'checking', 'checks', 'unsure', 'scripts', 'blind', 'monitors', 'background', 'calls']
@@ -138,9 +138,9 @@ const readKeptChat = (chat, now) => ({ seenAt: Number(chat?.seenAt) || now, isSh
 function restore() {
   try {
     const kept = JSON.parse(fs.readFileSync(CACHE, 'utf8'))
-    if (kept.version !== 8 && kept.version !== 9) return
+    if (![8, 9, 10].includes(kept.version)) return
     // Logs counted by an earlier version are read again
-    if (kept.version === 9) for (const [file, v] of kept.scans) tallies.set(file, { ...newTally(), ...v, ...Object.fromEntries(MAPS.map(k => [k, new Map(v[k])])), asking: new Set(v.asking) })
+    if (kept.version === 10) for (const [file, v] of kept.scans) tallies.set(file, { ...newTally(), ...v, ...Object.fromEntries(MAPS.map(k => [k, new Map(v[k])])), asking: new Set(v.asking) })
     for (const [id, urls, chat] of kept.opened) opened.set(id, { urls: new Map(urls), chat: readKeptChat(chat, Date.now()), isBusy: false, isRead: false, at: 0 })
     // Written again without what an earlier version kept of a chat
     if (kept.opened.some(([, , chat]) => Object.keys(chat || {}).join() !== CHAT_FIELDS)) save()
@@ -152,7 +152,7 @@ export function save() {
   saving ||= setTimeout(() => {
     saving = null
     const kept = {
-      version: 9,
+      version: 10,
       // A half read line is read again next time, so the offset stops before it
       scans: [...tallies].map(([file, { rest, ...v }]) => [file, { ...v, offset: v.offset - rest.length, ...Object.fromEntries(MAPS.map(k => [k, [...v[k]]])), asking: [...v.asking] }]),
       opened: [...opened].filter(([, v]) => v.urls.size).map(([id, v]) => [id, [...v.urls], v.chat]),

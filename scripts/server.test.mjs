@@ -967,6 +967,8 @@ test('files are listed from edits and from shell changes that can be put down to
 const proofOf = async (...rows) => (await leadOf(makeSession([asked('Start'), ...rows.flat()]))).proof
 // Most cases only care that nothing is claimed, so "unknown" reads as nothing here
 const stateOf = async (...rows) => { const s = (await proofOf(...rows))?.state; return !s || s === 'unknown' ? null : s }
+// The state, why, and the check's short name, as the page gets them
+const whyOf = async (...rows) => { const p = await proofOf(...rows); return [p.state, p.reason, p.what].filter(Boolean).join(' ') }
 const EDIT = () => edited('e' + Math.random(), '/tmp/demo/a.go', 20)
 const check = (command, out, extra, minutes = 10) => ran('c' + Math.random(), command, minutes, out, extra)
 
@@ -1004,12 +1006,17 @@ test('a hidden exit status is never read as passed', async () => {
 
 test('a background check counts when its result arrives', async () => {
   const start = [called('bg1', 'Bash', { command: 'make test', run_in_background: true }, 10), done('bg1', 'Command running in background with ID: b1', { tur: { backgroundTaskId: 'b1' } }, 10)]
-  assert.equal(await stateOf(EDIT(), start), 'none')
+  assert.equal(await whyOf(EDIT(), start), 'unknown background make test')
   assert.equal(await stateOf(EDIT(), start, notified('bg1', 'completed', 0, 8)), 'passed')
   assert.equal(await stateOf(EDIT(), start, notified('bg1', 'failed', 1, 8)), 'failed')
   assert.equal(await stateOf(EDIT(), start, edited('d5', '/tmp/demo/b.go', 9), notified('bg1', 'completed', 0, 8)), 'stale')
+  const unmarked = [start[0], { ...start[1], toolUseResult: undefined }], moved = [start[0], done('bg1', 'Command was moved to the background (ID: b1) so you can go on', {}, 10)]
+  for (const rows of [unmarked, moved]) assert.equal(await whyOf(EDIT(), rows), 'unknown background make test')
+  assert.equal(await stateOf(EDIT(), unmarked, notified('bg1', 'completed', 0, 8)), 'passed')
   const typed = { ...notified('bg1', 'completed', 0, 8), origin: { kind: 'human' } }
-  assert.equal(await stateOf(EDIT(), start, typed), 'none')
+  assert.equal(await whyOf(EDIT(), start, typed), 'unknown background make test')
+  assert.equal(await whyOf(EDIT(), start, notified('bg1', 'killed', 137, 8)), 'unknown stopped make test')
+  assert.equal(await whyOf(EDIT(), start, notified('bg1', 'failed', 124, 8)), 'unknown stopped make test')
 })
 
 test('a passing check by a teammate after the last edit proves the lead\'s work, and a failing one does not count', async () => {
@@ -1020,6 +1027,101 @@ test('a passing check by a teammate after the last edit proves the lead\'s work,
   assert.equal(await run('ok', undefined, 10), 'passed')
   assert.equal(await run('Exit code 1\nFAIL', { isError: true }, 10), 'none')
   assert.equal(await run('ok', undefined, 30), 'stale')
+})
+
+test('a check that cannot be told says why, with its short name', async () => {
+  for (const [command, why, out, extra] of [
+    ['go test ./... | tail -5', 'pipe go test'], ['go test ./... 2>&1 | grep -E "ok|FAIL"', 'pipe go test'], ['npm run lint | head', 'pipe npm run lint'],
+    ['go test ./...; echo exit=$?', 'script go test', 'exit=0'], ['go test ./... | tail -5; exit ${PIPESTATUS[0]}', 'script go test'], ['go test ./...; echo done', 'after go test'], ['go test ./... || true', 'after go test'], ['go test ./... &', 'background go test'],
+    ['for i in 1 2; do go test ./...; done', 'loop go test'], ['for i in 1 2; do go test ./... | tail -1; done', 'pipe go test'], ['test -f nothing || go test ./...', 'loop go test'], ['test -f nothing || (cd /tmp/demo && go test ./...)', 'loop go test'],
+    ['if test -f a.go; then cd /tmp/demo; go test ./...; fi', 'loop go test'], ['test -f a.go && exit 0; go test ./...', 'loop go test'],
+    ['go test $(go list ./... | grep -v slow)', 'script go test'], ['go vet ./...\ngo test ./...', 'after go vet'], ['go test ./... && git push 2>&1 | tail -3', 'script go test'],
+    ['go test ./... > /tmp/log & wait $!', 'script go test'], ['timeout 60 go test ./...', 'stopped go test', 'Exit code 124', { isError: true }],
+    ['go vet ./... && go test ./... | tail -1', 'pipe go vet, go test'], ['node --test x.mjs | tail -1', 'pipe node --test'],
+    ['go test ./... && git push', 'mixed go test', 'Exit code 1\nrejected', { isError: true }],
+    ["sed -i '' s/a/b/ a.go && go test ./...", 'tried go test', 'Exit code 1\nFAIL demo', { isError: true }],
+    ['go test -run Nope ./...', 'empty go test', 'ok  demo 0.1s [no tests to run]'],
+    ['cd $ELSEWHERE && go test ./...', 'folder go test'],
+  ]) assert.equal(await whyOf(EDIT(), check(command, out, extra)), 'unknown ' + why, command)
+  assert.equal(await whyOf(WORK(), inWork(check('go test ./...')), shell('w1', 'python3 fix.py > b.go', undefined, 5)), 'unknown write go test')
+  assert.equal(await whyOf(EDIT(), fail('go test ./...', 10), check('go test ./...; echo done', 'ok', {}, 5)), 'unknown after go test')
+})
+
+test('a wrapper around a check is read through, and its result still counts', async () => {
+  for (const command of ['env -u GOROOT go test ./...', 'env -u A -u B C=1 go test ./...', 'env --unset A go test ./...', 'env A=1 go test ./...', 'timeout -k 5 -s KILL 60 go test ./...', "bash -c 'go test ./...'", "cd /tmp/demo && bash -lc 'go vet ./... && go test ./...'"]) {
+    assert.equal(await stateOf(EDIT(), check(command)), 'passed', command)
+    assert.equal(await stateOf(EDIT(), check(command, 'Exit code 1\nno', { isError: true })), 'failed', command)
+    if (!command.includes("'")) assert.equal(await whyOf(EDIT(), check(command + ' | tail -3')), 'unknown pipe go test', command)
+  }
+  assert.equal(await stateOf(EDIT(), check('env -u go test ./...')), 'none')
+  assert.equal(await stateOf(EDIT(), check("bash run.sh -c 'go test ./...'")), 'none')
+  assert.equal(await whyOf(EDIT(), check("bash -c 'go test ./... | tail -3'")), 'unknown pipe go test')
+  assert.equal(await whyOf(EDIT(), check("bash -c 'go test ./...'; echo done")), 'none')
+})
+
+test('a pipe shows the result only where pipefail is on', async () => {
+  for (const command of ['set -o pipefail; go test ./... | tail -5', 'set -euo pipefail\ngo test ./... | grep ok | head -3', 'cd /tmp/demo && set -o pipefail && go test ./... | tee /tmp/log', "bash -o pipefail -c 'go test ./... | tail -5'", "bash -eo pipefail -c 'go test ./... | tail -5'", 'set -euo pipefail\nNOW=$(date)\ngo test ./... | tail -5',
+    'set -o pipefail\nlog() { echo hi; }\nlog start\ngo test ./... | tail -5', 'set -o pipefail\nARGS=()\ngo test ./... | tail -5', 'set -o pipefail\ncase $X in a) echo a;; esac\ngo test ./... | tail -5', '(set -o pipefail; log() { echo hi; }; go test ./... | tail -5)']) {
+    assert.equal(await stateOf(EDIT(), check(command)), 'passed', command)
+  }
+  for (const command of ['go test ./... | tail -5; set -o pipefail', 'set -o pipefail; set +o pipefail; go test ./... | tail -5', '(set -o pipefail); go test ./... | tail -5', '(set -o pipefail) && (go test ./... | tail -5)', 'echo "set -o pipefail"; go test ./... | tail -5',
+    'true || set -o pipefail; go test ./... | tail -5', "set -o pipefail; bash -c 'go test ./... | tail -5'"]) {
+    assert.equal(await whyOf(EDIT(), check(command)), 'unknown pipe go test', command)
+  }
+  assert.equal(await whyOf(EDIT(), check('set -o pipefail; go test ./... | tail -5; echo done')), 'unknown script go test')
+  const failing = command => whyOf(EDIT(), check(command, 'Exit code 1\nquiet', { isError: true }))
+  assert.equal(await failing('set -o pipefail; go test ./... | tail -5'), 'failed go test')
+  // The step before it may be the one that failed
+  assert.equal(await failing('set -euo pipefail\ngit fetch origin\ngo test ./... | tail -5'), 'unknown mixed go test')
+  // grep fails by itself when it finds nothing
+  assert.equal(await failing('set -o pipefail; go test ./... | grep nothing'), 'unknown mixed go test')
+})
+
+test('a loop or condition that ended before the check hides nothing', async () => {
+  for (const command of ['until curl -s localhost:3000; do sleep 1; done; npx playwright test', 'if [ -d web ]; then cd web; fi; npm test', 'cd /tmp/demo || { echo gone; exit 1; }; npm test', 'cd /tmp/demo || exit; npm test', 'cd /tmp/demo || exit $?; npm test', '! grep -q TODO a.go && npm test']) {
+    assert.equal(await stateOf(EDIT(), check(command)), 'passed', command)
+    if (!command.startsWith('!')) assert.equal(await stateOf(EDIT(), check(command, 'Exit code 1\nno', { isError: true })), 'failed', command)
+  }
+})
+
+test('a check in brackets, after "||" or inside "bash -c" passes only when it surely ran', async () => {
+  for (const command of ["test -f ok || bash -c 'go test ./...'", "! bash -c 'go test ./...'"]) assert.notEqual(await stateOf(EDIT(), check(command)), 'passed', command)
+  for (const command of ['! (go test ./...)', "(test -f ok) || bash -c 'go test ./...'", "test -f ok || (cd /tmp/demo && bash -c 'go test ./...')", '(test -f ok) || go test ./...', 'test -n $(which jq) || go test ./...', "! (bash -c 'go test ./...')"]) assert.notEqual(await stateOf(EDIT(), check(command)), 'passed', command)
+  assert.equal(await stateOf(EDIT(), check("go vet ./... && bash -c 'go test ./...'")), 'passed')
+})
+
+test('installing packages is no check', async () => {
+  assert.equal(await stateOf(EDIT(), check('npm ci')), 'none')
+  for (const command of ['npm run ci', 'yarn ci']) assert.equal(await stateOf(EDIT(), check(command)), 'passed', command)
+})
+
+test('sbt is a check, and one that ran no tests did not pass', async () => {
+  for (const command of ['sbt test', 'sbt -batch "jobs/testOnly com.demo.SumTest"', 'sbt compile']) {
+    assert.equal(await stateOf(EDIT(), check(command)), 'passed', command)
+    assert.equal(await stateOf(EDIT(), check(command, 'Exit code 1\n[error] no', { isError: true })), 'failed', command)
+  }
+  assert.equal(await whyOf(EDIT(), check('sbt "testOnly Nope"', '[info] No tests to run for Test / testOnly')), 'unknown empty sbt')
+  assert.equal(await stateOf(EDIT(), check('sbt run')), 'none')
+})
+
+test('looking at CI is never a pass', async () => {
+  for (const command of ['gh pr checks 4', 'gh run watch 12 --exit-status', 'cd /tmp/demo && gh pr view 4 --json statusCheckRollup']) assert.equal(await whyOf(EDIT(), check(command, 'all checks pass')), 'none ci', command)
+  assert.equal(await whyOf(EDIT(), check('gh pr view 4')), 'none')
+  assert.equal(await whyOf(EDIT(), check('echo "gh pr checks"')), 'none')
+  assert.equal(await whyOf(EDIT(), check('gh pr checks 4', 'pass', {}, 30)), 'none')
+  assert.equal(await whyOf(EDIT(), check('gh pr checks 4', "The user doesn't want to proceed", { isError: true })), 'none')
+  assert.equal(await whyOf(EDIT(), check('gh pr checks 4'), check('go test ./...')), 'passed go test')
+})
+
+test('a check of a teammate that cannot be told is not "no check seen"', async () => {
+  const run = async minutes => {
+    const s = makeSession([asked('Start'), ...edited('l1', '/tmp/demo/a.go', 20)], { team: { qa: { rows: [...ran('t1', 'go test ./... | tail -3', minutes)] } } })
+    await leadOf(s, p => p.proof); await sleep(300)
+    const { state, reason } = (await leadOf(s, p => p.proof)).proof
+    return `${state} ${reason}`
+  }
+  assert.equal(await run(10), 'unknown pipe')
+  assert.equal(await run(30), 'none ')
 })
 
 test('a turn that ends on a failed check warns once; a passing or unfinished one does not', async () => {
@@ -1160,6 +1262,10 @@ test('a check speaks only for the repository it ran in', async () => {
   assert.equal(await stateOf(edit('two'), inRepo(`cd "${at('two')}" && go test ./...`)), 'passed')
   assert.equal(await stateOf(edit('two'), inRepo(`W="${at('two')}"; cd $W && go test ./...`)), 'passed')
   assert.equal(await stateOf(edit('one'), inRepo('cd $ELSEWHERE && go test ./...')), null)
+  // A folder entered in brackets is left with them
+  assert.equal(await stateOf(edit('two'), inRepo(`(cd "${at('two')}" && ls) && go test ./...`)), 'none')
+  assert.equal(await stateOf(edit('two'), inRepo(`(cd "${at('two')}" && ls) && (go test ./...)`)), 'none')
+  assert.equal(await stateOf(edit('two'), inRepo(`ls && (cd "${at('two')}" && go test ./...)`)), 'passed')
   assert.equal(await stateOf(edit('one'), inRepo('go test ./...'), edit('one').map(r => ({ ...r, timestamp: ago(5) })), inRepo('cd ../two && go test ./...', 2)), 'stale')
 })
 
@@ -1274,7 +1380,7 @@ test('a check can be asked for once per edit, only of an idle lead with a live a
   const { paseo, sent } = fakePaseo()
   const twice = await Promise.all([askCheck({ person: s.id }, paseo), askCheck({ person: s.id }, paseo)])
   assert.deepEqual(twice.map(r => r.status).sort(), ['refused', 'sent'])
-  assert.deepEqual(sent, [{ id: 'agent-' + s.id, text: "Run this project's checks on the final version and show the output. Don't change anything else.", options: { activeTurnBehavior: 'queue' } }])
+  assert.deepEqual(sent, [{ id: 'agent-' + s.id, text: "Run this project's checks on the final version, each one on its own and without a pipe, so its result shows. Show the output. Don't change anything else.", options: { activeTurnBehavior: 'queue' } }])
   assert.equal(s.lead().canAskCheck, false)
   assert.equal((await askCheck({ person: s.id }, paseo)).status, 'refused')
 })
@@ -1519,6 +1625,7 @@ test('a quiet teammate with a step waiting stays, however long the log has been 
 
 // A repository outside the temporary folders, which only has to be named
 const WORK = () => edited('e' + Math.random(), '/repo/demo/a.go', 20)
+const inWork = rows => rows.map(r => ({ ...r, cwd: '/repo/demo' }))
 const at = (rows, minutes) => rows.map(r => ({ ...r, timestamp: ago(minutes) }))
 const fail = (command, minutes) => check(command, 'Exit code 1\n--- FAIL: TestX', { isError: true }, minutes)
 
@@ -2060,6 +2167,20 @@ test('without lsof a Codex chat shows while its log was written lately', needsCo
   assert.deepEqual(codexPeople().map(p => p.id), [fresh.id])
 }, { isWithoutLsof: true }))
 
+test('a Codex check answers from its exit code, or says why it cannot', needsCodex, () => withCodex(async () => {
+  configure(BASE)
+  const proofIn = async (command, code) => {
+    const s = makeThread([...prompted('Fix the sum demo'), changed('e1', '/tmp/demo-codex/sum.go', 4), codexRan('x1', command, code, 'words', 3)])
+    await untilCodex(r => r.people.find(p => p.id === s.id)?.proof)
+    const { state, reason, what } = codexPeople().find(p => p.id === s.id).proof
+    return [state, reason, what].filter(Boolean).join(' ')
+  }
+  assert.equal(await proofIn('go test ./... | tail -3', 0), 'unknown pipe go test')
+  assert.equal(await proofIn('env -u GOROOT go test ./...', 0), 'passed go test')
+  assert.equal(await proofIn('env -u GOROOT go test ./...', 1), 'failed go test')
+  assert.equal(await proofIn('gh pr checks 4', 0), 'none ci')
+}))
+
 test('a Codex log shows its steps once each, its files, its check, its tokens and its pull request', needsCodex, () => withCodex(async () => {
   configure(BASE)
   const script = (id, minutes) => codexRow('response_item', { type: 'custom_tool_call', name: 'exec', call_id: id, input: 'invented' }, minutes)
@@ -2562,7 +2683,7 @@ test('somebody waiting on the person shows that one state, with the question as 
 
 test('an edit with nothing sure to say about its check reads as unknown, and no edit as nothing', async () => {
   const unread = await proofOf(EDIT(), check('go test ./... | tail -3', 'ok', {}, 5))
-  assert.deepEqual([unread.state, unread.command, unread.checkedAt, unread.editedAt > 0], ['unknown', '', 0, true])
+  assert.deepEqual([unread.state, unread.command, unread.checkedAt, unread.editedAt > 0], ['unknown', 'go test ./...', 0, true])
   assert.equal(await proofOf(asked('Again')), null)
   const s = makeSession([asked('Start'), ...EDIT(), ...check('go test ./... | tail -3', 'ok', {}, 5)])
   inPaseo(s)
@@ -4776,6 +4897,16 @@ test('a pull request stays on the list after its chat closed, by the rules of th
     assert.deepEqual(mine(), [], 'a count sees the new name')
     write(file, open)
   })
+})
+
+test('checks kept by the version before are read again, and its pull requests stay', async () => {
+  const file = path.join(HOME, 'cache-before', 'pulls.json'), url = 'https://github.com/octo/kept/pull/1', now = Date.now()
+  const start = version => {
+    write(file, JSON.stringify({ version, scans: [['/tmp/a.jsonl', { offset: 5 }]], views: [], opened: [['one', [[url, 1]], { seenAt: now, isShown: true, show: '' }]] }))
+    const script = `const { tallies, opened } = await import(${JSON.stringify(pathToFileURL(path.join(SERVER, 'scan.ts')).href)}); console.log(tallies.size, opened.size)`
+    return spawnSync(process.execPath, ['--input-type=module', '-e', script], { env: { ...process.env, AGENT_OFFICE_CACHE: file }, encoding: 'utf8' }).stdout.trim()
+  }
+  assert.deepEqual([start(7), start(8), start(9)], ['0 0', '0 1', '1 1'])
 })
 
 test('a cache of an earlier version loses the names of its chats, and entries end', () => {

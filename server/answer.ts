@@ -7,7 +7,7 @@ import { jobNeedsOf, officeState } from './office.ts'
 import { clip, mask, plainWords } from './text.ts'
 import { writeAskSteps } from './workflow.ts'
 
-const RUN_CHECKS = "Run this project's checks on the final version and show the output. Don't change anything else."
+const RUN_CHECKS = "Run this project's checks on the final version, each one on its own and without a pipe, so its result shows. Show the output. Don't change anything else."
 const FIXES = { checks: 'Find out why the checks of this pull request fail, and fix that', conflicts: 'Resolve the merge conflicts of this pull request' }
 const PR_LINK = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)$/
 // Waits for a running turn to end, so nothing is ever interrupted
