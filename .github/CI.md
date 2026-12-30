@@ -23,7 +23,7 @@ A test of speed compares a size with a quarter of it (`assertLinear`), not with 
 ## Machines
 
 - **macOS before a merge is arm64 (`macos-15`).** Free for public repositories, as every standard runner is. At most five macOS jobs run at once on the free plan, across all runs, so it has two parts and not three.
-- **Intel Macs run on main only**, in `intel`, with all tests in one job. It is not part of `ok`, so it blocks no pull request, but `release` waits for it. A red run on main with only `intel` failed means the merge broke Intel Macs.
+- **Intel Macs run on main only**, in `intel`, in three parts side by side. It is not part of `ok`, so it blocks no pull request, but `release` waits for it. A red run on main with only `intel` failed means the merge broke Intel Macs.
 - **A job that "was not acquired by Runner"** never ran. Use "Re-run failed jobs". Nothing retries by itself: that would need a token that may write to Actions.
 - If arm64 queues get long (they did on 29 December 2026), change the two `os` entries under `include` in `ci.yml`.
 
