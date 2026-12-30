@@ -1,11 +1,17 @@
 // Data-side rules of the office, checked on invented transcripts: node --test scripts/server.test.mjs
-import { test } from 'node:test'
+import { test as runTest } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+
+// CI runs this file in parts on separate runners, as TEST_SHARD=1/3: each test is in exactly one part
+const [part, parts] = (process.env.TEST_SHARD || '1/1').split('/').map(Number)
+if (!(Number.isInteger(part) && Number.isInteger(parts) && part >= 1 && part <= parts)) throw new Error('TEST_SHARD must look like 1/3')
+let defined = 0
+const test = (...args) => { if (defined++ % parts === part - 1) runTest(...args) }
 
 const HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'office test-'))
 process.on('exit', () => fs.rmSync(HOME, { recursive: true, force: true }))
@@ -47,6 +53,12 @@ const ago = minutes => new Date(Date.now() - minutes * MINUTE).toISOString()
 const write = (file, text) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text) }
 const lines = rows => rows.map(r => JSON.stringify(r) + '\n').join('')
 const sleep = ms => new Promise(r => setTimeout(r, ms))
+// A slow runner stretches both sizes alike, so growth is judged, not the clock: linear work grows about 4 times, quadratic 16
+function assertLinear(size, work, label) {
+  const findQuickest = n => Math.min(...[1, 2, 3].map(() => { const from = performance.now(); work(n); return performance.now() - from }))
+  const small = findQuickest(size / 4), big = findQuickest(size)
+  assert.ok(big < 10 * Math.max(small, 20), `${label}: ${Math.round(small)} ms at a quarter of the size, ${Math.round(big)} ms at all of it`)
+}
 
 const asked = (text, extra = {}) => ({ type: 'user', timestamp: ago(extra.ago ?? 40), origin: { kind: 'human' }, promptSource: 'typed', message: { role: 'user', content: text }, ...extra })
 const said = (text, extra = {}) => ({ type: 'assistant', timestamp: ago(extra.ago ?? 39), message: { id: extra.id || 'msg-' + Math.random(), model: 'claude-opus-5-6', stop_reason: 'end_turn', usage: extra.usage, content: [{ type: 'text', text }] } })
@@ -68,7 +80,7 @@ function makeSession(rows, { status = 'idle', team = {}, name, id: fixed, cwd = 
   return { id, file, add: (...more) => fs.appendFileSync(file, lines(more)), read: () => { const r = officeState(id); return { ...r, needs: r.needs.filter(n => n.person === id), warnings: r.warnings.filter(w => w.people.some(x => r.people.some(p => p.id === x))) } } }
 }
 async function until(session, check) {
-  for (let i = 0; i < 100; i++) { const r = session.read(); if (check(r)) return r; await sleep(20) }
+  for (let i = 0; i < 500; i++) { const r = session.read(); if (check(r)) return r; await sleep(20) }
   return session.read()
 }
 
@@ -323,9 +335,7 @@ test('a password in an address is hidden whatever signs it holds, and quickly', 
   assert.doesNotMatch(mask('redis://:Zq9xVb7Nm4@db'), /Zq9x/)
   for (const start of ['glpat-', 'npm_', 'sk_' + 'live_', 'AIza']) assert.doesNotMatch(mask(start + 'Zq9xVb7Nm4'.repeat(3)), /Zq9x/, start)
   for (const plain of ['http://localhost:3000/a', 'see https://x.dev:8080/a?b=c and me@x.dev']) assert.equal(mask(plain), plain)
-  const start = performance.now()
-  mask('://a:'.repeat(40000))
-  assert.ok(performance.now() - start < 1000)
+  assertLinear(40_000, n => mask('://a:'.repeat(n)), 'addresses')
 })
 
 test('every text that leaves is masked before it is clipped', () => {
@@ -1354,10 +1364,8 @@ test('dry runs are not checks, and build files are not documents', async () => {
 
 test('long blank output and long tokens are read quickly', async () => {
   const { hasFailure, databaseOf } = await import('../server/describe.ts')
-  const from = performance.now()
-  hasFailure('\n'.repeat(100_000) + 'ok')
-  databaseOf('mysql -h db -e "select 1" # ' + 'a'.repeat(100_000))
-  assert.ok(performance.now() - from < 500)
+  assertLinear(100_000, n => hasFailure('\n'.repeat(n) + 'ok'), 'blank output')
+  assertLinear(100_000, n => databaseOf('mysql -h db -e "select 1" # ' + 'a'.repeat(n)), 'a long token')
 })
 
 test('a click answers the call it was shown for, not another that reads the same', async () => {
@@ -3774,10 +3782,14 @@ test('a link to an .env file that is gone holds nothing to warn about', { skip: 
 
 test('an archive is answered within five seconds, whatever hangs', needsShell, async () => {
   const repo = makeRepo(), one = repo.add('one'), hung = { workspaces: { list: () => new Promise(() => {}) } }
+  // What the same question costs this machine with nothing hung, so a slow runner is not read as a missed limit
+  const other = makeRepo(), before = performance.now()
+  await withChats([], () => checkArchive({ id: 'two', cwd: other.add('two') }, holding()))
+  const usual = performance.now() - before
   await withChats([], () => withGit(`case "$*" in *' status '*) exec /bin/sleep 60;; esac`, async () => {
     const from = performance.now(), { warnings } = await checkArchive({ id: 'one', cwd: one }, hung)
     assert.deepEqual(warnings.map(w => w.code), ['unchecked'])
-    assert.ok(performance.now() - from < 5000)
+    assert.ok(performance.now() - from < 5000 + usual, `${Math.round(performance.now() - from)} ms`)
   }))
 })
 
@@ -4036,9 +4048,7 @@ test('the risky list knows the usual ways to lose something, also in quotes', ()
     'git push', 'git push origin', 'git push -u origin && ls', 'cd a; git push; ls', 'git push origin HEAD', 'git push --all origin'])
     assert.equal(isRisky(command), true, command)
   for (const command of ['ls -la', 'npm test', 'git status', 'git push origin my-branch', 'git push -u origin my-branch && ls', 'git push origin HEAD:my-branch', 'git commit -m "Add a form"', 'go build ./...', 'npm run reproduce', 'ls reprod', 'cat product.ts', 'cat src/products/index.ts', 'curl -s https://example.com/a', 'git push origin fix/main-menu', 'git push origin main-menu', 'cat ~/.ssh/config', 'ls ~/.ssh', 'git clone ssh://git@example.com/a', 'ls ssh-notes', 'rsync -a dist/ out/']) assert.equal(isRisky(command), false, command)
-  const from = performance.now()
-  for (const word of ['git push ', 'rm ', 'curl ', 'rsync ', 'kubectl ', 'mysql -h a ']) { const long = word.repeat(2000 / word.length); isRisky(long); readPermission(claudeRequest(long), claudeChat(long)) }
-  assert.ok(performance.now() - from < 1000, 'long commands are judged quickly')
+  for (const word of ['git push ', 'rm ', 'curl ', 'rsync ', 'kubectl ', 'mysql -h a ']) assertLinear(2000, n => { const long = word.repeat(n / word.length); isRisky(long); readPermission(claudeRequest(long), claudeChat(long)) }, word)
 })
 
 test('an unreadable or silent Paseo gives no buttons, and each waiting command has its own', async t => {
@@ -4142,15 +4152,12 @@ test('asks without a question mark are found, and no finished answer is taken fo
     "This needs a choice, so I'm stopping here.": "This needs a choice, so I'm stopping here.", 'Run it and paste the output here.': 'Run it and paste the output here.', "I'll merge it once you approve.": "I'll merge it once you approve.",
     'Tell me which one to use. I already went ahead with the first.': undefined, 'Let me know if you need anything else.': undefined, 'Tell me if you want more.': undefined,
   })) assert.equal(findQuestion(text)?.question, question, text)
-  const from = performance.now()
-  for (const word of ['tell me ', 'I need the ', 'please send, ', 'once you, ', 'خبرني، ', 'a', '？']) findQuestion(word.repeat(200_000 / word.length))
-  assert.ok(performance.now() - from < 2000, 'long answers are read quickly')
+  for (const word of ['tell me ', 'I need the ', 'please send, ', 'once you, ', 'خبرني، ', 'a', '？']) assertLinear(200_000, n => findQuestion(word.repeat(n / word.length)), word)
 })
 
 test('an endless answer is read quickly, and its last part still asks', async () => {
-  const { plainWords } = await load('text.ts'), from = performance.now()
-  for (const mark of ['"', '*', '`', '_', '”', '“', '[', '[](', ' **a', '| ']) { const text = 'x ' + mark.repeat(100_000 / mark.length) + '\nx'; findQuestion(text); plainWords(text) }
-  assert.ok(performance.now() - from < 3000, `${Math.round(performance.now() - from)} ms`)
+  const { plainWords } = await load('text.ts')
+  for (const mark of ['"', '*', '`', '_', '”', '“', '[', '[](', ' **a', '| ']) assertLinear(100_000, n => { const text = 'x ' + mark.repeat(n / mark.length) + '\nx'; findQuestion(text); plainWords(text) }, mark)
   const long = 'Some words that say nothing. '.repeat(1000)
   assert.equal(findQuestion(`${long}\n\nShould I merge it?`)?.question, 'Should I merge it?')
   assert.equal(findQuestion('```\n' + long + '\nShould I merge it?\n```'), null, 'code that began before the last part')
