@@ -1029,7 +1029,7 @@ test('a check that cannot be told says why, with its short name', async () => {
   for (const [command, why, out, extra] of [
     ['go test ./... | tail -5', 'pipe go test'], ['go test ./... 2>&1 | grep -E "ok|FAIL"', 'pipe go test'], ['npm run lint | head', 'pipe npm run lint'],
     ['go test ./...; echo exit=$?', 'script go test', 'exit=0'], ['go test ./... | tail -5; exit ${PIPESTATUS[0]}', 'script go test'], ['go test ./...; echo done', 'after go test'], ['go test ./... || true', 'after go test'], ['go test ./... &', 'background go test'],
-    ['for i in 1 2; do go test ./...; done', 'loop go test'], ['test -f nothing || go test ./...', 'loop go test'], ['test -f nothing || (cd /tmp/demo && go test ./...)', 'loop go test'],
+    ['for i in 1 2; do go test ./...; done', 'loop go test'], ['for i in 1 2; do go test ./... | tail -1; done', 'pipe go test'], ['test -f nothing || go test ./...', 'loop go test'], ['test -f nothing || (cd /tmp/demo && go test ./...)', 'loop go test'],
     ['if test -f a.go; then cd /tmp/demo; go test ./...; fi', 'loop go test'], ['test -f a.go && exit 0; go test ./...', 'loop go test'],
     ['go test $(go list ./... | grep -v slow)', 'script go test'], ['go vet ./...\ngo test ./...', 'after go vet'], ['go test ./... && git push 2>&1 | tail -3', 'script go test'],
     ['go test ./... > /tmp/log & wait $!', 'script go test'], ['timeout 60 go test ./...', 'stopped go test', 'Exit code 124', { isError: true }],
