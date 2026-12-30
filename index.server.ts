@@ -7,7 +7,8 @@ import { rememberView } from "./server/keep";
 import { watchPaseo } from "./server/roster";
 import { readSetup } from "./server/setup";
 import { addWorkflow } from "./server/workflow";
-import { answerRpc, askCheckRpc, askFixRpc, countRpc, dismissRpc, officeRpc, rememberRpc, setAlertsRpc, setupRpc, summaryRpc } from "./shared/office";
+import { checkArchive, readRemoveCommand, readWorktrees } from "./server/worktrees";
+import { answerRpc, askCheckRpc, askFixRpc, countRpc, dismissRpc, officeRpc, rememberRpc, removeCommandRpc, setAlertsRpc, setupRpc, summaryRpc, worktreesRpc } from "./shared/office";
 
 export default function contribute(server: PluginServerContext) {
   server.handle(officeRpc, async ({ session, isPanel }, { paseo }) => {
@@ -30,10 +31,14 @@ export default function contribute(server: PluginServerContext) {
   server.handle(summaryRpc, async ({ session }) => officeSummary(session));
   server.handle(rememberRpc, async (input) => rememberView(input));
   server.handle(setupRpc, async (_, { paseo }) => readSetup(paseo));
+  server.handle(worktreesRpc, async ({ isFresh }, { paseo }) => readWorktrees(paseo, isFresh));
+  server.handle(removeCommandRpc, async ({ id }, { paseo }) => readRemoveCommand(id, paseo));
   // Saved with the new chat, so chats that are already open are left alone
   server.addHook("agent.create.before", async ({ request }) => ({ ...request, config: addWorkflow(request.config) }));
   // A handle for asking about approvals even when nobody has opened the office yet
   server.addHook("agent.turn.before", async (_, { paseo }) => watchPaseo(paseo));
+  // Read again for each archive, and only to warn
+  server.addHook("workspace.archive.before", async ({ workspace }, { paseo }) => checkArchive(workspace, paseo));
   syncNotify(server.notifications);
   return () => stopNotify();
 }
