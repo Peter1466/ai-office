@@ -107,6 +107,12 @@ Then ask:
 
 After a yes, set `"notify": true` in the same file. After a no to all, don't create the file.
 
+Then ask, also if the user has only Codex:
+
+> When you ask for an explanation, should every new Claude and Codex chat in Paseo keep it short and visual? To turn it off later, set `explain` to `false`.
+
+After a yes, set `"explain": true` in the same file.
+
 ## Without the command line
 
 First ask the user the question from step 4 and wait for a yes. Then guide them in the app:
