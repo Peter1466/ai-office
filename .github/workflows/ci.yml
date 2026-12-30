@@ -69,7 +69,7 @@ jobs:
         env:
           TEST_SHARD: ${{ matrix.part }}
       # What is not split runs once on each system, beside the first part
-      - run: node --test scripts/loop.test.mjs
+      - run: node --test scripts/loop.test.mjs scripts/logs.test.mjs
         if: matrix.part == '1/3'
       - name: It runs and contacts only what the README lists
         if: matrix.part == '1/3'

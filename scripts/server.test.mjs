@@ -2299,6 +2299,18 @@ test('a Codex call asking to leave the sandbox is only a maybe outside Paseo, an
   assert.equal(person(await untilCodex(r => !person(r, outside).isMaybeWaiting), outside).isMaybeWaiting, false)
 }))
 
+test('a question Codex asks and works on stays open until the person writes', needsCodex, () => withCodex(async () => {
+  configure(BASE)
+  const aside = text => ended({ type: 'AgentMessage', id: 'a', phase: 'final_answer', delivery: 'async', questions: [{ title: text }], content: [{ type: 'Text', text }] }, 4)
+  const more = [codexRan('r', 'ls', 0, '', 3), ended({ type: 'AgentMessage', id: 'm', phase: 'final_answer', content: [{ type: 'Text', text: 'The door is done.' }] }, 2), event('task_complete', {}, 2)]
+  const marked = makeThread([...prompted('Start demo'), aside('Which colour comes next?\n- Green\n- Red'), ...more]), plain = makeThread([...prompted('Start demo'), aside('Tell me the colour'), ...more])
+  const needs = s => codexRead().needs.filter(n => n.person === s.id).map(n => [n.kind, n.text, n.answer])
+  await needFor(marked); await needFor(plain)
+  assert.deepEqual([needs(marked), needs(plain)], [[['reply', 'Which colour comes next?', 'none']], [['reply', 'Tell me the colour', 'none']]])
+  marked.add(...prompted('Green please'))
+  assert.deepEqual(needs(marked), [])
+}))
+
 test('a Codex log in a shape not known yet is shown as unreadable, and stays at its desk', needsCodex, () => withCodex(async () => {
   // A chat whose folder is unknown has no name the "show" setting could match
   configure({ ...BASE, show: [] })
@@ -3239,7 +3251,8 @@ test('twenty rows that could be messages and are not one read as an unknown form
   const strange = makeSession(rows('agent_message', 20)), few = makeSession(rows('agent_message', 19))
   const kept = makeSession(rows('file-history-snapshot', 61)), reshaped = makeSession(Array.from({ length: 20 }, () => ({ type: 'user', text: 'hello' })))
   const changed = makeSession([asked('Start'), ...rows('agent_message', 20)]), back = makeSession([...rows('agent_message', 40), asked('Start')])
-  assert.deepEqual([strange, few, kept, reshaped, changed, back].map(s => readRow(s)?.doubt), ['format', '', '', 'format', 'format', ''])
+  const answered = makeSession([asked('Start'), ...rows('agent_message', 20).flatMap((row, i) => [row, result('r' + i)])])
+  assert.deepEqual([strange, few, kept, reshaped, changed, back, answered].map(s => readRow(s)?.doubt), ['format', '', '', 'format', 'format', '', 'format'])
   assert.equal(readRow(strange).isUnreadable, true)
 })
 

@@ -15,7 +15,7 @@ const LOCKS = path.join(CODEX, 'thread-writer-locks')
 const ASK_AGAIN = 60_000, ASK_AGAIN_WHEN_NEW = 2000
 const RECENTLY_WRITTEN = 15 * 60_000
 const FIRST_LINE_MOST = 1024 * 1024
-const KNOWN_LINES = new Set(['session_meta', 'turn_context', 'event_msg', 'response_item', 'world_state', 'token_usage_record', 'inter_agent_communication_metadata', 'compacted'])
+export const KNOWN_LINES = new Set(['session_meta', 'turn_context', 'event_msg', 'response_item', 'world_state', 'token_usage_record', 'inter_agent_communication_metadata', 'compacted', 'retained_context'])
 
 export const isCodexLog = file => path.basename(file).startsWith('rollout-')
 
@@ -298,6 +298,8 @@ export function createReader() {
     if (!item) return []
     hasItem = true
     if (item.type === 'UserMessage') return [{ type: 'user', timestamp, origin: { kind: 'human' }, message: { content: textOf(item.content) } }]
+    // A question it goes on without, which no later answer takes back
+    if (item.type === 'AgentMessage' && item.delivery === 'async' && item.questions?.length) return [{ type: 'asked-meanwhile', timestamp, text: textOf(item.content) }]
     if (item.type === 'AgentMessage') return [said([{ type: 'text', text: textOf(item.content) }], item.phase === 'final_answer' ? { stop_reason: 'end_turn' } : {})]
     if (item.type === 'CommandExecution') {
       const isError = item.exit_code !== 0, output = String(item.aggregated_output || '')
