@@ -53,7 +53,7 @@ function commandsOf(script) {
     else if (';&|()`'.includes(c) && !(c === '(' && word?.endsWith('$'))) {
       const isDouble = next === c && (c === '&' || c === '|')
       endCommand(isDouble ? c + c : c); if (isDouble) i++
-      if (c === '(') depth++; else if (c === ')') depth--
+      if (c === '(') depth++; else if (c === ')' && depth) depth--
     } else if (c === '(') { word = word.slice(0, -1) || null; endCommand(); depth++ }
     else add(c)
   }
@@ -110,12 +110,12 @@ const TOOLS = {
   ctest: () => true, cmake: a => a.includes('--build'), terraform: a => has(a, 'validate'), shellcheck: () => true,
   make: a => a.some(x => SCRIPT.test(x)), just: a => a.some(x => SCRIPT.test(x)),
 }
-function packageScript(args) {
+function packageScript(name, args) {
   let i = 0
   while (args[i]?.startsWith('-')) i += /^(--filter|--prefix|--workspace|--cwd|-F|-C|-w)$/.test(args[i]) ? 2 : 1
   const at = /^(run|run-script)$/.test(args[i] || '') ? i + 1 : i
-  // "npm ci" installs
-  return (SCRIPT.test(args[at] || '') && !(at === i && args[at] === 'ci')) || (at === i && !!TOOLS[args[i]]?.(args.slice(i + 1)))
+  // "npm ci" installs, "yarn ci" runs a script
+  return (SCRIPT.test(args[at] || '') && !(at === i && args[at] === 'ci' && name !== 'yarn')) || (at === i && !!TOOLS[args[i]]?.(args.slice(i + 1)))
 }
 // Asking a tool about itself, or only listing what it would do, checks nothing
 const ONLY_TELLS = /^--?(help|version|list|list-tests|listTests|dry-run|collect-only|showConfig|init)(=.*)?$/
@@ -130,7 +130,7 @@ export function isCheck(words, extra = []) {
   const script = /^(node|python3?|bash|sh|zsh|ruby|php)$/.test(name) ? args.find(a => !a.startsWith('-')) || '' : head
   const line = [head, ...args].join(' ')
   if (extra.some(e => e && (line === e || line.startsWith(e + ' ') || script.endsWith(e)))) return true
-  return /^(npm|pnpm|yarn|bun)$/.test(name) ? packageScript(args) : !!TOOLS[name]?.(args)
+  return /^(npm|pnpm|yarn|bun)$/.test(name) ? packageScript(name, args) : !!TOOLS[name]?.(args)
 }
 
 export const SOURCE = /\.(go|ts|tsx|js|jsx|mjs|cjs|py|rs|java|kt|scala|cs|rb|php|sql|c|h|cc|cpp|swift|proto|sh|vue|svelte|css|scss)$/
@@ -217,11 +217,12 @@ function canWrite(command) {
   return true
 }
 // Follows "cd" and assignments: null is the chat's own folder, empty is a folder the script does not spell out
-function followFolder({ words, depth, then }, at) {
+function followFolder(command, at) {
+  const { words, depth } = command
   // A "cd" in brackets ends with them
   for (; at.closing && at.outer.length; at.closing--) at.folder = at.outer.pop()
   while (at.outer.length < depth) at.outer.push(at.folder)
-  at.closing = countClosed(then)
+  at.closing = countClosed(command)
   for (const w of words) {
     const eq = /^(\w+)=(.+)$/s.exec(w)
     if (eq) at.vars[eq[1]] = at.expand(eq[2])
@@ -260,24 +261,31 @@ function unfoldShell(script) {
   const commands = commandsOf(script), last = commands.at(-1), [head = '', ...args] = last ? unwrap(last.words) : []
   const at = args.findIndex(a => /^-[a-z]*c$/.test(a)), options = args.slice(0, at)
   if (!/^(bash|sh|zsh)$/.test(base(head)) || at < 0 || !options.every((a, i) => /^[-+]/.test(a) || /^[-+]\w*o$/.test(options[i - 1]))) return commands
-  if (last.words.includes('!') || commands.at(-2)?.then.startsWith('||')) return commands
+  if (last.words.includes('!') || isAfterOr(commands, commands.length - 1)) return commands
   const inner = commandsOf(args[at + 1] || '')
   if (!inner.length) return commands
   inner.at(-1).then += last.then
   // The inner shell starts with settings of its own
   const sets = { words: ['set', options.some((a, i) => a === 'pipefail' && /^-\w*o$/.test(options[i - 1])) ? '-o' : '+o', 'pipefail'], stdin: '', depth: last.depth, from: null, then: '&&' }
-  return [...commands.slice(0, -1), sets, ...inner]
+  return [...commands.slice(0, -1), sets, ...inner.map(c => ({ ...c, depth: c.depth + last.depth }))]
 }
-const countClosed = then => then.split(')').length - 1
+// The brackets a command ends, without a pair of its own or a pattern of "case"
+function countClosed({ then, depth }) {
+  let opened = 0, closed = 0
+  for (const c of then) if (c === '(') opened++; else if (c === ')') { if (opened) opened--; else closed++ }
+  return Math.min(closed, depth)
+}
+const isAfterOr = (commands, i) => /^\)*\|\|/.test(commands[i - 1]?.then || '')
 // Which commands run with "set -o pipefail" on, where a pipe no longer hides a failure
 function findPipefail(commands) {
   let isOn = false, since = 0
-  return commands.map(({ words, depth, then }, i) => {
+  return commands.map((command, i) => {
+    const { words, depth } = command
     const at = words[0] === 'set' ? words.indexOf('pipefail') : -1
-    if (at > 0 && /^[-+]\w*o$/.test(words[at - 1])) { isOn = words[at - 1][0] === '-' && commands[i - 1]?.then !== '||'; since = depth }
+    if (at > 0 && /^[-+]\w*o$/.test(words[at - 1])) { isOn = words[at - 1][0] === '-' && !isAfterOr(commands, i); since = depth }
     const was = isOn
     // One set in brackets ends with them
-    if (depth - countClosed(then) < since) isOn = false
+    if (depth - countClosed(command) < since) isOn = false
     return was
   })
 }
@@ -285,20 +293,26 @@ const CLOSERS = { if: 'fi', for: 'done', while: 'done', until: 'done', case: 'es
 // Which commands may not have run, or run more than once, or whose answer is turned around
 function findConditional(commands) {
   const open = []
-  return commands.map(({ words, depth }, i) => {
-    const before = commands[i - 1]?.then || '', isAfterOr = before.startsWith('||')
+  return commands.map(({ words, depth, then }, i) => {
+    const isElse = isAfterOr(commands, i), hasOpened = (commands[i - 1]?.then || '').includes('(')
     while (open.length && depth < open.at(-1).depth) open.pop()
     if (open.at(-1)?.end === words[0]) open.pop()
-    if (isAfterOr && before.includes('(')) open.push({ depth })
+    if (isElse && hasOpened) open.push({ depth })
     for (const w of words) {
       if (CLOSERS[w]) open.push({ end: CLOSERS[w], depth })
-      else if (w === '{') { if (isAfterOr) open.push({ end: '}', depth }) } else if (!/^(do|then|else|!)$/.test(w)) break
+      else if (w === '{') { if (isElse) open.push({ end: '}', depth }) } else if (!/^(do|then|else|!)$/.test(w)) break
     }
-    return open.length > 0 || before === '||' || words.includes('!')
+    // "! (" stands alone, before what it turns around
+    if (words.at(-1) === '!' && then.startsWith('(')) open.push({ depth: depth + 1 })
+    return open.length > 0 || (isElse && !hasOpened) || words.includes('!')
   })
 }
 // A script that may stop early with success never got to its check
-const canStopEarly = ({ words }) => { const [head, code = '0'] = unwrap(words); return head === 'exit' && !/^[1-9]/.test(code) }
+function canStopEarly({ words }, i, commands) {
+  const [head, code = '$?'] = unwrap(words)
+  // After "||" the last status is a failure
+  return head === 'exit' && !/^[1-9]/.test(code) && !(code === '$?' && isAfterOr(commands, i))
+}
 const isCiLook = ([head, ...args]) => base(head) === 'gh' && /^(pr checks|run (view|watch|list))\b|^pr view .*statusCheckRollup/.test(args.join(' '))
 
 // What a script may write, and whether any of it comes after its last check

@@ -106,6 +106,7 @@ function record(tally, check, result, at, reason = '') {
   map.set(key, map === tally.checks ? { command, what, id, startedAt, folder, at, result } : { command, what, startedAt, folder, id, reason: result ? 'folder' : reason })
   if (map.size > CHECKS_KEPT) map.delete(map.keys().next().value)
 }
+const IN_BACKGROUND = /^Command (running in |was [\w ]{0,40})background\b/
 // "timeout" ended it, which is no answer
 const isTimeout = output => /^Exit code 124\b/.test(output)
 // A result the log does not show for sure is left out, so it can never read as passed
@@ -126,17 +127,18 @@ export function settle(tally, block, at, outcome) {
   if (typeof block === 'string') {
     const id = /<tool-use-id>([\w-]+)<\/tool-use-id>/.exec(block)?.[1], check = tally.checking.get(id)
     if (!check) return
-    const status = /<status>(\w+)<\/status>/.exec(block)?.[1]
+    const isStopped = /\bexit code 124\b/.test(block), status = isStopped ? 'stopped' : /<status>(\w+)<\/status>/.exec(block)?.[1]
     record(tally, check, status === 'completed' && check.isPassShown ? 'passed' : status === 'failed' && check.isFailShown ? 'failed' : null, at, check.hiddenBy || (status === 'failed' ? 'mixed' : 'stopped'))
     tally.checking.delete(id)
     return
   }
   const id = block.tool_use_id, check = tally.checking.get(id)
   if (!check) return
-  // Sent to the background: the answer comes later
-  if (outcome?.backgroundTaskId) return record(tally, check, null, at, 'background')
+  const output = resultText(block.content)
+  // Sent to the background: the answer comes later. Some rows say so only in words
+  if (outcome?.backgroundTaskId || IN_BACKGROUND.test(output)) return record(tally, check, null, at, 'background')
   // A call that was refused or stopped checked nothing, not even unreadably
-  const output = resultText(block.content), result = judge(check, block.is_error, output, outcome)
+  const result = judge(check, block.is_error, output, outcome)
   if (result !== undefined) record(tally, check, result, at, explain(check, block.is_error, output))
   tally.checking.delete(id)
 }

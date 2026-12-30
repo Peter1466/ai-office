@@ -1010,9 +1010,13 @@ test('a background check counts when its result arrives', async () => {
   assert.equal(await stateOf(EDIT(), start, notified('bg1', 'completed', 0, 8)), 'passed')
   assert.equal(await stateOf(EDIT(), start, notified('bg1', 'failed', 1, 8)), 'failed')
   assert.equal(await stateOf(EDIT(), start, edited('d5', '/tmp/demo/b.go', 9), notified('bg1', 'completed', 0, 8)), 'stale')
+  const unmarked = [start[0], { ...start[1], toolUseResult: undefined }], moved = [start[0], done('bg1', 'Command was moved to the background (ID: b1) so you can go on', {}, 10)]
+  for (const rows of [unmarked, moved]) assert.equal(await whyOf(EDIT(), rows), 'unknown background make test')
+  assert.equal(await stateOf(EDIT(), unmarked, notified('bg1', 'completed', 0, 8)), 'passed')
   const typed = { ...notified('bg1', 'completed', 0, 8), origin: { kind: 'human' } }
   assert.equal(await whyOf(EDIT(), start, typed), 'unknown background make test')
   assert.equal(await whyOf(EDIT(), start, notified('bg1', 'killed', 137, 8)), 'unknown stopped make test')
+  assert.equal(await whyOf(EDIT(), start, notified('bg1', 'failed', 124, 8)), 'unknown stopped make test')
 })
 
 test('a passing check by a teammate after the last edit proves the lead\'s work, and a failing one does not count', async () => {
@@ -1056,7 +1060,8 @@ test('a wrapper around a check is read through, and its result still counts', as
 })
 
 test('a pipe shows the result only where pipefail is on', async () => {
-  for (const command of ['set -o pipefail; go test ./... | tail -5', 'set -euo pipefail\ngo test ./... | grep ok | head -3', 'cd /tmp/demo && set -o pipefail && go test ./... | tee /tmp/log', "bash -o pipefail -c 'go test ./... | tail -5'", "bash -eo pipefail -c 'go test ./... | tail -5'", 'set -euo pipefail\nNOW=$(date)\ngo test ./... | tail -5']) {
+  for (const command of ['set -o pipefail; go test ./... | tail -5', 'set -euo pipefail\ngo test ./... | grep ok | head -3', 'cd /tmp/demo && set -o pipefail && go test ./... | tee /tmp/log', "bash -o pipefail -c 'go test ./... | tail -5'", "bash -eo pipefail -c 'go test ./... | tail -5'", 'set -euo pipefail\nNOW=$(date)\ngo test ./... | tail -5',
+    'set -o pipefail\nlog() { echo hi; }\nlog start\ngo test ./... | tail -5', 'set -o pipefail\nARGS=()\ngo test ./... | tail -5', 'set -o pipefail\ncase $X in a) echo a;; esac\ngo test ./... | tail -5', '(set -o pipefail; log() { echo hi; }; go test ./... | tail -5)']) {
     assert.equal(await stateOf(EDIT(), check(command)), 'passed', command)
   }
   for (const command of ['go test ./... | tail -5; set -o pipefail', 'set -o pipefail; set +o pipefail; go test ./... | tail -5', '(set -o pipefail); go test ./... | tail -5', '(set -o pipefail) && (go test ./... | tail -5)', 'echo "set -o pipefail"; go test ./... | tail -5',
@@ -1073,20 +1078,21 @@ test('a pipe shows the result only where pipefail is on', async () => {
 })
 
 test('a loop or condition that ended before the check hides nothing', async () => {
-  for (const command of ['until curl -s localhost:3000; do sleep 1; done; npx playwright test', 'if [ -d web ]; then cd web; fi; npm test', 'cd /tmp/demo || { echo gone; exit 1; }; npm test', '! grep -q TODO a.go && npm test']) {
+  for (const command of ['until curl -s localhost:3000; do sleep 1; done; npx playwright test', 'if [ -d web ]; then cd web; fi; npm test', 'cd /tmp/demo || { echo gone; exit 1; }; npm test', 'cd /tmp/demo || exit; npm test', 'cd /tmp/demo || exit $?; npm test', '! grep -q TODO a.go && npm test']) {
     assert.equal(await stateOf(EDIT(), check(command)), 'passed', command)
     if (!command.startsWith('!')) assert.equal(await stateOf(EDIT(), check(command, 'Exit code 1\nno', { isError: true })), 'failed', command)
   }
 })
 
-test('a check inside "bash -c" passes only when it surely ran', async () => {
+test('a check in brackets, after "||" or inside "bash -c" passes only when it surely ran', async () => {
   for (const command of ["test -f ok || bash -c 'go test ./...'", "! bash -c 'go test ./...'"]) assert.notEqual(await stateOf(EDIT(), check(command)), 'passed', command)
+  for (const command of ['! (go test ./...)', "(test -f ok) || bash -c 'go test ./...'", "test -f ok || (cd /tmp/demo && bash -c 'go test ./...')", '(test -f ok) || go test ./...', 'test -n $(which jq) || go test ./...', "! (bash -c 'go test ./...')"]) assert.notEqual(await stateOf(EDIT(), check(command)), 'passed', command)
   assert.equal(await stateOf(EDIT(), check("go vet ./... && bash -c 'go test ./...'")), 'passed')
 })
 
 test('installing packages is no check', async () => {
   assert.equal(await stateOf(EDIT(), check('npm ci')), 'none')
-  assert.equal(await stateOf(EDIT(), check('npm run ci')), 'passed')
+  for (const command of ['npm run ci', 'yarn ci']) assert.equal(await stateOf(EDIT(), check(command)), 'passed', command)
 })
 
 test('sbt is a check, and one that ran no tests did not pass', async () => {
