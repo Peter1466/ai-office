@@ -1,7 +1,7 @@
 // @ts-nocheck
 // What needs the person, why somebody is not moving, and what looks wrong.
 import path from 'node:path'
-import { findWorktree, readCheckout } from './checkout.ts'
+import { locate, readCheckout } from './checkout.ts'
 import { isAnswered, readPermission } from './decide.ts'
 import { RECENT } from './scan.ts'
 import { settings } from './settings.ts'
@@ -114,16 +114,25 @@ export function blockerOf(p, { session, record, people }, needs, now) {
 // Its chat may not be in view, so a warning names both
 const nameIn = p => p.chat ? `${p.name} in ${clip(p.chat, 40)}` : p.name
 const nameBranch = root => { const { branch, folder } = readCheckout(root) || {}; return branch ? `on ${clip(branch, 60)}` : `in ${clip(folder || base(root), 60)}` }
+// Who changed each file, by where it really is; with one writer there is nothing to compare
+function groupWrites(writes) {
+  const files = new Map()
+  if (new Set(writes.map(w => w.p)).size < 2) return files
+  for (const { p, at, file: written } of writes) {
+    const place = path.isAbsolute(written) ? locate(path.dirname(written)) : { root: '' }, file = place.folder ? path.join(place.folder, path.basename(written)) : written
+    const { by = new Map() } = files.get(file) || {}
+    by.set(p, Math.max(at, by.get(p) || 0))
+    files.set(file, { ...place, by })
+  }
+  return files
+}
 // Two chats at work on the same file of one repository, each in a worktree of its own; one line for each pair of people
-function listOtherBranches(writers) {
-  const all = [...writers].flatMap(([file, by]) => by.map(w => ({ ...w, file })))
-  if (new Set(all.map(w => w.p.session)).size < 2) return []
+function listOtherBranches(files) {
   const paths = new Map(), pairs = new Map()
-  for (const w of all) {
-    const tree = path.isAbsolute(w.file) && findWorktree(path.dirname(w.file))
-    if (!tree) continue
-    const key = `${tree.commonDir}\n${path.relative(tree.root, w.file)}`
-    paths.set(key, [...(paths.get(key) || []), { ...w, root: tree.root }])
+  for (const [file, { root, commonDir, by }] of files) {
+    if (!root) continue
+    const key = `${commonDir}\n${path.relative(root, file)}`
+    paths.set(key, [...(paths.get(key) || []), ...[...by].map(([p, at]) => ({ p, at, file, root }))])
   }
   for (const same of paths.values()) for (const [i, a] of same.entries()) for (const b of same.slice(i + 1)) {
     if (a.root === b.root || a.p.session === b.p.session) continue
@@ -139,11 +148,11 @@ function listOtherBranches(writers) {
 
 // Writes and risky calls come from the background reading of each person's transcript
 export function warningsOf(people, tallyOf, now) {
-  const warnings: any[] = [], writers = new Map()
+  const warnings: any[] = [], writes = []
   for (const p of people) {
     const tally = tallyOf(p)
     // A handover is not a clash: both writers have to be at work, not idle or waiting for the other
-    if (['working', 'thinking', 'waiting'].includes(p.status) && p.blocker?.kind !== 'agent') for (const [file, at] of tally?.writes || []) if (now - at <= RECENT) writers.set(file, [...(writers.get(file) || []), { p, at }])
+    if (['working', 'thinking', 'waiting'].includes(p.status) && p.blocker?.kind !== 'agent') for (const [file, at] of tally?.writes || []) if (now - at <= RECENT) writes.push({ p, at, file })
     const done = (tally?.prod || []).map(x => x.at).filter(at => now - at <= RECENT)
     const open = [...(tally?.risky?.values() || [])].filter(at => now - at <= RECENT && !isOver(p))
     const count = done.length > 1 ? ` (${done.length} times)` : ''
@@ -155,10 +164,12 @@ export function warningsOf(people, tallyOf, now) {
     if (p.lead && p.status === 'idle' && p.proof?.state === 'failed')
       warnings.push({ id: `failing:${p.id}`, kind: 'failing', text: `${nameIn(p)} stopped with a failed check: ${p.proof.command}`, people: [p.id], at: p.proof.checkedAt, checkedAt: p.proof.checkedAt })
   }
-  for (const [file, all] of writers) {
-    if (all.length < 2) continue
-    warnings.push({ id: `same-file:${file}`, kind: 'same-file', text: `${all.map(w => nameIn(w.p)).join(' and ')} both changed ${base(file)}`, people: all.map(w => w.p.id), at: Math.max(...all.map(w => w.at)) })
+  const files = groupWrites(writes)
+  for (const [file, { by }] of files) {
+    if (by.size < 2) continue
+    const all = [...by.keys()]
+    warnings.push({ id: `same-file:${file}`, kind: 'same-file', text: `${all.map(nameIn).join(' and ')} both changed ${base(file)}`, people: all.map(p => p.id), at: Math.max(...by.values()) })
   }
-  warnings.push(...listOtherBranches(writers))
+  warnings.push(...listOtherBranches(files))
   return warnings.map(w => ({ ...w, text: clip(mask(w.text), 400) }))
 }

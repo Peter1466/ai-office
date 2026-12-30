@@ -114,6 +114,8 @@ jobs:
       - name: The plugin installs from git and runs on the newest Paseo
         id: load
         continue-on-error: true
+        # Below the job's, so one that hangs is a warning too
+        timeout-minutes: 4
         run: |
           npm install --prefix "$RUNNER_TEMP/paseo" --ignore-scripts --no-audit --no-fund @getpaseo/cli@latest
           node scripts/load.mjs | tee "$RUNNER_TEMP/load.log"

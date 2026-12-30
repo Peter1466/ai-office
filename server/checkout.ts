@@ -57,16 +57,19 @@ export function readCheckout(folder) {
   return checkout
 }
 
-// Which worktree of which repository a folder is in; that seldom changes, so it is looked up once a minute
+// One folder can be reached by two names, such as /tmp and /private/tmp; a deleted one is where its parent was
+function findRealFolder(folder) {
+  try { return fs.realpathSync(folder) } catch { const up = path.dirname(folder); return up === folder ? folder : path.join(findRealFolder(up), path.basename(folder)) }
+}
+// Where a folder really is, and which worktree of which repository that is; it seldom changes, so it is looked up once a minute
 const PLACED_FOR = 60_000, MOST_PLACED = 5000
 const placed = new Map()
-export function findWorktree(folder) {
+export function locate(folder) {
   const now = Date.now(), known = placed.get(folder)
-  if (known && now - known.at < PLACED_FOR) return known.worktree
+  if (known && now - known.at < PLACED_FOR) return known.place
   if (placed.size >= MOST_PLACED) placed.clear()
-  let worktree = null
-  // One repository can be reached by two names, such as /tmp and /private/tmp
-  try { const repo = findRepo(folder); worktree = repo && { root: repo.root, commonDir: fs.realpathSync(repo.commonDir) } } catch { /* no warning */ }
-  placed.set(folder, { at: now, worktree })
-  return worktree
+  const place = { folder: isNetworkPath(folder) ? folder : findRealFolder(folder), root: '', commonDir: '' }
+  try { const repo = !isNetworkPath(folder) && findRepo(place.folder); if (repo) Object.assign(place, { root: repo.root, commonDir: findRealFolder(repo.commonDir) }) } catch { /* no warning */ }
+  placed.set(folder, { at: now, place })
+  return place
 }

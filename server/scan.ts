@@ -6,6 +6,7 @@ import { createReader, isCodexLog } from './codex.ts'
 import { databaseOf } from './describe.ts'
 import { CACHE } from './paths.ts'
 import { settle, startScript, takeEdit, takeShellEdits } from './proof.ts'
+import { fingerprintShow } from './settings.ts'
 import { resultText } from './text.ts'
 
 export const RECENT = 30 * 60_000
@@ -127,12 +128,18 @@ function forgetOld(tally, now) {
 // What was learned is kept on disk, so the board is full again straight after a reload
 export const tallies = new Map(), opened = new Map(), views = new Map()
 let saving = null
+// All that is kept of a chat: never its name, its folder or its tool
+const CHAT_FIELDS = 'seenAt,isShown,show'
+// One kept by an earlier version is not known to be shown
+const readKeptChat = (chat, now) => ({ seenAt: Number(chat?.seenAt) || now, isShown: chat?.isShown === true, show: String(chat?.show ?? '') })
 function restore() {
   try {
     const kept = JSON.parse(fs.readFileSync(CACHE, 'utf8'))
     if (kept.version !== 8) return
     for (const [file, v] of kept.scans) tallies.set(file, { ...newTally(), ...v, ...Object.fromEntries(MAPS.map(k => [k, new Map(v[k])])), asking: new Set(v.asking) })
-    for (const [id, urls, chat] of kept.opened) opened.set(id, { urls: new Map(urls), chat, isBusy: false, isRead: false, at: 0 })
+    for (const [id, urls, chat] of kept.opened) opened.set(id, { urls: new Map(urls), chat: readKeptChat(chat, Date.now()), isBusy: false, isRead: false, at: 0 })
+    // Written again without what an earlier version kept of a chat
+    if (kept.opened.some(([, , chat]) => Object.keys(chat || {}).join() !== CHAT_FIELDS)) save()
     // Shown at once; unfinished ones are asked about again straight away, merged and closed ones at their usual pace
     for (const [url, pr, readAt] of kept.views) views.set(url, { pr, readAt, askedAt: pr.state === 'merged' || pr.state === 'closed' ? Date.now() : 0, isBusy: false })
   } catch { /* first run, or an unreadable cache: everything is read again */ }
@@ -144,7 +151,7 @@ export function save() {
       version: 8,
       // A half read line is read again next time, so the offset stops before it
       scans: [...tallies].map(([file, { rest, ...v }]) => [file, { ...v, offset: v.offset - rest.length, ...Object.fromEntries(MAPS.map(k => [k, [...v[k]]])), asking: [...v.asking] }]),
-      opened: [...opened].map(([id, v]) => [id, [...v.urls], v.chat]),
+      opened: [...opened].filter(([, v]) => v.urls.size).map(([id, v]) => [id, [...v.urls], v.chat]),
       views: [...views].filter(([, v]) => v.pr).map(([url, v]) => [url, v.pr, v.readAt]),
     }
     try {
@@ -202,12 +209,23 @@ export function openedBy(id, file, crew = []) {
   return state
 }
 
-// Which chat a pull request came from, kept for when that chat is closed. Told again now and then, so its last day is known
+// A pull request outlives its chat on the list for this long
+const CHAT_GONE_KEPT = 14 * 24 * 60 * 60_000
+// Whether each open chat is shown, kept for when it is closed. Told again now and then, so its last day is known
 const SEEN_EVERY = 60 * 60_000
-export function rememberChat({ sessionId, name, tool, cwd }, now) {
-  const state = opened.get(sessionId), was = state?.chat
-  if (!state?.urls.size) return
-  if (was?.name === name && now - was.seenAt < SEEN_EVERY) return
-  state.chat = { name, tool, cwd, seenAt: now }
-  save()
+export function rememberChats(chats, now) {
+  const show = fingerprintShow()
+  for (const { id, isShown } of chats) {
+    const state = opened.get(id), was = state?.chat
+    if (!state?.urls.size) continue
+    if (was?.isShown === isShown && was.show === show && was.seenAt <= now && now - was.seenAt < SEEN_EVERY) continue
+    state.chat = { seenAt: now, isShown, show }
+    save()
+  }
+  for (const [id, { chat }] of opened) {
+    if (!chat) continue
+    // The clock was set back
+    if (chat.seenAt > now) chat.seenAt = now
+    if (now - chat.seenAt > CHAT_GONE_KEPT) { opened.delete(id); save() }
+  }
 }

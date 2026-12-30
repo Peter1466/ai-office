@@ -3,6 +3,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
+import { createHash } from 'node:crypto'
 import { z } from 'zod'
 
 export const SETTINGS_FILE = process.env.AGENT_OFFICE_SETTINGS || path.join(os.homedir(), '.config', 'agent-office', 'settings.json')
@@ -51,6 +52,8 @@ export function settings() {
 // Plain text, any case; an empty entry matches nothing
 const mentions = (name, text) => !!text && String(name ?? '').toLowerCase().includes(text.toLowerCase())
 export const isShownName = name => { const show = settings().show.filter(Boolean); return !show.length || show.some(t => mentions(name, t)) }
+// Tells one "show" from another without saying what it holds
+export const fingerprintShow = () => createHash('sha256').update(JSON.stringify(settings().show)).digest('hex').slice(0, 16)
 export const nicknameOf = name => Object.entries(settings().nicknames).find(([text]) => mentions(name, text))?.[1]
 export const isStandingTeam = session => settings().standingTeams.includes(session)
 export const isMergedByOthers = url => settings().cannotMerge.some(repo => !!repo && String(url).toLowerCase().includes(`github.com/${repo.toLowerCase()}/pull/`))

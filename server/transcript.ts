@@ -136,12 +136,13 @@ export class Transcript {
   }
   // A new prompt ends the turn before it: what was asked there stays open until the person writes
   startTurn(isFromUser) {
-    if (isFromUser) { this.ask = this.final = null; this.workedAt = 0 }
+    // A command such as /usage, or a notification, goes on with nothing, so a stop stays
+    if (isFromUser) { this.ask = this.final = null; this.workedAt = 0; this.stopped = '' }
     else if (this.said && findQuestion(this.said.text)) this.ask = this.said
-    this.said = null; this.isEnded = false; this.stopped = ''
+    this.said = null; this.isEnded = false
   }
-  // An answer from before is not what this turn came to
-  stop(why, at) { this.stopped = why; this.stoppedAt = at; this.said = this.final = null; this.isEnded = false }
+  // The same stop again, with nothing done in between, is still that stop. An answer from before is not what this turn came to
+  stop(why, at) { if (this.stopped !== why) this.stoppedAt = at; this.stopped = why; this.said = this.final = null; this.isEnded = false }
   // What a turn that is over came to, in words or without any
   get outcome() { return this.final || (this.workedAt && !this.stopped ? this.said || { text: '', at: this.workedAt } : null) }
   question(isTurnOver) { return isTurnOver && this.said && findQuestion(this.said.text) ? this.said : this.ask }
@@ -163,8 +164,7 @@ export class Transcript {
       this.lastAt = at
       // Claude writes some answers itself, such as after a stop, and those are nobody's work
       const isOwn = !row.message.model?.startsWith('<')
-      if (content.length) this.stopped = ''
-      if (content.length && isOwn) this.workedAt = at
+      if (content.length && isOwn) { this.workedAt = at; this.stopped = '' }
       if (row.message.model && isOwn) this.model = row.message.model
       for (const b of content) {
         if (b.type === 'tool_use') this.startTool(b.id, b.name, b.input, at)

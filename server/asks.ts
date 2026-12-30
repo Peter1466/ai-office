@@ -11,13 +11,17 @@ const CLAUSE = String.raw`(?:^|[,;:.()—–]\s*|\s-\s+|\b(?:so|and|then|but|or)
 // "Approve" is mostly said of others: it asks at the start, after "please", or after what I am about to do
 const APPROVE = String.raw`(?:^(?:just )?|(?<!\bto )\bplease |^(?:before|if|when|once|so|for|to)\b[^,:]*\b(?:i|me|my)\b[^,:]*[,:]\s*)`
 
+const LEAVE = '(?:paste|share|post|drop|send|put|attach|upload)'
+
 // What the person is to tell or send me. Said under an "if", it is for later
 const TO_ME = [
   // Tell me which, whether, when it is done
   String.raw`${CLAUSE}(?:let me know|tell me|show me) (?:which\b|what (?!you think|else|you make)|where\b|who\b|how (?:you(?:['’]d| would)? (?:like|want|prefer)|to (?:${DO_IT})|i should)|whether (?:to|i should|we should|you want me to)\b|(?:whether|if)\b.* or\b(?! any)|if (?:i|we) should (?:${DO_IT})\b|if you want me to (?:${DO_IT})\b|to (?:${DO_IT}|follow|use)\b|(?:once|when) (?:it|that|you|they|the)\b|\w+ or \w+\W*$)`,
   String.raw`${CLAUSE}(?:let me know|tell me|ping me|say so|say the word)(?:,? and|,? then) ${I_WILL}`,
   // Give me what is missing
-  String.raw`${CLAUSE}(?:send|give|copy|forward|get|hand|paste|point|show) (?:me|over)\b`, String.raw`${CLAUSE}(?:paste|share|post|drop|send|put|attach|upload)\b.* here\b`,
+  String.raw`${CLAUSE}(?:send|give|copy|forward|get|hand|paste|point|show) (?:me|over)\b`,
+  // "I'll watch it and post the result here" is mine to do, and "Drop the file here and the import starts" says how something works
+  String.raw`^(?!.*(?:\b(?:i|we|will)\b|['’]ll\b).*\b${LEAVE}\b.* here\b)(?:.*?)${CLAUSE}${LEAVE}\b.* here\b(?!,? and (?:the|it|its|they|this|that|an?)\b)`,
   String.raw`${CLAUSE}(?:share|send|provide|give|run|add|install|restart|open|log in|sign in)\b.*\b(?:so (?:that )?i can|before i)\b`,
 ].map(ask => new RegExp(ask, 'i'))
 const IS_IF = /^(?:(?:and|but|or|so|also),?\s+)?if\b|[,;:—–(]\s*(?:(?:and|but|or|so)\s+)?if\b/i
@@ -35,8 +39,11 @@ const ENGLISH = [
   // I can't go on
   String.raw`\bi(?:['’]m| am)? (?:still |only |just |now )?need (?:your?\b|the\b|an?\b|it\b|one\b|two\b|three\b|them\b|[\w.-]+['’]s\b|to (?:know|see|hear)\b)(?!.*\bnothing\b)`, String.raw`\bneed from you\b`, String.raw`\bi['’]d like (?:your\b|you to\b)`,
   String.raw`(?:^|\bi(?:['’]m| am) |\band |[,;:—–]\s*)(?:still |now )?(?:waiting (?:for|on)|awaiting) you(?:\W*$|r (?:${YOUR_WORD})\b)`, String.raw`\bi(?:['’]ll| will) wait (?:for|on|until) you`, String.raw`\bi(?:['’]m| am) waiting for an? (?:explicit |clear |written )?(?:yes|ok|okay|go)\b`, String.raw`\bi(?:['’]ll| will)\b.*\b(?:once|as soon as|after|when) you(?:['’](?:re|ve)| are| have)\b`,
-  String.raw`\bi(?:['’]m| am) (?:blocked|stuck)\b(?! by (?:ci|the build))`, String.raw`\bi(?:['’]m| am) (?:holding|pausing|stopping)\b(?:(?! back).)*(?:\bhere\W*$|\byou\b)`,
-  String.raw`\b(?:i(?:['’]ll| will)|i(?:['’]m| am)|holding|nothing|won['’]t)\b.*\b(?:until|as soon as|once|after|when) you(?:['’]ve| have)? ${DECIDES}\b`,
+  String.raw`\bi(?:['’]m| am) (?:blocked|stuck)\b(?! by (?:ci|the build))`, String.raw`\bi(?:['’]m| am) (?:holding|pausing|stopping)\b(?:(?! back).)*\byou\b`,
+  // Not when the work is over, or when it is somebody else who pauses
+  String.raw`^(?!.*\b(?:completed?|done|finished|merged|nothing (?:left|more|else))\b).*\bi(?:['’]m| am) (?:holding|pausing|stopping)(?: (?:it|work|right|just|up|off))* here\W*$`,
+  // "Then I'll do the rest once you agree" is the plan, told after an ask or without one
+  String.raw`^(?!then\b).*\b(?:i(?:['’]ll| will)|i(?:['’]m| am)|holding|nothing|won['’]t)\b.*\b(?:until|as soon as|once|after|when) you(?:['’]ve| have)? ${DECIDES}\b`,
   String.raw`^(?:once|as soon as|after|when|if) you(?:['’]ve| have)? (?:confirm|approve|decide|choose|pick|agree|reply|answer)(?:d|ed)?\b[^,]{0,80},\s*${I_WILL}`,
   String.raw`\bi (?:can['’]t|cannot|can not) (?:continue|go on|proceed|finish|start|go further)\b.*\b(?:without|until|unless)\b.*\byour?\b`,
   String.raw`\bi['’]d rather you\b`, String.raw`${CLAUSE}come back here\b`, String.raw`\bfor me before i\b`,

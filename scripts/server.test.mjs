@@ -4134,11 +4134,22 @@ test('asks without a question mark are found, and no finished answer is taken fo
     'Both work. Let me know which option you prefer.': 'Let me know which option you prefer.', '两种方案都可以。要我继续吗？': '要我继续吗？', 'الخطة جاهزة. أنتظر موافقتك.': 'أنتظر موافقتك.',
     'Click Merge on it, since only you can.': 'Click Merge on it, since only you can.', "Before it does, I need Robin's real name.": "Before it does, I need Robin's real name.", 'To finish my part, confirm the number before I send it.': 'To finish my part, confirm the number before I send it.',
     'Nothing gets pushed until you choose.': 'Nothing gets pushed until you choose.', 'Say "merge" and I\'ll do it.': 'Say "merge" and I\'ll do it.', "Tell me when it's live.": "Tell me when it's live.", "If you agree, I'll merge it.": "If you agree, I'll merge it.", "Once you approve, I'll merge.": "Once you approve, I'll merge.",
+    "This needs a choice, so I'm stopping here.": "This needs a choice, so I'm stopping here.", 'Run it and paste the output here.': 'Run it and paste the output here.', "I'll merge it once you approve.": "I'll merge it once you approve.",
     'Tell me which one to use. I already went ahead with the first.': undefined, 'Let me know if you need anything else.': undefined, 'Tell me if you want more.': undefined,
   })) assert.equal(findQuestion(text)?.question, question, text)
   const from = performance.now()
   for (const word of ['tell me ', 'I need the ', 'please send, ', 'once you, ', 'خبرني، ', 'a', '？']) findQuestion(word.repeat(200_000 / word.length))
   assert.ok(performance.now() - from < 2000, 'long answers are read quickly')
+})
+
+test('an endless answer is read quickly, and its last part still asks', async () => {
+  const { plainWords } = await load('text.ts'), from = performance.now()
+  for (const mark of ['"', '*', '`', '_', '”', '“', '[', '[](', ' **a', '| ']) { const text = 'x ' + mark.repeat(100_000 / mark.length) + '\nx'; findQuestion(text); plainWords(text) }
+  assert.ok(performance.now() - from < 3000, `${Math.round(performance.now() - from)} ms`)
+  const long = 'Some words that say nothing. '.repeat(1000)
+  assert.equal(findQuestion(`${long}\n\nShould I merge it?`)?.question, 'Should I merge it?')
+  assert.equal(findQuestion('```\n' + long + '\nShould I merge it?\n```'), null, 'code that began before the last part')
+  assert.equal(plainWords('| a | b |\n[x](y) **c** `d`'), 'a, b\nx c d')
 })
 
 test('an ask cut out of bold text shows no stray marks, in the row or in Today', () => {
@@ -4186,8 +4197,8 @@ test('a turn that ended without a finished answer is still in one group', async 
   for (const { what, expected, s } of chats) assert.deepEqual(groupsOf(s), expected, what)
   assert.deepEqual([3, 4, 8].map(i => readReady(chats[i].s)[0].text), ['Finished without a written answer', 'All of it.', 'Finished without a written answer'])
   const longer = chats[0].s
-  longer.add({ ...asked('Go on from there'), isMeta: true })
-  assert.deepEqual(longer.read().needs, [], 'Claude goes on by itself')
+  longer.add({ ...asked('Go on from there'), isMeta: true }, said('The second half.'))
+  assert.deepEqual(longer.read().needs, [], 'Claude went on by itself')
 })
 
 test('a Codex turn that ended without words is ready, and one the person stopped is not', needsCodex, () => withCodex(async () => {
@@ -4211,8 +4222,41 @@ test('a stopped lead is a need until its chat goes on, and each stop is a new on
   const [again] = s.read().needs
   assert.notEqual(again.id, need.id)
   assert.deepEqual([again.kind, again.text, counted()], ['stopped', 'Stopped before it was done', before])
+  // The same reason again, with nothing done in between, is the same stop: cleared stays cleared
+  assert.equal(dismiss({ needId: again.id }).status, 'sent')
+  s.add(notification(), failed('server_error', undefined, -1))
+  assert.deepEqual([s.read().needs, s.read().people[0].stopped], [[], 'error'])
+  s.add(asked('Go on', { ago: -1 }), failed('server_error', undefined, -2))
+  const [third] = s.read().needs
+  assert.ok(third, 'the person asked in between')
+  s.add(notification(), called('w1', 'Bash', { command: 'ls' }), result('w1'), failed('server_error', undefined, -3))
+  assert.notEqual(s.read().needs[0].id, third.id, 'work was done in between')
   s.add(asked('Go on', { ago: 0 }))
   assert.deepEqual([s.read().needs, counted()], [[], before - 1])
+})
+
+// As Claude logs a command such as /usage, which asks nothing of it
+const ranCommand = name => [
+  { ...asked('<local-command-caveat>x</local-command-caveat>'), isMeta: true, origin: undefined, promptSource: undefined },
+  { ...asked(`<command-name>${name}</command-name>`), origin: undefined, promptSource: undefined },
+  { ...asked('<local-command-stdout>x</local-command-stdout>'), origin: undefined, promptSource: undefined },
+  { type: 'system', subtype: 'local_command', timestamp: ago(0), content: `<command-name>${name}</command-name>` },
+]
+test('only a prompt or new work ends a stop, not a command, a notification or words Claude puts in itself', async () => {
+  configure(BASE)
+  const make = () => makeSession([asked('Start'), called('u1', 'Bash', { command: 'ls' }), result('u1'), failed('rate_limit', 'You have hit your limit')])
+  const s = make(), [need] = s.read().needs
+  await untilRead(s)
+  for (const rows of [ranCommand('/usage'), [notification()], [{ ...asked('A teammate reports.'), isMeta: true, origin: { kind: 'peer' } }], [{ ...said('No response requested.'), message: { ...said('No response requested.').message, model: '<synthetic>' } }]]) {
+    s.add(...rows)
+    assert.deepEqual([s.read().needs.map(n => n.id), readReady(s)], [[need.id], []])
+  }
+  s.add(said('Went on and finished.', { ago: 0 }))
+  await untilReady(s)
+  assert.deepEqual([s.read().needs, readReady(s).length], [[], 1])
+  const prompted = make()
+  prompted.add(asked('Go on', { ago: 0 }))
+  assert.deepEqual(prompted.read().needs, [])
 })
 
 test('a stop that is not the lead\'s own end, or not of now, is no need', async () => {
@@ -4247,7 +4291,9 @@ test('a stop is announced once, in words that say nothing of the chat', async ()
   await passes()
   assert.deepEqual(sent.slice(already).map(x => x.body).filter(x => x.includes('stopped before')), ['A Claude chat stopped before it was done'])
   assert.doesNotMatch(JSON.stringify(sent), /PRIVATE|Demo/)
-  assert.ok(s)
+  s.add(notification(), failed('server_error', 'PRIVATE', 0))
+  await passes()
+  assert.equal(sent.slice(already).filter(x => x.body.includes('stopped before')).length, 1, 'the same stop again is no news')
   configure(BASE); stopNotify()
 })
 
@@ -4266,7 +4312,7 @@ test('a stop hides no blocked job of its chat, and clearing it clears no job', (
 test('no pull request is said to be of a closed chat while open Codex chats are not known', needsCodex, () => withCodex(async () => {
   configure(BASE)
   const { opened, views } = await load('scan.ts'), url = 'https://github.com/octo/held/pull/1'
-  opened.set('held', { urls: new Map([[url, 1]]), chat: { name: 'Demo held', tool: 'codex', cwd: '', seenAt: Date.now() } })
+  opened.set('held', { urls: new Map([[url, 1]]), chat: { seenAt: Date.now(), isShown: true, show: (await load('settings.ts')).fingerprintShow() } })
   views.set(url, { pr: { url, number: 1, title: 'Held', state: 'open', checks: 'none', review: 'waiting', paths: [] }, askedAt: Date.now(), isBusy: false })
   const isListed = () => codexRead().prs.some(pr => pr.url === url)
   const s = makeThread(prompted('Start demo'))
@@ -4317,6 +4363,19 @@ test('the same file changed by two chats in two worktrees is one quiet warning t
   assert.ok(!found().some(x => x.people.includes(a.id) && x.people.includes(c.id)))
 })
 
+test('one folder reached by two names is one folder, also after it was deleted', async () => {
+  configure(BASE)
+  const real = makeRepo().main, link = path.join(HOME, 'linked-' + ++made)
+  fs.symlinkSync(real, link, 'junction')
+  const edit = (id, file) => [called(id, 'Edit', { file_path: file }), result(id)], busy = called('n', 'Read', { file_path: '/tmp/x' })
+  const at = (...files) => makeSession([asked('Start'), ...files.flatMap((f, i) => edit('s' + i, f)), busy], { status: 'busy' })
+  const a = at(path.join(real, 'a'), path.join(real, 'gone', 'b')), b = at(path.join(link, 'a')), c = at(path.join(link, 'gone', 'b'))
+  const both = at(path.join(real, 'mine'), path.join(link, 'mine')), all = [a, b, c, both]
+  for (let i = 0; i < 400 && !all.every(s => s.read().people[0].tokens); i++) await sleep(20)
+  const mine = officeState('all').warnings.filter(w => all.some(s => w.people.includes(s.id))).map(w => [w.kind, w.people.toSorted()])
+  assert.deepEqual(mine.toSorted((x, y) => x[1][1].localeCompare(y[1][1])), [['same-file', [a.id, b.id]], ['same-file', [a.id, c.id]]])
+})
+
 test('two people of one chat in two worktrees raise no warning', async () => {
   configure(BASE)
   const repo = makeRepo(), member = folder => ({ rows: [called('m' + folder, 'Edit', { file_path: path.join(folder, 'a') }), result('m' + folder), called('n' + folder, 'Read', { file_path: '/tmp/x' })] })
@@ -4344,22 +4403,37 @@ test('a pull request stays on the list after its chat closed, by the rules of th
     // Only the view of everybody has them
     const other = makeSession([asked('Start')])
     assert.deepEqual(mine(other.id), [])
-    // Kept over a reload, with the name that says whether it is shown
+    // Kept over a reload, without its name, folder or tool
     await sleep(2300)
     const kept = JSON.parse(fs.readFileSync(process.env.AGENT_OFFICE_CACHE, 'utf8')).opened.find(([id]) => id === s.id)
-    assert.match(kept[2].name, /^Demo/)
+    assert.deepEqual([kept.length, Object.keys(kept[2]), kept[2].isShown], [3, ['seenAt', 'isShown', 'show'], true])
+    assert.doesNotMatch(JSON.stringify(kept[2]), /demo/i)
     const { chat } = opened.get(s.id)
     configure({ ...BASE, show: ['nothing like it'] })
     assert.deepEqual(mine(), [], 'its chat is not shown')
+    // Whether this one would be shown can't be told without its name
+    configure({ ...BASE, show: ['demo', 'more'] })
+    assert.deepEqual(mine(), [], 'the setting is another one')
     configure(BASE)
+    assert.deepEqual(mine(), [1, 2, 4])
+    // While a session file is half written, an open chat could be the missing one
+    write(file, '{"pid":')
+    assert.deepEqual(mine(), [])
+    fs.rmSync(file)
+    assert.deepEqual(mine(), [1, 2, 4])
     opened.get(s.id).chat = undefined
     assert.deepEqual(mine(), [], 'nobody knows whose it is')
     opened.get(s.id).chat = { ...chat, seenAt: Date.now() - 15 * DAY }
-    assert.deepEqual(mine(), [], 'two weeks are over')
-    opened.get(s.id).chat = { ...chat, seenAt: Date.now() - 13 * DAY }
+    const entry = opened.get(s.id)
+    assert.deepEqual([mine(), opened.has(s.id)], [[], false], 'two weeks are over')
+    opened.set(s.id, { ...entry, chat: { ...chat, seenAt: Date.now() - 13 * DAY } })
     assert.deepEqual(mine(), [1, 2, 4])
+    // The clock was set back since
+    opened.get(s.id).chat = { ...chat, seenAt: Date.now() + 100 * DAY }
+    assert.deepEqual(mine(), [1, 2, 4])
+    assert.ok(opened.get(s.id).chat.seenAt <= Date.now())
     // A hidden chat that opened it too keeps it off the list
-    opened.set('copy', { urls: new Map([[urls[0], 1]]), chat: { ...chat, name: 'Private work' } })
+    opened.set('copy', { urls: new Map([[urls[0], 1]]), chat: { ...chat, isShown: false } })
     assert.deepEqual(mine(), [2, 4])
     opened.delete('copy')
     // Given a hidden name while it was open
@@ -4367,8 +4441,45 @@ test('a pull request stays on the list after its chat closed, by the rules of th
     assert.deepEqual(mine(), [])
     fs.rmSync(file)
     assert.deepEqual(mine(), [], 'the last name counts')
+    // The same while the panel is closed and only the badge is counted
+    write(file, open)
+    assert.deepEqual(mine(), [1, 2, 3, 4])
+    write(file, JSON.stringify({ ...JSON.parse(open), name: 'Private work too' }))
+    countNeeds()
+    fs.rmSync(file)
+    assert.deepEqual(mine(), [], 'a count sees the new name')
     write(file, open)
   })
+})
+
+test('a cache of an earlier version loses the names of its chats, and entries end', () => {
+  const file = path.join(HOME, 'cache-earlier', 'pulls.json'), url = 'https://github.com/octo/kept/pull/1', now = Date.now(), DAY = 24 * 60 * MINUTE
+  const named = seenAt => ({ name: 'SECRETNAME', tool: 'codex', cwd: '/tmp/SECRETNAME', seenAt })
+  write(file, JSON.stringify({ version: 8, scans: [], views: [], opened: [['named', [[url, 1]], named(now)], ['old', [[url, 1]], named(now - 15 * DAY)], ['ahead', [[url, 1]], named(now + DAY)], ['plain', [[url, 1]]], ['none', []]] }))
+  const start = then => {
+    const script = `const { rememberChats } = await import(${JSON.stringify(pathToFileURL(path.join(SERVER, 'scan.ts')).href)}); ${then}; setTimeout(() => {}, 2500)`
+    const run = spawnSync(process.execPath, ['--input-type=module', '-e', script], { env: { ...process.env, AGENT_OFFICE_CACHE: file }, encoding: 'utf8' })
+    assert.equal(run.status, 0, run.stderr)
+    return fs.readFileSync(file, 'utf8')
+  }
+  assert.doesNotMatch(start(''), /SECRETNAME|codex/, 'gone at the start, before anything is read')
+  const kept = JSON.parse(start('rememberChats([], Date.now())')).opened
+  assert.deepEqual(kept.map(([id, , chat]) => [id, chat.isShown, chat.seenAt >= now - MINUTE && chat.seenAt <= Date.now()]), [['named', false, true], ['ahead', false, true], ['plain', false, true]])
+})
+
+test('a pull request of a closed chat that GitHub does not answer about is no failed reading', async () => {
+  const { opened, views } = await load('scan.ts'), { fingerprintShow } = await load('settings.ts'), { officeReading } = await load('office.ts'), url = 'https://github.com/octo/unread/pull/1'
+  configure({ ...BASE, show: ['only this unread one'] })
+  const s = makeSession([asked('Start')], { name: 'Only this unread one' }), pr = { url, number: 1, title: 'Unread', state: 'open', checks: 'none', review: 'waiting', paths: [] }
+  const entry = { urls: new Map([[url, 1]]), isBusy: true, isRead: true, at: Date.now() }
+  views.set(url, { pr, askedAt: Date.now(), readAt: Date.now(), isBusy: false, isFailed: true })
+  opened.set('unread', { ...entry, chat: { seenAt: Date.now(), isShown: true, show: fingerprintShow() } })
+  const { state, isUnread } = officeReading('all')
+  assert.deepEqual([state.prs.map(p => p.url), isUnread], [[url], false])
+  opened.delete('unread')
+  opened.set(s.id, entry)
+  assert.equal(officeReading('all').isUnread, true, 'one of an open chat is')
+  opened.delete(s.id); views.delete(url); configure(BASE)
 })
 
 test('at most thirty pull requests of closed chats are listed, the newest ones', needsShell, async () => {

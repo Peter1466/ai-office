@@ -17,8 +17,8 @@ import { filesOf, lastChangeOf, proofOf } from './proof.ts'
 import { readReview } from './review.ts'
 import { view } from './keep.ts'
 import { placeOf } from './place.ts'
-import { isAwaiting, opened, openedBy, rememberChat, tallies } from './scan.ts'
-import { canSetNotify, isShownName, isStandingTeam, nicknameOf, settings } from './settings.ts'
+import { isAwaiting, opened, openedBy, rememberChats, tallies } from './scan.ts'
+import { canSetNotify, fingerprintShow, isShownName, isStandingTeam, nicknameOf, settings } from './settings.ts'
 import { writeSummary } from './summary.ts'
 import { newVersion } from './update.ts'
 import { follow, isLogGone, Transcript } from './transcript.ts'
@@ -240,14 +240,12 @@ function offerFix(pr, opener, records) {
   return isAskable ? { fix, fixPerson: opener.sessionId } : { fix: null, fixPerson: '' }
 }
 
-// A pull request outlives its chat on the list for this long
-const CHAT_GONE_KEPT = 14 * 24 * 60 * 60_000, MOST_FROM_CLOSED = 30
-// Those of shown chats that are closed, newest first. One whose chat is not known by name, or was hidden, is left out
+const MOST_FROM_CLOSED = 30
+// Those of shown chats that are closed, newest first. One whose chat was hidden, or may be by now, is left out
 function listFromClosed(live, now) {
-  const found = new Map(), withheld = new Set()
+  const found = new Map(), withheld = new Set(), show = fingerprintShow()
   for (const { urls, chat } of opened.values()) {
-    if (!chat) continue
-    for (const [url, at] of urls) if (!isShown(chat)) withheld.add(url); else if (now - chat.seenAt <= CHAT_GONE_KEPT) found.set(url, at)
+    if (chat) for (const [url, at] of urls) if (chat.isShown && chat.show === show) found.set(url, at); else withheld.add(url)
   }
   // An open chat lists its own, or is hidden
   for (const s of live) for (const url of opened.get(s.sessionId)?.urls.keys() || []) withheld.add(url)
@@ -260,16 +258,14 @@ function pullRequests(sessions, records, live, isEverybody) {
   for (const s of sessions) {
     try { const file = logOf(s); if (file) for (const [url, at] of openedBy(s.sessionId, file, crewFiles(s)).urls) urls.set(url, { at, opener: s }) } catch { /* never break the office */ }
   }
-  // Hidden ones too, so a name changed to a hidden one is not forgotten
-  for (const s of live) rememberChat(s, now)
-  // Until lsof has answered, an open Codex chat would read as closed
-  if (isEverybody && !areHoldersUnknown()) for (const [url, at] of listFromClosed(live, now)) urls.set(url, { at, opener: null })
+  // While a session file is half written, or lsof has not answered, an open chat would read as closed
+  if (isEverybody && !areSessionsUnsure() && !areHoldersUnknown()) for (const [url, at] of listFromClosed(live, now)) urls.set(url, { at, opener: null })
   const states = new Map([...urls.keys()].map(url => [url, prState(url)]))
   const listed = [...urls].sort((a, b) => b[1].at - a[1].at).map(([url]) => url)
   const prs = listed.map(url => states.get(url)).filter(Boolean)
   return {
     prs: prs.map(({ paths, head, isConflicting, isMergeUnknown, ...pr }) => ({ ...pr, sameFiles: sameFilesOf({ ...pr, paths }, prs), isChatClosed: !urls.get(pr.url).opener, ...offerFix({ ...pr, head, isConflicting }, urls.get(pr.url).opener, records) })),
-    isReading: !listed.every(isSettled), isUnread: listed.some(isUnreadable),
+    isReading: !listed.every(isSettled), isUnread: listed.some(url => urls.get(url).opener && isUnreadable(url)),
   }
 }
 
@@ -461,6 +457,8 @@ function readOffice(asked, isCounting = false) {
   needs.push(...jobNeeds(live, asking, now, hideAnswers))
   // Last, when every need of this reading is known
   const ready = rooms.flatMap(({ lead, ...room }) => listReady(lead, { ...room, hiddenUntil: hidden.get(lead.id) || 0, now })).sort((a, b) => b.at - a.at)
+  // Hidden ones too, and on every count: the last name a chat had says whether its pull requests are shown
+  rememberChats(live.map(s => ({ id: s.sessionId, isShown: isShown(s) })), now)
   // A count is asked all day long, so it never reaches GitHub
   const { prs, isReading, isUnread } = isCounting ? { prs: [], isReading: false, isUnread: false } : pullRequests(chosen, records, live, want === 'all')
   const warnings = isCounting ? [] : warningsOf(everyone, fileOf, now)

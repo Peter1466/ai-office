@@ -37,16 +37,18 @@ const SECRETS = [
 ]
 export const mask = text => SECRETS.reduce((s, [re, to]) => s.replace(re, to), String(text ?? ''))
 
+// Bounded, as a text of marks alone would take seconds
+const BOLD = /(?<![\w/*])\*\*(?=\S)([^\n]{0,1000}?\S)\*\*(?![\w/*])/g
 // Markdown as plain words: the marks go, and a table row reads as a short list
 export const plainWords = text => String(text ?? '')
   .replace(/^[ \t]*(```|~~~)[^\n]*$/gm, '')
   .replace(/^(?=[^\n]*-{2})(?=[^\n]*\|)[ \t|:-]+$/gm, '')
-  .replace(/^[ \t]*\|(.*?)\|?[ \t]*$/gm, (_, row) => row.split('|').map(c => c.trim()).filter(Boolean).join(', '))
+  .replace(/^[ \t]*\|(.*)$/gm, (_, row) => row.split('|').map(c => c.trim()).filter(Boolean).join(', '))
   .replace(/^[ \t]*(#{1,6}|>)[ \t]+/gm, '')
-  .replace(/!?\[([^\]\n]*)\]\([^)\s]*\)/g, '$1')
-  .replace(/(?<![\w/*])\*\*(?=\S)([^\n]*?\S)\*\*(?![\w/*])/g, '$1')
+  .replace(/!?\[([^\]\n]{0,1000})\]\([^)\s]{0,2000}\)/g, '$1')
+  .replace(BOLD, '$1')
   .replace(/(?<![\w/*])\*(?=[^\s*])([^*\n]*?[^\s*])\*(?![\w/*])/g, '$1')
-  .replace(/`+([^`\n]+)`+/g, '$1')
+  .replace(/(?<!`)`+([^`\n]+)`+/g, '$1')
 
 export const screenLines = (text, max, fromEnd) => {
   const all = mask(text).slice(fromEnd ? -8000 : 0, fromEnd ? undefined : 8000).replace(/\x1b\[[0-9;]*m/g, '').replace(/\t/g, '  ').split('\n').filter(l => l.trim())
@@ -74,7 +76,7 @@ function sentencesOf(paragraph) {
   })
 }
 // A sentence taken out of bold text keeps one half of the marks; a path such as src/** is left as it is
-const dropMarks = s => s.replace(/(?<![\w/*])\*\*(?=\S)([^\n]*?\S)\*\*(?![\w/*])/g, '$1').replace(/(?<![\w/*`])\*\*(?![\s/*])|(?<=[^\s/*`])\*\*(?![\w/*`])/g, '')
+const dropMarks = s => s.replace(BOLD, '$1').replace(/(?<![\w/*`])\*\*(?![\s/*])|(?<=[^\s/*`])\*\*(?![\w/*`])/g, '')
 const plain = s => dropMarks(s).trim().replace(/^([-*•]|\d+[.)]|#+)\s+/, '').replace(/^[*_]+|[*_]+$/g, '')
 const isList = p => p.split('\n').every(l => /^\s*([-*•]|\d+[.)]|[A-Da-d][.)]|\*\*(option )?[A-D1-9]\b)\s|^\s{2,}\S/i.test(l))
 const isAdvice = p => /^[*_\s]*(I(['’]d| would| recommend| suggest)\b|My (recommendation|pick|vote|suggestion|advice|default)\b|Recommend|Option\b|Either\b|If (you|not)\b)/i.test(p)
@@ -93,8 +95,9 @@ const explains = (s, next) => !!next && /^(why|how|what)\b/i.test(plain(s.seen))
 const saysDone = text => /^[*_\s]*(I (did|already|went ahead)\b|I(['’]ve| have) (done|already)\b|Done\b|Yes\b|No[.,])/i.test(text) || /^[^.!?]*\banyway\b/i.test(text)
 
 // The question the person is being asked: in the last paragraph, above the advice that ends a message, or a plain ask near the end
+const LAST_PART = 8000
 export function findQuestion(text) {
-  const paragraphs = spoken(text).split(/\n\s*\n/).map(p => p.trim()).filter(Boolean)
+  const paragraphs = spoken(text).slice(-LAST_PART).split(/\n\s*\n/).map(p => p.trim()).filter(Boolean)
   const all = paragraphs.map(sentencesOf)
   const answer = (i, n) => {
     const around = [...all[i].filter((_, k) => k !== n).map(s => s.text.trim()), ...paragraphs.slice(i + 1)].join(' ')
