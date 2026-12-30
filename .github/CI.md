@@ -6,7 +6,7 @@ Runs on every pull request and on main (`.github/workflows/ci.yml`). Require the
 |---|---|---|
 | `check` | install or typecheck fails, a generated file is stale, a prop is lost, or the built page does not draw and open its panel | `npm run page`, `npx tsc --noEmit`, `node scripts/inventory.mjs`, `node scripts/boot.mjs` |
 | `walls` | a walking route or keyboard step crosses the glass | `node scripts/walls.mjs` |
-| `tests` | a test fails on Linux, macOS or Windows | `node --test scripts/server.test.mjs scripts/loop.test.mjs scripts/logs.test.mjs`, `node --test scripts/reach.test.mjs`, `node scripts/check.mjs` |
+| `tests` | a test fails on Linux or Windows | `node --test scripts/server.test.mjs scripts/loop.test.mjs scripts/logs.test.mjs`, `node --test scripts/reach.test.mjs`, `node scripts/check.mjs` |
 | `load` | installing the checkout from git into a fresh daemon of the oldest supported Paseo does not reach "running" | `node scripts/load.mjs` |
 | `rules` | a key or private name is found, or shipped files changed without a new version and CHANGELOG.md section | `node scripts/scan.mjs`, `BASE=origin/main node scripts/release.mjs` |
 
@@ -16,22 +16,20 @@ Runs on every pull request and on main (`.github/workflows/ci.yml`). Require the
 
 ## Test parts
 
-`tests` runs `server.test.mjs` in three parts on Linux and Windows and two on macOS, each on its own runner. To run one part, as CI does: `TEST_SHARD=2/3 node --test scripts/server.test.mjs`. A test must not depend on an earlier one, or it fails in its part. The parts listed for a system in the matrix must all be there, or the missing tests never run.
+`tests` runs `server.test.mjs` in three parts on Linux and Windows, each on its own runner; `macs` has two parts on arm64 and three on Intel. To run one part, as CI does: `TEST_SHARD=2/3 node --test scripts/server.test.mjs`. A test must not depend on an earlier one, or it fails in its part. The parts listed for a system in the matrix must all be there, or the missing tests never run.
 
 A test of speed compares a size with a quarter of it (`assertLinear`), not with a fixed time, as runners differ widely in speed.
 
 ## Machines
 
-- **macOS before a merge is arm64 (`macos-15`).** Free for public repositories, as every standard runner is. At most five macOS jobs run at once on the free plan, across all runs, so it has two parts and not three.
-- **Intel Macs run on main only**, in `intel`, in three parts side by side. It is not part of `ok`, so it blocks no pull request, but `release` waits for it. A red run on main with only `intel` failed means the merge broke Intel Macs.
+- **Macs run on main only**, in `macs`: arm64 (`macos-15`) in two parts and Intel in three. GitHub often lets a Mac job wait 5 or 10 minutes for a machine, while the tests take 3. At most five macOS jobs run at once on the free plan, across all runs. `macs` is not part of `ok`, so it blocks no pull request, but `release` waits for it. A red run on main with only `macs` failed means the merge broke Macs, and nothing is released until that is fixed. Run the tests on a Mac before a merge that could.
 - **A job that "was not acquired by Runner"** never ran. Use "Re-run failed jobs". Nothing retries by itself: that would need a token that may write to Actions.
-- If arm64 queues get long (they did on 29 December 2026), change the two `os` entries under `include` in `ci.yml`.
 
 The times and failures these choices rest on are in the pull request that made them.
 
 ## Caching
 
-`check`, `walls`, `tests` and `intel` keep npm's downloads between runs (`cache: npm`, and `load` the same for the pinned Paseo). `npm ci` checks every package against the hash in the lockfile, so a changed download fails the install. A run of a pull request can't write the cache that main reads. `rules`, `load-newest` and `release` use no cache.
+`check`, `walls`, `tests` and `macs` keep npm's downloads between runs (`cache: npm`, and `load` the same for the pinned Paseo). `npm ci` checks every package against the hash in the lockfile, so a changed download fails the install. A run of a pull request can't write the cache that main reads. `rules`, `load-newest` and `release` use no cache.
 
 ## The newest Claude Code and Codex
 

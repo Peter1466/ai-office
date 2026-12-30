@@ -89,6 +89,12 @@ const warning = z.object({
   text: z.string(), people: z.array(z.string()), url: z.string().optional(), at: z.number(),
 });
 
+// model is how the lead's tool names the helper's own; asked is what the lead was last told for this role
+const hire = z.object({
+  role: z.string(), model: z.string(), state: z.enum(["ready", "fork", "nested", "outside", "codex"]),
+  asked: z.object({ model: z.string(), effort: z.string(), isUnsure: z.boolean().default(false) }).nullable(),
+});
+
 export const officeRpc = defineRpc({
   name: "office.state",
   // An empty session means what was chosen last, or everyone; "selected" says which one it became
@@ -141,6 +147,10 @@ export const officeRpc = defineRpc({
       status: z.enum(["working", "thinking", "waiting", "idle", "done"]),
       now: action.nullable(), lastAction: action.nullable(), log: z.array(action),
       model: z.string(), tools: z.number(), startedAt: z.number(),
+      // The effort of the last request, empty when the log says none
+      effort: z.string().default(""),
+      // Only for a helper: what the next one of its role can be told, or why not
+      hire: hire.nullable().default(null),
       agentId: z.string().default(""), blocker: blocker.nullable().default(null),
       answer: longAnswer, recall,
       tokens: z.object({ input: z.number(), cached: z.number(), output: z.number() }).optional(),
@@ -297,4 +307,12 @@ export const decideRpc = defineRpc({
   name: "office.decide",
   input: z.object({ needId: z.string(), seal: z.string().max(100), decision: z.enum(["allow", "deny"]), isConfirmed: z.boolean().default(false) }),
   output: z.object({ status: z.enum(["sent", "gone", "changed", "confirm", "refused", "failed", "unsure"]) }),
+});
+
+// Tells a helper's lead which model and effort to start the next helpers of that role with; empty hands the choice back.
+// "waiting": it sits in the lead's queue until its turn ends; "asking": the lead waits for the user's own answer
+export const hireRpc = defineRpc({
+  name: "office.hire",
+  input: z.object({ person: z.string().max(300), model: z.string().max(100), effort: z.string().max(30) }),
+  output: z.object({ status: z.enum(["sent", "waiting", "asking", "again", "gone", "refused", "failed", "unsure"]) }),
 });

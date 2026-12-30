@@ -4,7 +4,7 @@ import { showPlates } from './glass.js'
 import { seatPeople } from './seats.mjs'
 import { Cat } from './person.js'
 import { $, set, office, workers, taken, isStill, watched, settle, ago, waited } from './state.js'
-import { renderer, scene, camera, orbit, daylight, fitSun, fitDisplay, fitFog, frameAll, glide, keepInside, setLighter, focusOn } from './view.js'
+import { renderer, scene, camera, orbit, daylight, fitSun, fitDisplay, fitFog, frameAll, glide, keepInside, setLighter, focusOn, findFollowed } from './view.js'
 import { player, youTag, keys, movePlayer, resetPlayer } from './player.js'
 import { writeHeader, sharpenCard, tags, detail, postSign, drawAlerts, showWanted } from './hud.js'
 import { drawPanel, takeReport, takeSetup, onDemo, resetPanel, drawUpdate, startFolded } from './inbox.js'
@@ -26,12 +26,15 @@ const shapeOf = plan => plan.map(r => r.isRoom ? 'R' : 'o').join('')
 function setRoom(plan) {
   const shape = shapeOf(plan); if (shape === office.shape) return
   let room = office.room
+  // A rebuilt room keeps the camera with whoever it follows; the first one is framed, then follows the open card
+  const followed = workers.get(findFollowed()), isFirst = !room
   if (room) { scene.remove(room.g); room.g.traverse(o => { o.geometry?.dispose(); if (o.isInstancedMesh || o.isBatchedMesh) o.dispose(); o.skeleton?.dispose(); if (o.material?.map) { o.material.map.dispose(); o.material.emissiveMap?.dispose(); o.material.dispose() } }) }
   office.shape = shape; room = office.room = buildRoom(plan); scene.add(room.g); taken.clear()
   fitSun(room.D)
   for (const w of workers.values()) w.sitNow()
-  resetPlayer(); cat.path = []; cat.g.position.set(-2, 0, room.D - 1.6); daylight(); frameAll(true)
-  if (office.openId) focusOn(office.openId)
+  resetPlayer(); cat.path = []; cat.g.position.set(-2, 0, room.D - 1.6); daylight()
+  if (isFirst || !followed || followed.isLeaving) frameAll(true)
+  if (isFirst && office.openId) focusOn(office.openId)
 }
 
 const seen = new Map()

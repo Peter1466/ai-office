@@ -1,6 +1,7 @@
 // The model and effort of a chat on its card: what is set now, a list to change it, and what became of a change
 import { LARGE_CHAT } from '../shared/large'
 import { $, set, office, send, sent, count, stripControls, hasModifier } from './state.js'
+import { forgetHiring, takeHiring } from './hiring.js'
 
 const box = $('#card .tuning'), [cost, unfit, said] = box.querySelectorAll('p')
 const picks = { model: box.querySelector('[data-kind=model]'), effort: box.querySelector('[data-kind=effort]') }
@@ -10,12 +11,13 @@ let watching = '', tuning = null, result = null
 // The panel reads the models only for the card that is open
 export function watchCard(id) {
   if (office.isDemo || watching === id) return
-  watching = id; tuning = result = null; changedAt = -Infinity; send({ card: id })
+  watching = id; tuning = result = null; forgetHiring(); changedAt = -Infinity; send({ card: id })
 }
 // What was said about a change is over once Paseo reports another value later, such as one picked in the chat itself
 const SETTLED = 2000
 export function takeTuning(got) {
   if (got.person !== watching) return
+  if (got.hire !== undefined) return takeHiring(got)
   tuning = got; if (result && Date.now() - result.at > SETTLED) result = null
 }
 const isResting = p => p.status === 'idle' || p.status === 'done'
@@ -46,7 +48,7 @@ function sayResult({ offer }, p) {
 
 const makeOption = one => Object.assign(document.createElement('option'), { value: one.id, textContent: stripControls(one.label) })
 // Made anew only when the list is another one, so a redraw never closes it while it is open
-function fill(pick, list) {
+export function fill(pick, list) {
   const key = JSON.stringify(list); if (pick.dataset.key === key) return
   const old = list.filter(one => one.isOld), group = document.createElement('optgroup')
   group.label = 'Older models'; group.append(...old.map(makeOption))
@@ -80,7 +82,7 @@ function choose(kind, id) {
 }
 const isMac = /Mac/.test(navigator.platform)
 // On a closed list a letter picks at once, and off a Mac so do the arrows: a stray key must not change a chat. Space opens the list
-const isPickingKey = e => !hasModifier(e) && (e.key.length === 1 && e.key !== ' ' || !isMac && /^(Arrow|Page|Home|End)/.test(e.key))
+export const isPickingKey = e => !hasModifier(e) && (e.key.length === 1 && e.key !== ' ' || !isMac && /^(Arrow|Page|Home|End)/.test(e.key))
 for (const [kind, pick] of Object.entries(picks)) {
   pick.onchange = () => choose(kind, pick.value)
   pick.onkeydown = e => { if (isPickingKey(e)) e.preventDefault() }

@@ -67,7 +67,7 @@ export class Transcript {
   reset() {
     this.offset = -1; this.rest = Buffer.alloc(0)
     this.pending = new Map(); this.seen = new Set(); this.log = []
-    this.last = null; this.model = ''; this.tools = 0
+    this.last = null; this.model = ''; this.effort = ''; this.tools = 0
     // The folder of the latest row, which for a teammate can be a worktree of their own
     this.cwd = ''
     // said is the latest text of this turn; ask is a question from an earlier turn that nobody answered
@@ -224,7 +224,7 @@ export class Transcript {
       // Claude writes some answers itself, such as after a stop, and those are nobody's work
       const isOwn = !row.message.model?.startsWith('<')
       if (content.length && isOwn) { this.workedAt = at; this.stopped = '' }
-      if (row.message.model && isOwn) this.model = row.message.model
+      if (row.message.model && isOwn) { this.model = row.message.model; this.effort = String(row.effort || '') }
       for (const b of content) {
         if (b.type === 'tool_use') this.startTool(b.id, b.name, b.input, at)
         else if (b.type === 'text' && b.text.trim()) {

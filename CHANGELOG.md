@@ -4,6 +4,11 @@ To update: `paseo plugin update ai-office`
 
 **From 0.1.0:** run `paseo plugin update agent-office`. Your copy keeps the id `agent-office`, shows the new name, and keeps your settings. Only if you want the new id too: `paseo plugin remove agent-office`, then `paseo plugin install git:Peter1466/ai-office`.
 
+## 1.11.0
+
+- **Model and effort of helpers:** the card of a helper now shows both. Pick what the next ones in that role should use, and **Tell the lead** sends it to the lead's chat as a message. A helper that already exists keeps its own, because Claude Code can't change one that has started. For Claude chats in Paseo.
+- **The view follows whoever you pick** while they walk, also after you turn or zoom. Move the view sideways or walk yourself to let go.
+
 ## 1.10.0
 
 - **Lighter while people work:** with eight agents at their desks, the open office makes your computer do about a quarter less work. It also saves its reading of your logs far less often.

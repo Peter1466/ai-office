@@ -87,7 +87,7 @@ function readMeta(file) {
       cwd: typeof cwd === 'string' ? cwd : '', startedAt: Date.parse(timestamp) || 0, isOwnThread: (!thread_source || thread_source === 'user') && !source?.subagent,
       // A teammate names the chat it works for; reviewers Codex starts by itself have no such name and stay hidden
       lead: spawned ? session_id || spawned.parent_thread_id : '',
-      teammate: spawned && { agentType: spawned.agent_role || 'agent', name: spawned.agent_nickname, description: path.basename(spawned.agent_path || '').replace(/_/g, ' ') },
+      teammate: spawned && { agentType: spawned.agent_role || 'agent', name: spawned.agent_nickname, description: path.basename(spawned.agent_path || '').replace(/_/g, ' '), spawnDepth: spawned.depth },
     }
     metas.set(file, meta)
     return meta
@@ -230,7 +230,7 @@ const diffLines = (diff, mark) => String(diff || '').split('\n').filter(l => l[0
 // One per log: it remembers the model and folder that later lines leave out
 export function createReader() {
   // Only a chat set to ask the person can be waiting on them
-  let model = '', folder = '', isAskingPerson = true
+  let model = '', effort = '', folder = '', isAskingPerson = true
   const questions = new Set()
   let resetsAt = 0
   // Every turn this can read ends items; one that ended without any, or a line of an unknown kind, is another format
@@ -252,7 +252,7 @@ export function createReader() {
   function toEvents(row) {
     if (!KNOWN_LINES.has(row.type)) isStrange = true
     const p = row.payload || {}, timestamp = row.timestamp
-    const said = (content, extra = {}) => ({ type: 'assistant', timestamp, cwd: folder, message: { model, content, ...extra } })
+    const said = (content, extra = {}) => ({ type: 'assistant', timestamp, cwd: folder, effort, message: { model, content, ...extra } })
     const at = ms => ms ? new Date(ms).toISOString() : timestamp
     // A command or an edit is logged once, when it has ended: its call and its result come together
     const pair = (id, name, input, output, isError, item) => [
@@ -260,7 +260,7 @@ export function createReader() {
       { type: 'user', timestamp: at(item.completed_at_ms), cwd: asFolder(p.item.cwd) || folder, message: { content: [{ type: 'tool_result', tool_use_id: id, content: output, is_error: isError }] } },
     ]
     if (row.type === 'turn_context') {
-      model = p.model || model; folder = asFolder(p.cwd) || folder
+      model = p.model || model; effort = p.effort || ''; folder = asFolder(p.cwd) || folder
       isAskingPerson = (p.approvals_reviewer || 'user') === 'user' && p.approval_policy !== 'never'
       return [said([])]
     }
