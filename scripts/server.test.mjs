@@ -381,14 +381,21 @@ test('GitHub is left alone about old pull requests, and asked less when no panel
   t.mock.method(Date, 'now', () => clock)
   try {
     const [open, today, old] = [1, 2, 3].map(n => `https://github.com/octo/calls/pull/${n}`)
-    const read = async () => { for (const url of [open, today, old]) github.prState(url); for (let i = 0; i < 100 && ![open, today, old].every(github.isSettled); i++) await sleep(20); await sleep(100) }
-    const calls = () => { const all = fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n') : []; fs.rmSync(log, { force: true }); return [open, today, old].map(url => all.filter(l => l === url).length) }
-    const after = async (seconds, isSeen) => { clock += seconds * 1000; if (isSeen) github.noteWatched(); await read(); return calls() }
-    assert.deepEqual(await after(0, true), [1, 1, 1])
-    assert.deepEqual(await after(61, true), [1, 0, 0])
-    assert.deepEqual(await after(61, false), [0, 0, 0])
-    assert.deepEqual(await after(240, false), [1, 0, 0])
-    assert.deepEqual(await after(1800, false), [1, 1, 0])
+    const calls = () => { const all = fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n') : []; return [open, today, old].map(url => all.filter(l => l === url).length) }
+    // A new program can take seconds to start on a slow computer, so every expected question is waited for
+    const expect = async (seconds, isSeen, expected) => {
+      clock += seconds * 1000; fs.rmSync(log, { force: true })
+      if (isSeen) github.noteWatched()
+      for (const url of [open, today, old]) github.prState(url)
+      for (let i = 0; i < 500 && !calls().every((n, k) => n >= expected[k]); i++) await sleep(20)
+      await sleep(300)
+      assert.deepEqual(calls(), expected)
+    }
+    await expect(0, true, [1, 1, 1])
+    await expect(61, true, [1, 0, 0])
+    await expect(61, false, [0, 0, 0])
+    await expect(240, false, [1, 0, 0])
+    await expect(1800, false, [1, 1, 0])
   } finally { process.env.PATH = was }
 })
 
@@ -2133,10 +2140,11 @@ test('a chat outside Paseo names its app and folder, and only the folder when ps
   const read = s => officeRpc.output.parse(officeState(s.id))
   const calls = () => fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n').length - 1 : 0
   // The first run of a new script can take seconds, so the fake's own log says when it has answered
-  const placed = async (s, expected = 0) => {
+  const placed = async (s, expected = 0, hasApp = false) => {
     read(s)
     for (let i = 0; i < 500 && calls() < expected; i++) await sleep(20)
     await sleep(100)
+    for (let i = 0; i < 500 && hasApp && !read(s).people[0].place?.app; i++) await sleep(20)
     const r = read(s)
     return [r.people[0].place, r.needs.find(n => n.person === s.id).place]
   }
@@ -2145,7 +2153,7 @@ test('a chat outside Paseo names its app and folder, and only the folder when ps
   try {
     install(answers)
     const found = chat(), place = { app: 'Demo Editor', folder: 'demo-shop' }
-    assert.deepEqual(await placed(found, 1), [place, place])
+    assert.deepEqual(await placed(found, 1, true), [place, place])
     await placed(found)
     await sleep(300)
     assert.equal(calls(), 1, 'one ps per process')
