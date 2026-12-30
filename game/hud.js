@@ -1,7 +1,39 @@
 // The text around the 3D view: name tags, the side card, the team list and the header.
 import * as THREE from 'three'
-import { fit, screenHeight } from './screen.js'
-import { $, set, office, workers, LABEL, ago, canChat, openChat, watched, send, sendOnce, sent, statusOf, isTaken, sayAsk, placeLine, isShellBusy, labelOf, toolName, doubtLine, unreadLabel, maybeLine, orderChildren, findShown, hasModifier, stripControls, sayCheckout, sayStopped, isHalted, lookOf, count } from './state.js'
+import { screenHeight } from './screen.js'
+import {
+  $,
+  set,
+  office,
+  workers,
+  LABEL,
+  ago,
+  canChat,
+  openChat,
+  watched,
+  send,
+  sendOnce,
+  sent,
+  statusOf,
+  isTaken,
+  sayAsk,
+  placeLine,
+  isShellBusy,
+  labelOf,
+  toolName,
+  doubtLine,
+  unreadLabel,
+  maybeLine,
+  orderChildren,
+  findShown,
+  hasModifier,
+  stripControls,
+  sayCheckout,
+  sayStopped,
+  isHalted,
+  lookOf,
+  count,
+} from './state.js'
 import { camera, renderer, frameAll, focusOn } from './view.js'
 import { openReader, closeReader } from './reader.js'
 import { flipChoice, sayChoice } from './choices.js'
@@ -302,7 +334,13 @@ export function closeCard() {
 // Somebody who went home has a task, a last step, a place and maybe a review, and nothing that is happening now
 function drawAway(p, data) {
   $('#card .progress').hidden = true; set($('#card h2'), p.name); set($('#card em'), 'Went home'); set($('#card .role'), placeLine(p.place)); set($('#card .task'), p.task); set($('#card .doing'), p.last); set($('#card .facts'), `went home ${ago(data.now - p.at)} ago`)
-  for (const sel of ['.blocked', '.proof', '.second', '.resume', '.tuning']) $('#card ' + sel).hidden = true
+  for (const sel of [
+    '.blocked',
+    '.proof',
+    '.second',
+    '.resume',
+    '.tuning',
+  ]) $('#card ' + sel).hidden = true
   drawCheckout($('#card .branch'), p.checkout, p.place); drawSpend(p, data.now)
   drawRecall(p, data.now); drawReview(p, data.now); drawFiles({ id: p.id }); $('#card ol').replaceChildren()
 }

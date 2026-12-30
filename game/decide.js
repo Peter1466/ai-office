@@ -1,5 +1,5 @@
 // Allow once or deny one waiting shell command. A wrong Allow is the worst thing this page can do.
-import { office, send, sent, sendOnce, settle, statusOf, isTaken, stripControls, hasModifier, SAID } from './state.js'
+import { office, sent, sendOnce, settle, statusOf, isTaken, stripControls, hasModifier, SAID } from './state.js'
 import { el, press, isSettling, drawPanel, SETTLE } from './inbox.js'
 import { note } from './hud.js'
 
