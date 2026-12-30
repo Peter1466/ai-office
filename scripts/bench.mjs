@@ -178,7 +178,7 @@ async function checkClient(check) {
   check('the worktrees are read when asked for', await say({ readWorktrees: true }) === JSON.stringify([[['office.worktrees', { isFresh: true }]], [{ worktrees: trees }]]))
   check('a listed one that can go gets its command', await say({ removeCommand: 't4' }) === JSON.stringify([[['office.remove_command', { id: 't4' }]], [{ command: { id: 't4', status: 'ready', command: 'git worktree remove x' } }]]))
   check('and one that cannot does not', await say({ removeCommand: 't3' }) === JSON.stringify([[], [{ command: { id: 't3', status: 'failed', command: '' } }]]))
-  trees.rows[1].chats[0].agentId = 'agent-tree'; await say({ readWorktrees: false }); await say({ open: 'agent-tree' })
+  Object.assign(trees.rows[1].chats[0], { person: '', agentId: 'agent-tree' }); await say({ readWorktrees: false }); await say({ open: 'agent-tree' })
   check('a chat named by a worktree can be opened', chatted.join() === 'agent-tree')
   app.call = (name, input) => (calls.push([name, input]), Promise.reject(new Error('no git')))
   check('a failed reading says why', (await say({ readWorktrees: false })).includes('{"worktrees":{"error":"no git"}}'))
@@ -374,7 +374,7 @@ async function checkTrees(check) {
   const order = demoTrees(); order.rows.reverse(); order.left = 3; await listTrees(order)
   check('the ones you can act on come first, grouped by project', await rows() === 't4,t3,t2,t1,t5' && await run(`[...document.querySelectorAll('#items .project')].map(p => p.textContent).join()`) === 'shop,docs-site')
   const about = id => run(`document.querySelector('${tree(id)}').getAttribute('aria-label')`)
-  check('each verdict is said in plain words', await about('t1') === 'shop, branch main, Main folder' && await about('t2') === 'shop-cart, branch feat/cart-api, In use' && await about('t3') === 'shop-login, branch fix/login-redirect, Has work, 3 changed files, 2 commits on no remote, a .env file. The commits stay on the branch' && await about('t4') === 'shop-search, branch feat/faster-search, Nothing to lose, The branch stays' && await about('t5') === "docs-links, Can't tell, No branch is checked out, it has 4 ignored files that may matter")
+  check('each verdict is said in plain words', await about('t1') === 'shop, branch main, Main folder' && await about('t2') === 'shop-cart, branch feat/cart-api, In use' && await about('t3') === 'shop-login, branch fix/login-redirect, Has work, 3 changed files, 2 commits on no remote, a .env file. The commits stay on the branch' && await about('t4') === 'shop-search, branch feat/faster-search, Nothing to lose, The branch stays' && await about('t5') === "docs-links, Can't tell, It has commits that may be on no branch, it has 4 ignored files that may matter")
   check('the tab says when it read, what it cannot see and how many are left out', /^Read now ago|^Read just now\. A terminal or dev server without a chat is not seen as "in use"\. 3 worktrees are not listed\.$/.test(await text('#items .read')))
   check('only a worktree with nothing to lose offers its command', await run(`[...document.querySelectorAll('#items [data-role=remove]')].map(b => b.closest('.tree').dataset.id).join()`) === 't4')
   const doubts = ['git', 'slow', 'missing', 'locked', 'detached', 'operation', 'shallow', 'partial', 'submodule', 'hidden-edits', 'nested', 'no-remote', 'ignored', 'chats', 'path']
@@ -397,6 +397,9 @@ async function checkTrees(check) {
   check('a branch that looks like markup stays text', await text(tree('t4') + ' .branch') === 'Branch ' + clean && await run(`!document.querySelector('#items img') && !window.__ran`))
   check('and control and direction characters are stripped', await run(`!/[\\u0000-\\u001f\\u061c\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069]/.test([...document.querySelectorAll('#items .tree, #items .project')].map(e => e.textContent + (e.querySelector('b')?.title || '') + (e.getAttribute('aria-label') || '')).join(''))`))
   await sent(); await click(tree('t4') + ' [data-role=chat0]'); check('whoever is there leads to their chat', (await sent()) === '{"open":"agent-1"}')
+  const pausedTrees = demoTrees(); pausedTrees.rows[1].chats = [{ person: '', name: 'Paused agent', agentId: 'agent-paused' }, { person: '', name: 'Paused too', agentId: '' }]; await listTrees(pausedTrees); await sent()
+  check('a paused agent with no desk is named', await text(tree('t2') + ' .who') === 'Paused agentPaused too1 chat not shown here' && await run(`document.querySelectorAll('${tree('t2')} [data-role^=chat]').length`) === 1)
+  await click(tree('t2') + ' [data-role=chat0]'); check('and its chat opens', (await sent()) === '{"open":"agent-paused"}')
   await listTrees(); await click(tree('t3') + ' [data-role=pr]'); check('and the pull request opens', (await sent()) === '{"url":"https://github.com/demo/demo/pull/103"}')
   // The command
   const command = "git -C '/demo/shop' worktree remove '/demo/shop-search'"

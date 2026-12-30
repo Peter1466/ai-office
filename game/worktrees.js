@@ -6,7 +6,7 @@ import { showcaseTrees } from './demo.mjs'
 
 const VERDICTS = { nothing: 'Nothing to lose', work: 'Has work', unknown: "Can't tell", use: 'In use', main: 'Main folder' }
 const DOUBTS = {
-  git: 'git could not read it', slow: 'git took too long', missing: 'the folder is gone', locked: 'it is locked', detached: 'no branch is checked out',
+  git: 'git could not read it', slow: 'git took too long', missing: 'the folder is gone', locked: 'it is locked', detached: 'it has commits that may be on no branch',
   operation: 'a rebase or merge is not finished', shallow: 'only part of the history is here', partial: 'only some files are downloaded', submodule: 'it has submodules',
   'hidden-edits': 'git is set to hide some edits', nested: 'another repository is inside', 'no-remote': 'there is no remote to compare with', ignored: 'it has ignored files that may matter',
   chats: "the office can't tell if a chat is using it", path: 'its path has unusual characters',
@@ -74,7 +74,8 @@ const makeLink = (role, text, label, onClick) => {
 function drawChats(r) {
   const line = el('span', 'who')
   line.append(...r.chats.map((c, i) => {
-    const name = stripControls(c.name), isChat = canChat(c.agentId), isHere = !!findShown(c.person)
+    // An agent known only through Paseo has a chat and no desk
+    const name = stripControls(c.name), isChat = canChat(c.agentId), isHere = !!c.person && !!findShown(c.person)
     if (!isChat && !isHere) return el('span', 'ctx', name)
     return makeLink('chat' + i, name, `${isChat ? 'Open chat' : showLabel(c.person)}: ${name}`, () => isChat ? openChat(c.agentId) : show(c.person))
   }))
