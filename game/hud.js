@@ -92,7 +92,13 @@ function drawProof(p, data) {
   ask.onclick = () => { if (sendOnce(key, { askCheck: p.id }, stamp)) detail() }
 }
 // Written once for each reading, not on every frame
-export function postSign(w, p, d) { const sign = w.tag.children[1], text = signFor(p, d); w.tag.dataset.blocker = p.isUnreadable ? 'unread' : isHalted(p) ? 'stopped' : isMaybe(p) ? 'maybe' : p.blocker?.kind || (!text ? '' : isShellBusy(p) ? 'shell' : 'check'); sign.hidden = !text; set(sign, text) }
+export function postSign(w, p, d) { const sign = w.tag.children[1], trouble = signFor(p, d), text = trouble || workLine(p); w.tag.dataset.blocker = p.isUnreadable ? 'unread' : isHalted(p) ? 'stopped' : isMaybe(p) ? 'maybe' : p.blocker?.kind || (!text ? '' : !trouble ? 'work' : isShellBusy(p) ? 'shell' : 'check'); sign.hidden = !text; set(sign, text) }
+// What somebody busy is on: the job a teammate was given, or the step a lead is at
+function workLine(p) {
+  if (p.status !== 'working' && p.status !== 'thinking') return ''
+  const hasJob = !p.lead && p.task && p.task !== 'No task description'
+  return (hasJob ? p.task : p.now?.text || p.lastAction?.text) || ''
+}
 const isMaybe = p => !!p.isMaybeWaiting && p.blocker?.kind !== 'you'
 // The few words over somebody who is not moving
 function signFor(p, d) {
