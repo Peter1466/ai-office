@@ -7,14 +7,16 @@ const STREAM = { 'content-type': 'text/event-stream' }
 
 const textOf = content => typeof content === 'string' ? content : Array.isArray(content) ? content.map(b => b?.text || b?.encrypted_content || '').join('\n') : ''
 // What was sent so far, the same for both protocols: who spoke, and what they said
-const listTurns = body => (body.messages || body.input || []).map(m => ({ isModel: m.role === 'assistant' || /^(custom_tool_call|function_call)$/.test(m.type), text: textOf(m.content) }))
+const listTurns = body => (body.messages || body.input || []).map(m => ({ isModel: m.role === 'assistant' || /^(custom_tool_call|function_call)$/.test(m.type), text: textOf(m.content), result: m.type?.endsWith('_output') ? textOf(m.output) : Array.isArray(m.content) ? m.content.filter(b => b.type === 'tool_result').map(b => textOf(b.content)).join('\n') : '' }))
+// What the tools answer to a call of something they do not have
+const NO_TOOL = /unsupported (custom tool )?call|no such tool|unknown tool|is not a function/i
 
 // The story whose request came last, and how many of its steps the model has already taken
 function findPlace(body, stories) {
   const turns = listTurns(body)
   for (let i = turns.length - 1; i >= 0; i--) {
     const story = !turns[i].isModel && stories.find(s => turns[i].text.includes(s.asks))
-    if (story) return { story, step: turns.slice(i).filter(t => t.isModel).length }
+    if (story) return { story, step: turns.slice(i).filter(t => t.isModel).length, isRefused: turns.slice(i).some(t => NO_TOOL.test(t.result)) }
   }
   return {}
 }
@@ -51,13 +53,14 @@ function replyAsCodex(res, step, id) {
 
 // "hold" is called before a step that names a moment, and the reply waits for it. "refused" lists what a tool tried to reach elsewhere, "model" is the one it asked for
 export async function startFake(stories, hold) {
-  const fake = { replies: {}, refused: [], unknown: 0, model: '', url: '', close: () => { server.close(); server.closeAllConnections() } }
+  const fake = { replies: {}, refused: [], unknown: 0, notPlayed: new Set(), model: '', url: '', close: () => { server.close(); server.closeAllConnections() } }
   let count = 0
   async function answer(req, res, body) {
     const isClaude = /\/v1\/messages(\?|$)/.test(req.url), isCodex = /\/responses$/.test(req.url)
     if (req.method !== 'POST' || !(isClaude || isCodex)) { res.writeHead(404); return res.end('{}') }
-    const id = `log${++count}`, { story, step: at } = findPlace(body, stories), step = story?.steps[at] || { say: story?.after || 'Fine.' }
+    const id = `log${++count}`, { story, step: at, isRefused } = findPlace(body, stories), step = story?.steps[at] || { say: story?.after || 'Fine.' }
     if (story) fake.model ||= String(body.model || ''); else fake.unknown++
+    if (isRefused) fake.notPlayed.add(story.name)
     if (step.hold) await hold(step.hold)
     if (step.fail) { res.writeHead(step.fail, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', message: 'Made-up refusal' } })) }
     if (story) fake.replies[story.name] = (fake.replies[story.name] || 0) + 1

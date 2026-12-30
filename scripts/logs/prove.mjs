@@ -43,7 +43,7 @@ for (const name of Object.keys(TOOLS)) {
       isProven &&= isRight
       console.log(`${isRight ? 'ok  ' : 'NOT '} ${name}, ${words}: ${broken.join(', ') || 'nothing broken'}`)
     }
-  } })
+  } }).catch(error => ({ error: error.message }))
   if (done !== CHANGES[name].length) { isProven = false; console.log(`NOT  ${name}: ${played.error || 'the answer was never reached'}`) }
   fs.rmSync(root, { recursive: true, force: true })
 }

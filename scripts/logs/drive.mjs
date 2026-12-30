@@ -8,7 +8,8 @@ import { startFake } from './fake.mjs'
 import { ASKS, HELP, QUESTION, SAYS } from './parts.mjs'
 
 const LOOK = fileURLToPath(new URL('./look.mjs', import.meta.url))
-const MOST = 4 * 60_000
+// Three tries with each tool fit in the workflow's step
+const MOST = 2 * 60_000
 const FAILS = 'node missing.js'
 const picks = QUESTION.options.map(label => ({ label, description: `Paint it ${label.toLowerCase()}` }))
 const makeStories = own => [
@@ -140,8 +141,15 @@ export async function drive(name, { tools, home, onLook = async () => {} }) {
   fs.mkdirSync(work, { recursive: true })
   fs.writeFileSync(path.join(work, 'package.json'), JSON.stringify({ name: 'demo', private: true, scripts: { test: 'node test.js' } }))
   fs.writeFileSync(path.join(work, 'paint.js'), "export const door = 'red'\n")
-  fs.writeFileSync(path.join(work, 'test.js'), "console.log('1 test passed')\n")
+  fs.writeFileSync(path.join(work, 'test.js'), "require('node:fs').writeFileSync('tested', ''); console.log('1 test passed')\n")
+  // A tool that was renamed is not a log that can't be read: a moment counts only when its part of the task really happened
+  const isPlayed = {
+    answered: () => fs.readFileSync(path.join(work, 'paint.js'), 'utf8').includes('blue') && fs.existsSync(path.join(work, 'tested')),
+    helped: () => fake.replies.help >= 2 && !fake.notPlayed.has('help') && !fake.notPlayed.has('helper'),
+    asked: () => !fake.notPlayed.has('later'),
+  }
   const look = async moment => {
+    if (isPlayed[moment] && !isPlayed[moment]()) throw new Error(`the task was not played up to "${moment}"`)
     const now = { tool: name, model: fake.model, steps: spec.steps, replies: { ...fake.replies } }
     looks[moment] ??= await lookAt(moment, now, officeEnv(home))
     await onLook(moment, now)
@@ -167,6 +175,7 @@ export async function drive(name, { tools, home, onLook = async () => {} }) {
     return { version, looks, refused: fake.refused, unknown: fake.unknown, error: `${error.message}${said && `\n${said}`}` }
   } finally {
     clearTimeout(timer); fake.close()
-    try { process.kill(-child.pid, 'SIGKILL') } catch { /* already gone */ }
+    const gone = child.exitCode !== null || child.signalCode ? null : new Promise(done => child.once('exit', done))
+    try { process.kill(-child.pid, 'SIGKILL'); await gone } catch { /* already gone */ }
   }
 }

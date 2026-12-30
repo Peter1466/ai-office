@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { PARTS } from './logs/parts.mjs'
 import { TITLE, apply, decide, remember } from './logs/report.mjs'
 import { compareShapes } from './logs/shapes.mjs'
+import { judge } from './logs/judge.mjs'
 
 const DAY = 24 * 60 * 60_000, START = Date.UTC(2026, 0, 10)
 const good = (tool, version = '1.2.3') => ({ tool, version, state: 'good', broken: [] })
@@ -16,14 +17,14 @@ function makeRepo() {
   const gh = args => {
     calls.push(args[1])
     const issue = issues.find(i => String(i.number) === args[2]), given = name => args[args.indexOf(name) + 1]
-    if (args[1] === 'list') { assert.equal(given('--app'), 'github-actions'); return JSON.stringify(issues.filter(i => i.isOpen)) }
+    if (args[1] === 'list') { assert.equal(given('--author'), 'github-actions[bot]'); return JSON.stringify(issues.filter(i => i.isOpen)) }
     if (args[1] === 'create') issues.push({ number: issues.length + 1, title: given('--title'), body: given('--body'), isOpen: true })
     if (args[1] === 'edit') issue.body = given('--body')
     if (args[1] === 'close') Object.assign(issue, { isOpen: false, comment: given('--comment') })
     return ''
   }
   let memory = null
-  const run = (day, results) => { calls.length = 0; const now = START + day * DAY; memory = JSON.parse(JSON.stringify(remember(results, memory, now))); const decision = decide(memory, now); apply(decision, gh); return decision.does }
+  const run = (day, results) => { calls.length = 0; const now = START + day * DAY; memory = JSON.parse(JSON.stringify(remember(results, memory, now))); const decision = decide(memory, now, 'https://github.com/demo/runs'); apply(decision, gh); return decision.does }
   return { issues, calls, run }
 }
 
@@ -72,6 +73,18 @@ test('an issue of somebody else with other words is left alone', () => {
   const calls = []
   apply({ does: 'close', body: 'x' }, args => { calls.push(args[1]); return JSON.stringify([{ number: 7, title: 'Something else', body: '' }]) })
   assert.deepEqual(calls, ['list'])
+})
+
+test('a part counts as broken only when two tries saw it, and a task that was not played is no result', () => {
+  const all = ['working', 'answered'], saw = (...parts) => ({ looks: { working: [], answered: parts.map(part => ({ part })) }, error: '' }), cut = { looks: { working: [] }, error: 'it took too long' }
+  const say = (...tries) => { const { state, broken } = judge(all, tries); return [state, ...broken] }
+  assert.deepEqual(say(saw()), ['good'])
+  assert.deepEqual(say(saw('files'), saw()), ['good'])
+  assert.deepEqual(say(saw('files')), ['none'])
+  assert.deepEqual(say(saw('files', 'steps'), saw('files')), ['bad', 'files'])
+  assert.deepEqual(say(saw('files'), cut, saw('files')), ['bad', 'files'])
+  assert.deepEqual(say(saw('files'), saw('steps'), cut), ['none'])
+  assert.deepEqual(say(cut, cut, cut), ['none'])
 })
 
 test('new and gone rows and fields are named', () => {

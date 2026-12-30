@@ -13,7 +13,8 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # Runs packages nobody here has read, so it gets no secret, no token beyond reading, and no network while they run
+  # Runs packages nobody here has read, so it gets no secret and no token beyond reading. While they run there is no network,
+  # and no way to more rights
   read:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -27,15 +28,17 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
+      - run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Install the newest versions
         run: |
           npm install --prefix "$RUNNER_TEMP/tools" --ignore-scripts --no-audit --no-fund @anthropic-ai/claude-code@latest @openai/codex@latest
           command -v lsof || { sudo apt-get update && sudo apt-get install -y lsof; }
       - name: Play the task and read the logs
+        timeout-minutes: 14
         # Its own network with nothing but localhost in it, and a clean environment
         run: |
           touch "$RUNNER_TEMP/result.json"
-          sudo unshare --net -- bash -c 'ip link set lo up && exec setpriv --reuid="$1" --regid="$2" --init-groups env -i HOME="$3" PATH="$4" TMPDIR="$3" GITHUB_STEP_SUMMARY="$5" node --no-warnings scripts/logs/run.mjs "$3/tools" --out "$3/result.json"' \
+          sudo unshare --net -- bash -c 'ip link set lo up && exec setpriv --reuid="$1" --regid="$2" --clear-groups --no-new-privs env -i HOME="$3" PATH="$4" TMPDIR="$3" GITHUB_STEP_SUMMARY="$5" node --no-warnings scripts/logs/run.mjs "$3/tools" --out "$3/result.json"' \
             _ "$(id -u)" "$(id -g)" "$RUNNER_TEMP" "$PATH" "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
@@ -72,7 +75,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          RUNS_URL: ${{ github.server_url }}/${{ github.repository }}/actions/workflows/logs.yml
         run: |
           mkdir -p "$RUNNER_TEMP/memory"
           # What the last run knew: the last good versions, and since when there is no result
