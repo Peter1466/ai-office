@@ -41,6 +41,8 @@ const review = z.object({
   // Whether the lead or the team changed a file after that review was asked for
   at: z.number(), isEdited: z.boolean().default(false),
 });
+// Where somebody works; an empty branch means detached or unknown, isLinked a worktree beside the main folder
+const checkout = z.object({ branch: z.string(), folder: z.string(), isLinked: z.boolean() });
 const file = z.object({ path: z.string(), at: z.number(), via: z.enum(["edit", "shell"]) });
 // Tokens held in the conversation now, and at the last time it was compacted
 const context = z.object({ used: z.number(), compactions: z.number(), tokensBeforeCompaction: z.number().optional() });
@@ -64,7 +66,7 @@ export const officeRpc = defineRpc({
   output: z.object({
     now: z.number(), selected: z.string(), left: z.number(),
     // Leads who went home: no desk, still listed with their chat
-    home: z.array(z.object({ id: z.string(), name: z.string(), task: z.string(), agentId: z.string(), at: z.number(), last: z.string(), place: place.nullable().default(null), review: review.nullable().default(null) })).default([]),
+    home: z.array(z.object({ id: z.string(), name: z.string(), task: z.string(), agentId: z.string(), at: z.number(), last: z.string(), place: place.nullable().default(null), review: review.nullable().default(null), checkout: checkout.nullable().default(null) })).default([]),
     // Set when a newer version is published
     update: z.object({ current: z.string(), latest: z.string() }).nullable().default(null),
     // The view chosen last: the plain list, or the office
@@ -103,7 +105,7 @@ export const officeRpc = defineRpc({
       tokens: z.object({ input: z.number(), cached: z.number(), output: z.number() }).optional(),
       cost: z.string().optional(), busyMs: z.number().optional(),
       proof: proof.nullable().default(null), canAskCheck: z.boolean().default(false), context: context.nullable().default(null),
-      review: review.nullable().default(null),
+      review: review.nullable().default(null), checkout: checkout.nullable().default(null),
       files: z.array(file).default([]), fileCount: z.number().default(0),
       // The turn is over, but a command it started in the background still runs
       isShellRunning: z.boolean().default(false),
@@ -175,4 +177,32 @@ export const setupRpc = defineRpc({
   name: "office.setup",
   input: z.object({}),
   output: z.object({ rows: z.array(z.object({ id: z.string(), state: z.enum(["ok", "problem", "off", "unknown"]), title: z.string(), found: z.string(), fix: z.string() })) }),
+});
+
+// Every worktree of the projects seen, and what deleting it would lose; read only when the tab is open. The page owns the words
+export const worktreesRpc = defineRpc({
+  name: "office.worktrees",
+  // isFresh reads again instead of using the last reading
+  input: z.object({ isFresh: z.boolean().default(false) }),
+  output: z.object({
+    // left counts the worktrees that are not listed
+    at: z.number(), left: z.number(),
+    rows: z.array(z.object({
+      id: z.string(), project: z.string(), folder: z.string(), branch: z.string(),
+      chats: z.array(z.object({ person: z.string(), name: z.string(), agentId: z.string() })), hiddenChats: z.number(),
+      pr: z.object({ number: z.number(), url: z.string(), state: z.enum(["draft", "open", "merged", "closed"]) }).nullable(),
+      // "nothing" is said only when everything was read; any doubt makes it "unknown"
+      verdict: z.enum(["main", "use", "work", "nothing", "unknown"]),
+      work: z.object({ changed: z.number(), unpushed: z.number(), stashes: z.number(), env: z.number(), ignored: z.number() }),
+      doubts: z.array(z.enum(["git", "slow", "missing", "locked", "detached", "operation", "shallow", "partial", "submodule", "hidden-edits", "nested", "no-remote", "ignored", "chats", "path"])),
+      remove: z.enum(["copy", "paseo", "none"]),
+    })),
+  }),
+});
+
+// The command that removes one worktree, after reading it once more; the office never runs it
+export const removeCommandRpc = defineRpc({
+  name: "office.remove_command",
+  input: z.object({ id: z.string().max(64) }),
+  output: z.object({ status: z.enum(["ready", "changed", "failed"]), command: z.string() }),
 });
