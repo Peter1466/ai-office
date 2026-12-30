@@ -53,7 +53,12 @@ const hooked = async () => {
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'ao-chrome-'))
 const chrome = spawn(CHROME, ['--headless=new', ...process.platform === 'darwin' ? ['--use-angle=metal'] : [], '--enable-gpu', '--hide-scrollbars', '--window-size=1400,900', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', 'about:blank'], { stdio: 'ignore' })
 // A crash must not leave the browser running
-process.on('exit', () => chrome.kill())
+process.on('exit', () => {
+  chrome.kill('SIGKILL')
+  try { fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }) } catch {}
+})
+// A bench cut short would leave its browser running
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => process.exit(1))
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 let port; for (let i = 0; i < 100 && !port; i++) { await sleep(100); try { port = fs.readFileSync(path.join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0] } catch { /* starting */ } }
 const tab = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find(t => t.type === 'page')
@@ -1509,4 +1514,4 @@ if (mode === 'smoke') {
   console.log(`page script: ${Math.round(game.length / 1024)} KB`)
 }
 console.log(errors.length ? 'PAGE ERRORS: ' + [...new Set(errors)].slice(0, 3).join('\n') : 'no page errors')
-ws.close(); chrome.kill(); await sleep(500); fs.rmSync(profile, { recursive: true, force: true }); process.exit(errors.length ? 1 : 0)
+ws.close(); process.exit(errors.length ? 1 : 0)
