@@ -418,7 +418,7 @@ async function checkTuning(check) {
   await asked(); await run(`document.querySelector('#card .close').click(); __step(5)`); check('closing the card says so', await asked() === '{"card":""}')
   await post(chat({ agentId: '' })); await openCard(); check('a chat outside Paseo has none', await isOff(box)); await run(`document.querySelector('#card .close').click()`); await post(chat()); await openCard(); check('a card opened again waits for its lists', await isOff(box) && await text('.said') !== 'Changing…')
   await tell(); await post({ error: 'lost' }); await run('__step(5)'); check('an office out of date changes nothing', await isOff(model, 'disabled') && await isOff(effort, 'disabled'))
-  await post(empty); await run('__step(5)'); check('but without a change the card of a chat that ended closes', await run(`document.querySelector('#card').hidden`)); await post(chat()); await openCard()
+  await post(empty); await run('__step(5)'); check('but without a change the card of a chat that ended closes', await run(`document.querySelector('#card').hidden`)); await post(chat()); await openCard(); await tell()
   const away = chat(); away.people.shift(); away.home = [{ id: 'p0', name: 'Worker 0', task: 'A task', agentId: 'agent-1', at: away.now, last: '', place: null, review: null, checkout: null, answer: null, recall: null, files: [] }]; await post(away); await run('__step(5)'); check('somebody who went home has none', await isOff(box) && !await run(`document.querySelector('#card').hidden`))
 }
 async function checkSpend(check) {
