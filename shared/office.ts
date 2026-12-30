@@ -98,7 +98,8 @@ export const officeRpc = defineRpc({
     // Leads who went home: no desk, still listed with their chat
     home: z.array(z.object({ id: z.string(), name: z.string(), task: z.string(), agentId: z.string(), at: z.number(), last: z.string(), place: place.nullable().default(null), review: review.nullable().default(null), checkout: checkout.nullable().default(null), answer: longAnswer, recall, files: z.array(file).default([]), usage: usage.nullable().default(null), cold: cold.nullable().default(null), context: context.nullable().default(null) })).default([]),
     // Set when a newer version is published
-    update: z.object({ current: z.string(), latest: z.string() }).nullable().default(null),
+    // way: how this office was installed, as each way gets a new version differently; command is empty when none is known to fit
+    update: z.object({ current: z.string(), latest: z.string(), way: z.enum(["git", "list", "folder", "unknown"]).default("unknown"), command: z.string().default("") }).nullable().default(null),
     // The view chosen last: the plain list, or the office
     isList: z.boolean().default(false),
     // The panel was minimized with its button
@@ -129,6 +130,8 @@ export const officeRpc = defineRpc({
     isHidden: z.boolean().default(false),
     // The switches of the settings file by name; canChange is false when the file cannot be written safely
     choices: z.object({ canChange: z.boolean(), on: z.record(z.string(), z.boolean()) }).default({ canChange: false, on: {} }),
+    // Chats the "show" setting hides, and those shown by their own name alone, which one click hides again. others: how many more chats that click shows or hides
+    shows: z.array(z.object({ id: z.string(), name: z.string(), project: z.string(), isOn: z.boolean(), isHere: z.boolean(), others: z.number(), canChange: z.boolean() })).default([]),
     sessions: z.array(z.object({ id: z.string(), name: z.string(), project: z.string() })),
     people: z.array(z.object({
       id: z.string(), lead: z.boolean(), name: z.string(), role: z.string(), task: z.string(),
@@ -150,7 +153,7 @@ export const officeRpc = defineRpc({
       // The turn is over, but a command it started in the background still runs
       isShellRunning: z.boolean().default(false),
       // The last turn did not finish: an error of the provider, or a usage limit. An answer from before it is not its result
-      stopped: z.enum(["", "error", "limit"]).default(""),
+      stopped: z.enum(["", "error", "limit", "login"]).default(""),
       // Codex only: it may be waiting for an approval, which its log never says; or its log is in a shape not read yet
       isMaybeWaiting: z.boolean().default(false), isUnreadable: z.boolean().default(false),
       // Why this may not be true: no log, a log that failed or is in an unknown shape, an unknown state, or Paseo not answering
@@ -222,6 +225,13 @@ export const chooseRpc = defineRpc({
   name: "office.choose",
   input: z.object({ name: z.string().max(40), isOn: z.boolean() }),
   output: z.object({ status: z.enum(["sent", "refused", "failed"]) }),
+});
+
+// Shows a hidden chat, or hides one shown by its own name, on the user's click; "changed" when it would touch more chats than the page said
+export const showChatRpc = defineRpc({
+  name: "office.show_chat",
+  input: z.object({ id: z.string().max(300), isOn: z.boolean(), others: z.number().int().min(0) }),
+  output: z.object({ status: z.enum(["sent", "gone", "refused", "changed", "failed"]) }),
 });
 
 // The last finished answer of a chat, laid out for reading; asked for on a click, never part of the regular reading
