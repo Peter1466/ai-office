@@ -184,7 +184,8 @@ function fitList() {
   if (!isHeld()) root.setProperty('--head', $('#head').offsetHeight + 'px')
   if (office.openId) $('#groups [aria-current=true]')?.scrollIntoView({ block: 'nearest' })
 }
-const sizes = new ResizeObserver(fitList)
+// Measured a moment later: a size changed while sizes are being reported makes the browser complain
+const sizes = new ResizeObserver(() => setTimeout(fitList))
 for (const sel of ['#head', '#side', '#card']) sizes.observe($(sel))
 // Leaving the rows lets the header's height in; the focus has moved only a moment later
 for (const type of ['pointerleave', 'focusout']) groups.addEventListener(type, () => setTimeout(fitList))

@@ -162,6 +162,6 @@ button.item{cursor:pointer}button.item:hover{background:#f7f0e0}button.item:focu
 <section class="panel" id="rows" aria-label="Everyone in view" hidden><div class="tools"><input id="find" type="text" autocomplete="off" placeholder="Filter by name, task, project, branch or state  /" aria-label="Filter by name, task, project, branch or state" aria-keyshortcuts="/"><span role="status"><button id="sort" hidden>Order changed. Sort now</button></span></div><p id="found" class="unseen" role="status"></p><div id="scroll"><div id="groups"></div><div id="nobody"></div></div></section>
 <div id="tags" hidden></div>
 <div id="bottom"><div id="hint"></div></div>
-<script>addEventListener('error',e=>{document.querySelector('#counts').textContent='The 3D view could not start: '+e.message})</script>
+<script>addEventListener('error',e=>{if(!/^ResizeObserver loop/.test(e.message))document.querySelector('#counts').textContent='The 3D view could not start: '+e.message})</script>
 <script>/*GAME*/</script>
 </body></html>

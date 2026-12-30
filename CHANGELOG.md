@@ -4,6 +4,10 @@ To update: `paseo plugin update ai-office`
 
 **From 0.1.0:** run `paseo plugin update agent-office`. Your copy keeps the id `agent-office`, shows the new name, and keeps your settings. Only if you want the new id too: `paseo plugin remove agent-office`, then `paseo plugin install git:Peter1466/ai-office`.
 
+## 1.1.1
+
+- **No more false "The 3D view could not start"** in the list view: a harmless resize notice from the browser was shown as a crash and made the header flicker.
+
 ## 1.1.0
 
 - **Minimize the panel:** a button beside the tabs shrinks it to one line, so the office gets the room. The line keeps what needs you and every tab with a count, and a click on one opens it. It stays minimized the next time you open the office.
