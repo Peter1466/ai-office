@@ -2,14 +2,15 @@
 // What a transcript shows about the work: the files it changed, and whether a check ran after the last edit.
 import fs from 'node:fs'
 import { EXTENSION, SOURCE, checkOf, hasFailure, ranNothing, readWrites } from './describe.ts'
-import { HOME, TEMP, basename, dirname, isAbsolute, join, relative, resolve, tidy } from './paths.ts'
+import { HOME, REVIEWS, TEMP, basename, dirname, isAbsolute, join, relative, resolve, tidy } from './paths.ts'
 import { settings } from './settings.ts'
 import { mask, resultText } from './text.ts'
 
 const FILES_SHOWN = 30
 const CHECKS_KEPT = 200
 // An agent's own state and scratch files are not the project's
-const PRIVATE = /\/(\.git|\.omc)\/|\/claude-\d+\/|\/\.claude\/(projects|jobs)\//
+const PRIVATE_FOLDERS = /\/(\.git|\.omc)\/|\/claude-\d+\/|\/\.claude\/(projects|jobs)\//
+const isPrivate = file => PRIVATE_FOLDERS.test(file) || file.startsWith(tidy(REVIEWS) + '/')
 const DOCS = /\.(md|mdx|markdown|txt|rst|adoc)$|(^|\/)(LICENSE|CHANGELOG|NOTICE|README)$/i
 const BUILD_TEXT = /(^|\/)(CMakeLists|(requirements|constraints)[\w.-]*)\.txt$|(^|\/)requirements\/[^/]+\.txt$/i
 const TEMPORARY = /^(\/private)?\/(tmp|var\/folders|dev)(\/|$)|\$\{?\w*(TMP|TEMP|SCRATCH)/i
@@ -32,7 +33,7 @@ function isCovering(folder, edit) {
 
 export function takeEdit(tally, edited, at, via) {
   const file = tidy(edited)
-  if (typeof file !== 'string' || !file || PRIVATE.test(file)) return
+  if (typeof file !== 'string' || !file || isPrivate(file)) return
   // Re-adding keeps the map in order of the last change
   tally.files.delete(file)
   tally.files.set(file, { at, via })
@@ -45,13 +46,13 @@ function markUnseen(tally, file, at, isAny = false) {
   tally.blind.set(isAny ? '*' : root || file, { at, file, root, isAny })
 }
 function takeWrite(tally, { folder, file }, cwd, at) {
-  if (TEMPORARY.test(file) || PRIVATE.test(file)) return
+  if (TEMPORARY.test(file) || isPrivate(file)) return
   const from = folder === null ? cwd : folder && resolve(cwd || '/', expandHome(folder))
   const isSpelled = file && !file.includes('$')
   if (!from && !(isSpelled && isAbsolute(expandHome(file)))) return markUnseen(tally, '', at, true)
   // A trailing separator stands for some file in that folder
   const to = isSpelled ? resolve(from || '/', expandHome(file)) : from + '/'
-  if (!isTemporary(to) && !PRIVATE.test(to) && !isDoc(to)) markUnseen(tally, isSpelled ? to : join(to, '*'), at)
+  if (!isTemporary(to) && !isPrivate(to) && !isDoc(to)) markUnseen(tally, isSpelled ? to : join(to, '*'), at)
 }
 
 // Whether the command names this file, or rewrites code it does not name in the folder that holds it
@@ -79,7 +80,7 @@ export function takeShellEdits(tally, block, outcome, at) {
   const from = script?.canWriteAfter ? ended : tally.checking.get(id)?.startedAt ?? at
   const own = diff?.shared ? [] : files.filter(f => isOwnWrite(script, f))
   own.forEach(f => takeEdit(tally, f, from, 'shell'))
-  for (const f of files) if (!own.includes(f) && !PRIVATE.test(f) && !isDoc(f) && !isTemporary(f)) markUnseen(tally, f, from)
+  for (const f of files) if (!own.includes(f) && !isPrivate(f) && !isDoc(f) && !isTemporary(f)) markUnseen(tally, f, from)
   if (!diff?.shared && files.length) return
   for (const write of script?.writes || []) takeWrite(tally, write, script.cwd, write.isAfter || !script.hasCheck ? ended : script.startedAt)
 }
@@ -150,6 +151,12 @@ export function filesOf(tally, cwd = '') {
     fileCount: newest.length,
     files: newest.slice(0, FILES_SHOWN).map(([file, { at, via }]) => ({ path: mask(showPath(file, folder)), at, via })),
   }
+}
+
+// The last change of any kind, documents and writes it could not confirm included
+export function lastChangeOf(tally, cwd = '') {
+  const folder = tidy(cwd), seen = [...tally.files].filter(([file]) => !isScratch(file, folder)).map(([, edit]) => edit.at)
+  return Math.max(0, ...seen, ...[...tally.blind.values()].map(b => b.at))
 }
 
 // The newest answer of each command in each folder

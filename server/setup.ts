@@ -7,8 +7,8 @@ import { CLAUDE } from './claude.ts'
 import { areHoldersUnknown, CODEX } from './codex.ts'
 import { checkChat, isShown, listChats } from './office.ts'
 import { run } from './run.ts'
-import { CACHE } from './scan.ts'
-import { readSettingsState } from './settings.ts'
+import { CACHE } from './paths.ts'
+import { readSettingsState, settings as readChoices } from './settings.ts'
 import { mask } from './text.ts'
 import { version } from './version.ts'
 
@@ -49,12 +49,12 @@ function checkClaude() {
   return makeRow('claude', 'Claude Code', unreadable ? 'problem' : 'ok', found, unreadable ? 'Update AI Office. If it stays, open the chat to see it.' : '')
 }
 
-async function checkCodex(limit) {
+async function checkCodex(askCodex, limit) {
   const off = (found, fix) => makeRow('codex', 'Codex', 'off', found, fix)
   if (process.platform === 'win32') return off("Codex chats can't be shown on Windows yet.")
   const folder = showFolder(CODEX, 'CODEX_HOME')
   if (!fs.existsSync(CODEX)) return off(`Nothing found in ${folder}.`, 'If you use Codex and its folder is elsewhere, set CODEX_HOME for Paseo.')
-  const [lsof, codex] = await Promise.all([probe('lsof', ['-v'], limit), probe('codex', ['--version'], limit)])
+  const [lsof, codex] = await Promise.all([probe('lsof', ['-v'], limit), askCodex()])
   const { unreadable, text } = describeChats(listChats().filter(s => s.tool === 'codex'))
   const command = codex.is === 'ok' ? `codex ${codex.version}`.trim() + ' is installed.'
     : codex.is === 'missing' ? 'The codex command was not found. That is fine: chats are read from their logs.' : 'The codex command did not say its version.'
@@ -65,6 +65,14 @@ async function checkCodex(limit) {
   const state = unreadable || lsof.is === 'missing' ? 'problem' : isUnknown ? 'unknown' : 'ok'
   const fix = unreadable ? 'Update AI Office. If it stays, open the chat to see it.' : lsof.is === 'missing' ? 'Install lsof.' : isUnknown ? 'Check again in a moment.' : ''
   return makeRow('codex', 'Codex', state, [`Reads ${folder}.`, !isUnknown && text, holder, command].filter(Boolean).join(' '), fix)
+}
+
+async function checkReview(askCodex) {
+  const say = (state, found, fix) => makeRow('review', 'Codex review', state, found, fix), { workflow, codexModel } = readChoices()
+  if (!workflow) return say('problem', 'It needs the team workflow, which is off.', 'Set workflow to true.')
+  const codex = await askCodex()
+  if (codex.is !== 'ok') return say('unknown', codex.is === 'missing' ? 'The office did not find the codex command. Your chats look for it themselves.' : 'The codex command did not say its version.')
+  return say('ok', `On for new Claude chats in Paseo. Model: ${mask(codexModel) || "Codex's own default"}.`)
 }
 
 async function checkPaseo(paseo, limit) {
@@ -109,9 +117,13 @@ async function checkSafely(id, title, check) {
 }
 
 async function readRows(paseo, limit) {
+  // Both Codex rows share one question, asked only when one of them needs it
+  let asked
+  const askCodex = () => asked ||= probe('codex', ['--version'], limit)
   return { rows: await Promise.all([
     checkSafely('claude', 'Claude Code', checkClaude),
-    checkSafely('codex', 'Codex', () => checkCodex(limit)),
+    checkSafely('codex', 'Codex', () => checkCodex(askCodex, limit)),
+    ...(readChoices().codexReview ? [checkSafely('review', 'Codex review', () => checkReview(askCodex))] : []),
     checkSafely('paseo', 'Paseo', () => checkPaseo(paseo, limit)),
     checkSafely('github', 'GitHub', () => checkGithub(limit)),
     checkSafely('office', 'AI Office', checkOffice),

@@ -29,6 +29,8 @@ export const office = (count, isEmpty, at = Date.parse('2026-01-15T12:00:00Z')) 
     p.proof = [proof('passed', 3), proof('stale', 9), proof('none', 0), null, proof('failed', 2), null, proof('failed', 4)][i % 7]
     p.canAskCheck = p.proof?.state === 'stale' || p.proof?.state === 'failed'
     p.context = i % 4 === 3 ? null : { used: 310000, compactions: i % 4, tokensBeforeCompaction: i % 4 ? 780000 : undefined }
+    // The lead's work went to Codex, which approved it
+    p.review = i ? null : { state: 'approved', round: 2, count: 0, reason: '', at: now - 4 * 60000, isEdited: false }
     p.fileCount = i % 5 === 4 ? 0 : i ? 3 : 24
     p.files = Array.from({ length: Math.min(p.fileCount, 20) }, (_, k) => ({ path: `/demo/shop/src/cart/${['total', 'items', 'tax', 'coupon', 'order'][k % 5]}${k > 4 ? k : ''}.js`, at: now - k * 60000, via: k % 4 === 2 ? 'shell' : 'edit' }))
   }

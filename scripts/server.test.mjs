@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { spawnSync } from 'node:child_process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'office test-'))
@@ -610,6 +611,257 @@ test('the workflow goes to new Claude chats only when it is turned on, and keeps
     write(own, 'My own steps.')
     assert.equal(addWorkflow(chat).systemPrompt, 'Be brief.\n\nMy own steps.')
   } finally { fs.rmSync(own, { force: true }); configure(BASE) }
+})
+
+const reviewing = { ...BASE, workflow: true, codexReview: true }
+const CLAUDE_CHAT = { provider: 'claude', systemPrompt: 'Be brief.' }
+const readText = file => fs.readFileSync(new URL('../' + file, import.meta.url), 'utf8').replaceAll('\r\n', '\n').trim()
+// The shell blocks of the second text, as a chat gets them
+const listBlocks = prompt => [...prompt.slice(prompt.indexOf('# Codex reviews')).matchAll(/```sh\n([\s\S]*?)\n```/g)].map(m => m[1])
+
+test('the Codex text is added only with both settings on, only for Claude, and after an own workflow', async () => {
+  const { addWorkflow } = await load('workflow.ts')
+  const own = path.join(path.dirname(process.env.AGENT_OFFICE_SETTINGS), 'WORKFLOW.md'), before = `Be brief.\n\n${readText('WORKFLOW.md')}`
+  const promptWith = settings => { configure(settings); return addWorkflow(CLAUDE_CHAT).systemPrompt }
+  try {
+    for (const off of [{ workflow: true }, { workflow: true, codexReview: false }, { workflow: true, codexReview: 'yes' }]) assert.equal(promptWith(off), before)
+    configure({ codexReview: true })
+    assert.equal(addWorkflow(CLAUDE_CHAT), CLAUDE_CHAT)
+    const on = promptWith(reviewing)
+    assert.ok(on.startsWith(`${before}\n\n# Codex reviews before you report\n`))
+    assert.ok(on.endsWith('A new pull request is a draft.'))
+    assert.doesNotMatch(on, /\{\{/)
+    assert.equal(addWorkflow({ provider: 'codex' }).systemPrompt, undefined)
+    const { codexReview } = await load('workflow-text.ts')
+    assert.equal(codexReview, readText('CODEX-REVIEW.md'), 'run npm run page')
+    write(own, 'My own steps.')
+    assert.ok(promptWith(reviewing).startsWith('Be brief.\n\nMy own steps.\n\n# Codex reviews'))
+  } finally { fs.rmSync(own, { force: true }); configure(BASE) }
+})
+
+// A codex that only notes what it was asked, in a folder of its own; "review" says what an exec does
+function makeFakeCodex(review = `printf 'APPROVED\\n' > "$out"`) {
+  const bin = path.join(HOME, 'fake-' + ++made), log = path.join(bin, 'asked')
+  write(path.join(bin, 'codex'), `#!/bin/sh\nfor a in "$@"; do printf '%s\\0' "$a"; done >> "$FAKE_LOG"\n[ "$1" = exec ] || exit 0\nwhile [ $# -gt 0 ]; do [ "$1" = -o ] && out=$2; shift; done\n${review}\n`)
+  fs.chmodSync(path.join(bin, 'codex'), 0o755)
+  const work = path.join(bin, 'work')
+  fs.mkdirSync(work)
+  // Nothing but the stand-in and the system folders, so an installed codex cannot be reached
+  const sh = (script, extra = {}) => spawnSync('/bin/sh', ['-c', script], { cwd: work, encoding: 'utf8', timeout: 20_000, env: { PATH: `${bin}:/usr/bin:/bin`, HOME: bin, FAKE_LOG: log, ...extra } })
+  const listAsked = () => fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\0').slice(0, -1) : []
+  return { sh, work, listAsked }
+}
+const assertReadOnly = args => {
+  assert.equal(args[args.indexOf('-s') + 1], 'read-only')
+  assert.ok(args.includes('--ignore-user-config') && args.includes('--ignore-rules'))
+  assert.doesNotMatch(args.join('\n'), /dangerously|bypass|full-auto|yolo|workspace-write|danger-full-access/)
+}
+
+test('the real command block reviews read only, obeys the setting and stops a hang', needsShell, async () => {
+  const { addWorkflow } = await load('workflow.ts'), { readReview } = await load('review.ts')
+  try {
+    configure(reviewing)
+    const [check, run] = listBlocks(addWorkflow(CLAUDE_CHAT).systemPrompt)
+    assert.ok(check.includes('codex login status') && run.includes(' 900 codex exec '))
+    const id = 'review-approved', env = { CLAUDE_CODE_SESSION_ID: id }, fake = makeFakeCodex()
+    const fill = script => script.replaceAll('TASK', 'task-a').replace('WORKTREE', fake.work)
+    const checked = fake.sh(fill(check), env)
+    const folder = checked.stdout.split('\n')[0]
+    assert.equal(checked.stdout, `${folder}\nno-git\n`, checked.stderr)
+    write(path.join(folder, '1.brief.md'), 'Codex review, round 1: invented\n')
+    assert.equal(readReview(id, 0).state, 'asked')
+    const ran = fake.sh(fill(run), env)
+    assert.equal(ran.status, 0, ran.stderr)
+    assert.equal(readReview(id, 0).state, 'approved')
+    const asked = fake.listAsked()
+    // Run as its own command, as a chat runs it after a failed review
+    const skip = /`(echo no-tokens > [^`]+)`/.exec(addWorkflow(CLAUDE_CHAT).systemPrompt)[1]
+    assert.equal(fake.sh(skip.replace('FOLDER', folder), env).status, 0)
+    assert.deepEqual([readReview(id, 0).state, readReview(id, 0).reason], ['skipped', 'no-tokens'])
+    assert.deepEqual(asked.slice(0, 2), ['login', 'status'])
+    assertReadOnly(asked)
+    assert.ok(!asked.includes('-m'))
+
+    configure({ ...reviewing, codexReview: false })
+    const off = makeFakeCodex(), offRun = off.sh(fill(run), env)
+    assert.notEqual(offRun.status, 0)
+    assert.deepEqual(off.listAsked(), [])
+    assert.match(off.sh(fill(check), env).stdout, /\noff\n/)
+
+    // Only a real "true" of its own counts: a line commented out, nested or given twice is a no
+    for (const text of ['{\n// "codexReview": true\n}', '{"workflow": true /* , "codexReview": true */}', '{"old":{"codexReview":true}}', '{"codexReview":true,"codexReview":false}', '{"codexReview":"true"}', '[]', '']) {
+      write(process.env.AGENT_OFFICE_SETTINGS, text)
+      const no = makeFakeCodex()
+      assert.notEqual(no.sh(fill(run), env).status, 0, text)
+      assert.deepEqual(no.listAsked(), [], text)
+    }
+
+    configure(reviewing)
+    const hung = makeFakeCodex('exec sleep 30'), late = hung.sh(`${fill(run).replace(' 900 ', ' 1 ')}\necho $?`, env)
+    assert.equal(late.stdout, '142\n', late.stderr)
+
+    // A codex that is only a wrapper: what it started has to end too, and a later answer does not count
+    fs.rmSync(path.join(folder, '1.answer.md'), { force: true })
+    const wrapped = makeFakeCodex(`(sleep 4; printf 'APPROVED\\n' > "$out") & wait`), cut = wrapped.sh(`${fill(run).replace(' 900 ', ' 1 ')}\necho $?`, env)
+    assert.equal(cut.stdout, '142\n', cut.stderr)
+    await new Promise(done => setTimeout(done, 3000))
+    assert.ok(!fs.existsSync(path.join(folder, '1.draft.md')), 'the wrapped one went on')
+
+    // One that breaks after it wrote its answer has not approved anything
+    fs.rmSync(path.join(folder, 'skipped.txt'), { force: true })
+    const broken = makeFakeCodex(`printf 'APPROVED\\n' > "$out"; exit 1`)
+    assert.equal(broken.sh(`${fill(run)}\necho $?`, env).stdout, '1\n')
+    assert.equal(readReview(id, 0).state, 'asked')
+
+    const bare = makeFakeCodex(), other = script => script.replaceAll('TASK', 'no-brief').replace('WORKTREE', bare.work)
+    bare.sh(other(check), env)
+    assert.notEqual(bare.sh(other(run), env).status, 0)
+    assert.ok(fs.existsSync(path.join(path.dirname(folder), 'no-brief', '1.error.txt')), 'a missing brief is not "off"')
+
+    const lost = makeFakeCodex()
+    assert.notEqual(lost.sh(fill(run)).status, 0, 'no session id')
+    assert.deepEqual(lost.listAsked(), [])
+  } finally { configure(BASE) }
+})
+
+test('a model that could break out of the command is refused, and odd paths stay one word', needsShell, async () => {
+  const { addWorkflow } = await load('workflow.ts'), { settings } = await load('settings.ts')
+  try {
+    for (const codexModel of ["x'; touch y", 'a b', '$(touch y)', 'a\nb', '-s', 'x'.repeat(81)]) {
+      configure({ ...reviewing, codexModel })
+      assert.equal(settings().codexModel, '', codexModel)
+      assert.ok(!listBlocks(addWorkflow(CLAUDE_CHAT).systemPrompt)[1].includes(' -m '), codexModel)
+    }
+    // The folders are fixed when the server loads, so another process loads it
+    const odd = path.join(HOME, `it's a $HOME "odd"\n$& folder`), file = path.join(odd, 'settings.json')
+    write(file, JSON.stringify({ ...reviewing, codexModel: 'org/gpt-6.1:high' }))
+    const url = new URL('../server/workflow.ts', import.meta.url).href
+    const loaded = spawnSync(process.execPath, ['--input-type=module', '-e', `const { addWorkflow } = await import(${JSON.stringify(url)}); process.stdout.write(addWorkflow({ provider: 'claude' }).systemPrompt)`],
+      { encoding: 'utf8', env: { ...process.env, AGENT_OFFICE_SETTINGS: file, AGENT_OFFICE_CACHE: path.join(odd, 'pulls.json') } })
+    const [check, run] = listBlocks(loaded.stdout), fake = makeFakeCodex(), env = { CLAUDE_CODE_SESSION_ID: 'odd' }
+    const fill = script => script.replaceAll('TASK', 'task-a').replace('WORKTREE', fake.work)
+    assert.doesNotMatch(fake.sh(fill(check), env).stdout, /\noff\n/)
+    const folder = path.join(odd, 'reviews', 'odd', 'task-a')
+    write(path.join(folder, '1.brief.md'), 'Invented brief\n')
+    const ran = fake.sh(fill(run), env)
+    assert.equal(ran.status, 0, ran.stderr)
+    assert.equal(fs.readFileSync(path.join(folder, '1.answer.md'), 'utf8'), 'APPROVED\n')
+    const asked = fake.listAsked()
+    assert.equal(asked[asked.indexOf('-m') + 1], 'org/gpt-6.1:high')
+    assertReadOnly(asked)
+    assert.deepEqual(fs.readdirSync(fake.work), [], 'nothing ran beside it')
+  } finally { configure(BASE) }
+})
+
+// One task folder of a chat; files get the given age in minutes
+async function makeReview(id, task, files) {
+  const { REVIEWS } = await load('paths.ts'), dir = path.join(REVIEWS, id, task)
+  fs.mkdirSync(dir, { recursive: true })
+  for (const [name, text, age = 5] of files) {
+    const file = path.join(dir, name), when = new Date(Date.now() - age * MINUTE)
+    write(file, text)
+    fs.utimesSync(file, when, when)
+  }
+  return dir
+}
+
+test('the review folder reads as asked, approved, changes, unclear or skipped, and nothing else gets through', async () => {
+  const { readReview } = await load('review.ts')
+  const readFiles = async (...files) => { const id = 'folder-' + ++made; await makeReview(id, 'task', files); return readReview(id, 0) }
+  const brief = (n = 1, age = 9) => [`${n}.brief.md`, 'SECRETBRIEF', age], answer = (text, n = 1, age = 5) => [`${n}.answer.md`, text, age]
+  const shown = r => r && [r.state, r.round, r.count, r.reason]
+  assert.equal(readReview('nobody', 0), null)
+  assert.equal(await readFiles(), null)
+  assert.deepEqual(shown(await readFiles(brief())), ['asked', 1, 0, ''])
+  assert.deepEqual(shown(await readFiles(brief(), answer(''))), ['asked', 1, 0, ''])
+  assert.deepEqual(shown(await readFiles(brief(), answer('APPROVED\n\nNICE: SECRETFINDING'))), ['approved', 1, 0, ''])
+  assert.deepEqual(shown(await readFiles(brief(), answer('APPROVED\r\n'))), ['approved', 1, 0, ''])
+  assert.deepEqual(shown(await readFiles(brief(), answer('CHANGES 3\nSECRETFINDING'))), ['changes', 1, 3, ''])
+  for (const text of ['SECRETPROSE\nAPPROVED', 'APPROVED, mostly', 'CHANGES', 'Not APPROVED']) assert.deepEqual(shown(await readFiles(brief(), answer(text))), ['unclear', 1, 0, ''], text)
+  // A brief written again waits for its own answer
+  assert.equal((await readFiles(brief(1, 2), answer('APPROVED', 1, 5))).state, 'asked')
+  assert.deepEqual(shown(await readFiles(brief(), answer('CHANGES 1'), brief(2, 4), answer('APPROVED', 2, 3))), ['approved', 2, 0, ''])
+  assert.deepEqual(shown(await readFiles(brief(), answer('CHANGES 1'), brief(2, 4))), ['asked', 2, 0, ''])
+  assert.deepEqual(shown(await readFiles(['skipped.txt', 'not-installed\n'])), ['skipped', 1, 0, 'not-installed'])
+  assert.deepEqual(shown(await readFiles(brief(), answer('CHANGES 1'), brief(2, 4), ['skipped.txt', 'no-tokens\n', 3])), ['skipped', 2, 0, 'no-tokens'])
+  assert.deepEqual(shown(await readFiles(brief(), ['skipped.txt', 'too-long\n', 5], answer('APPROVED', 1, 2))), ['skipped', 1, 0, 'too-long'])
+  assert.deepEqual(shown(await readFiles(brief(), answer('CHANGES 1'), ['skipped.txt', 'failed\n', 8], brief(2, 4), answer('APPROVED', 2, 3))), ['approved', 2, 0, ''])
+  assert.deepEqual(shown(await readFiles(brief(), ['skipped.txt', 'SECRETREASON'])), ['skipped', 1, 0, 'failed'])
+  const all = JSON.stringify([await readFiles(brief(), answer('SECRETPROSE')), await readFiles(['skipped.txt', 'SECRETREASON'])])
+  assert.doesNotMatch(all, /SECRET|task/)
+
+  const at = (await readFiles(brief(1, 9), answer('APPROVED', 1, 5))).at
+  assert.ok(Math.abs(Date.now() - 5 * MINUTE - at) < MINUTE)
+  const id = 'two-tasks'
+  await makeReview(id, 'z-old', [brief(1, 60), answer('CHANGES 2', 1, 50)])
+  await makeReview(id, 'a-new', [brief(1, 20), answer('APPROVED', 1, 10)])
+  assert.equal(readReview(id, 0).state, 'approved')
+  await makeReview(id, 'z-old', [brief(2, 2)])
+  assert.deepEqual(shown(readReview(id, 0)), ['asked', 2, 0, ''])
+
+  assert.equal((await readFiles(brief(), answer('APPROVED\n' + 'x'.repeat(2 * 1024 * 1024)))).state, 'asked')
+  assert.equal(await readFiles(['1.brief.md', 'x'.repeat(2 * 1024 * 1024)]), null)
+  // An id is one folder name, never a path
+  await makeReview('.', 'loose', [brief()])
+  for (const bad of ['.', '..', 'two-tasks/a-new', '']) assert.equal(readReview(bad, 0), null, bad)
+})
+
+test('a link in the review folder is not followed', { skip: process.platform === 'win32' && 'links need rights on Windows' }, async () => {
+  const { REVIEWS } = await load('paths.ts'), { readReview } = await load('review.ts')
+  const outside = path.join(HOME, 'outside-' + ++made)
+  write(path.join(outside, 'answer'), 'APPROVED\n')
+  write(path.join(outside, 'task', '1.brief.md'), 'brief')
+  const dir = await makeReview('linked', 'task', [['1.brief.md', 'brief']])
+  fs.symlinkSync(path.join(outside, 'answer'), path.join(dir, '1.answer.md'))
+  assert.equal(readReview('linked', 0).state, 'asked')
+  fs.mkdirSync(path.join(REVIEWS, 'linked-task'), { recursive: true })
+  fs.symlinkSync(path.join(outside, 'task'), path.join(REVIEWS, 'linked-task', 'task'))
+  assert.equal(readReview('linked-task', 0), null)
+})
+
+test('a change by the lead or a teammate after the brief marks the review as edited', async () => {
+  const review = async (leadAge, mateAge, briefAge) => {
+    const team = mateAge ? { qa: { rows: edited('m1', '/repo/demo/b.go', mateAge) } } : {}
+    const s = makeSession([asked('Start'), ...edited('l1', '/repo/demo/a.go', leadAge)], { team })
+    await makeReview(s.id, 'task', [['1.brief.md', 'brief', briefAge], ['1.answer.md', 'APPROVED', 1]])
+    const { people } = await until(s, r => r.people.every(p => p.tokens))
+    for (const mate of people.slice(1)) assert.ok(!mate.review)
+    return [people[0].review.state, people[0].review.isEdited]
+  }
+  assert.deepEqual(await review(30, 0, 20), ['approved', false])
+  assert.deepEqual(await review(10, 0, 20), ['approved', true])
+  assert.deepEqual(await review(30, 25, 20), ['approved', false])
+  assert.deepEqual(await review(30, 10, 20), ['approved', true])
+  assert.equal((await leadOf(makeSession([asked('Start')]))).review, null)
+  // Codex read documents too, and a write the log cannot confirm may have changed what it read
+  const later = async rows => {
+    const s = makeSession([asked('Start'), ...edited('l1', '/repo/demo/a.go', 30), ...rows], { cwd: '/repo/demo' })
+    await makeReview(s.id, 'task', [['1.brief.md', 'brief', 20], ['1.answer.md', 'APPROVED', 15]])
+    return (await leadOf(s)).review.isEdited
+  }
+  assert.equal(await later(edited('d1', '/repo/demo/RULES.md', 10)), true)
+  assert.equal(await later(shell('d2', "sed -i '' s/a/b/ a.go", undefined, 10)), true)
+  assert.equal(await later(shell('d3', 'go test ./...', undefined, 10)), false)
+  assert.equal(await later(edited('d4', '/tmp/notes.md', 10)), false)
+})
+
+test('the review files are not changed files, and a passed check stays passed after the commands ran', async () => {
+  const { addWorkflow } = await load('workflow.ts'), { REVIEWS } = await load('paths.ts')
+  try {
+    configure(reviewing)
+    const blocks = listBlocks(addWorkflow(CLAUDE_CHAT).systemPrompt).map(b => b.replaceAll('TASK', 'task-a').replace('WORKTREE', '/repo/demo'))
+    const folder = path.join(REVIEWS, 'abc', 'task-a')
+    const inRepo = (id, command, minutes) => shell(id, command, undefined, minutes)
+    const s = makeSession([asked('Start'),
+      ...edited('r1', '/repo/demo/a.go', 20), ...inRepo('r2', 'go test ./...', 15),
+      ...edited('r3', `${folder}/1.brief.md`, 10), ...edited('r4', `${folder}/skipped.txt`, 9),
+      ...inRepo('r5', blocks[0], 8), ...inRepo('r6', blocks[1], 7), ...inRepo('r8', 'echo no-tokens > "$D/skipped.txt"', 6),
+      ...shell('r7', 'codex exec', { files: [{ filePath: `${folder}/1.answer.md` }, { filePath: `${folder}/1.error.txt` }] }, 6),
+    ], { cwd: '/repo/demo' })
+    const p = await leadOf(s)
+    assert.deepEqual(p.files.map(f => f.path), ['a.go'])
+    assert.equal(p.proof.state, 'passed')
+  } finally { configure(BASE) }
 })
 
 const done = (id, out = 'fine', extra = {}, minutes = 1) => ({ ...result(id, out, !!extra.isError, minutes), toolUseResult: extra.isError ? `Error: ${out}` : { stdout: out, ...extra.tur } })
@@ -1252,6 +1504,9 @@ test('an idle lead goes home after three minutes, keeps its chat, and returns as
   assert.ok(early.here && !early.gone)
   const late = await restedFor(s, 3.1)
   assert.deepEqual([late.here, late.gone?.id, late.gone?.agentId], [undefined, s.id, 'agent-' + s.id])
+  assert.equal(late.gone.review, null)
+  await makeReview(s.id, 'task', [['1.brief.md', 'brief', 9], ['1.answer.md', 'APPROVED', 6]])
+  assert.deepEqual([(await restedFor(s, 3.1)).gone.review.state], ['approved'], 'the last answer stays with a lead who went home')
   assert.equal(late.left, early.left + 1)
   assert.ok(late.r.sessions.some(x => x.id === s.id))
   assert.ok(officeState(s.id).people.some(p => p.id === s.id), 'the picked session is never an empty room')
@@ -2821,6 +3076,31 @@ test('check setup names a broken settings file, counts the chats and hides the h
     configure(BASE)
   }
 }))
+
+test('the Codex review row shows only when turned on, and only asks codex for its version', needsShell, async () => {
+  const log = path.join(HOME, 'review-row-asked'), codex = `echo "$*" >> '${log}'\necho codex-cli 9.8.7`
+  const listAsked = () => fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n') : []
+  try {
+    await withPrograms({ ...OTHER_TOOLS, codex }, async () => {
+      for (const off of [BASE, { ...BASE, workflow: true }, { ...BASE, codexReview: false }]) { configure(off); assert.equal((await setupRows()).review, undefined) }
+      fs.rmSync(log, { force: true })
+      configure({ ...BASE, codexReview: true })
+      const { review } = await setupRows()
+      assert.deepEqual([review.title, review.state, review.fix], ['Codex review', 'problem', 'Set workflow to true.'])
+      configure({ ...BASE, workflow: true, codexReview: true })
+      const on = (await setupRows()).review
+      assert.deepEqual([on.state, on.found, on.fix], ['ok', "On for new Claude chats in Paseo. Model: Codex's own default.", ''])
+      configure({ ...BASE, workflow: true, codexReview: true, codexModel: 'gpt-6-mini' })
+      assert.match((await setupRows()).review.found, /Model: gpt-6-mini\.$/)
+      assert.ok(listAsked().length)
+      assert.deepEqual([...new Set(listAsked())], ['--version'])
+    })
+    await withPrograms({ lsof: 'exit 0' }, async () => {
+      const { review } = await setupRows()
+      assert.deepEqual([review.state, /did not find the codex command/.test(review.found)], ['unknown', true])
+    })
+  } finally { configure(BASE) }
+})
 
 test('check setup reads the Codex chats, and a missing codex command is no problem', needsCodex, () => withCodex(async () => {
   configure(BASE)

@@ -2,9 +2,9 @@
 // Reads whole transcripts in the background: pull requests opened, tokens, busy time and recent writes.
 import fs from 'node:fs'
 import path from 'node:path'
-import os from 'node:os'
 import { createReader, isCodexLog } from './codex.ts'
 import { databaseOf } from './describe.ts'
+import { CACHE } from './paths.ts'
 import { settle, startScript, takeEdit, takeShellEdits } from './proof.ts'
 import { resultText } from './text.ts'
 
@@ -125,7 +125,6 @@ function forgetOld(tally, now) {
 }
 
 // What was learned is kept on disk, so the board is full again straight after a reload
-export const CACHE = process.env.AGENT_OFFICE_CACHE || path.join(os.homedir(), '.cache', 'agent-office', 'pulls.json')
 export const tallies = new Map(), opened = new Map(), views = new Map()
 let saving = null
 function restore() {
