@@ -18,9 +18,11 @@ import { filesOf, lastChangeOf, proofOf } from './proof.ts'
 import { readReview } from './review.ts'
 import { resumeOf } from './resume.ts'
 import { view } from './keep.ts'
+import { PASEO } from './paths.ts'
 import { placeOf } from './place.ts'
 import { isAwaiting, listMates, opened, openedBy, rememberChats, tallies } from './scan.ts'
 import { fingerprintShow, isShownName, isStandingTeam, listChoices, nicknameOf } from './settings.ts'
+import { listShows } from './shows.ts'
 import { writeSummary } from './summary.ts'
 import { newVersion } from './update.ts'
 import { readCold } from './usage.ts'
@@ -31,7 +33,7 @@ export { describeTool } from './describe.ts'
 export { readPr } from './github.ts'
 export { isPrCreate } from './scan.ts'
 
-export const PASEO = process.env.PASEO_HOME || path.join(os.homedir(), '.paseo')
+export { PASEO }
 const STAYS_AFTER_DONE = 3 * 60_000
 const QUIET_MEANS_GONE = 15 * 60_000
 // An answer nobody looked at is listed this long
@@ -72,8 +74,9 @@ function modelName(id = '', isShort = false) {
 }
 
 // A Codex chat was named after its folder before it had a title, and a "show" setting may still say the folder
-export const isShown = s => isShownName(s.name) || !!s.title && isShownName(s.title) || (s.tool === 'codex' && !!s.cwd && isShownName(base(s.cwd)))
-const nick = (name, title) => { const n = String(name ?? '').trim(); return mask(nicknameOf(title) || nicknameOf(n) || readableTitle(title) || n) || 'Untitled session' }
+export const listShownBy = s => [s.name, ...[s.title, s.tool === 'codex' && s.cwd && base(s.cwd)].filter(Boolean)]
+export const isShown = s => listShownBy(s).some(isShownName)
+export const nick = (name, title) => { const n = String(name ?? '').trim(); return mask(nicknameOf(title) || nicknameOf(n) || readableTitle(title) || n) || 'Untitled session' }
 // Paseo names a chat after its first message, cut at 60 letters; such a one says less than the tool's own name
 const readableTitle = title => { const t = String(title ?? '').trim(); return t.length < 59 && t }
 
@@ -363,6 +366,12 @@ function readTeamReview(s, read, people, logs) {
   return review?.state === 'approved' && !isAllRead && !isUnsure ? null : review
 }
 
+// Every open chat as of now, for one click on the "show" setting
+export function listOpenChats() {
+  const records = paseoRecords(), live = liveSessions(records)
+  return { records, live, agents: listOthers(readRoster(Date.now()).listed?.agents || [], live) }
+}
+
 // The reading, and whether the first pass over the logs or GitHub is still under way
 function readOffice(asked, isCounting = false, agentId = '') {
   const records = paseoRecords(), live = liveSessions(records), sessions = live.filter(isShown), now = Date.now()
@@ -518,6 +527,7 @@ function readOffice(asked, isCounting = false, agentId = '') {
     // Alive but left out by the "show" setting, which must not read as ended
     isHidden: want === 'all' ? !sessions.length && !listed.length && live.length + others.length > 0
       : !chosen.length && (live.some(s => s.sessionId === want) || others.some(o => !o.isListed && OTHER + o.agent.id === want)), prs, update: isCounting ? null : newVersion(), choices: listChoices(),
+    shows: isCounting ? [] : listShows({ records, live, agents: agents.map(o => o.agent) }, want, agentId),
     // The chat being looked at comes first. Longest stuck first among those holding a chat, newest first among the rest
     needs: needs.sort((a, b) => !!a.isOther - !!b.isOther || !!a.isOld - !!b.isOld || isOwn(b) - isOwn(a) || rankOf(a) - rankOf(b) || (rankOf(a) ? b.at - a.at : a.at - b.at)), warnings: warnings.sort((a, b) => b.at - a.at),
     // Somebody waiting on the person is shown as that and nothing else, with the question as the step

@@ -5,6 +5,7 @@ import { drawDecision, drawUnsure, isOffered, watchDecisions } from './decide.js
 import { focusOn, reframe } from './view.js'
 import { readButton, closeReader } from './reader.js'
 import { drawChoices } from './choices.js'
+import { drawShowRows, offerShow, sayHidden, passFocus } from './shows.js'
 import { drawResume, drawResumeBar, getResumeAsked, resetResume } from './resume.js'
 import { readTrees, drawTreeRows, readTreesState, resetTrees, hasTrees } from './worktrees.js'
 
@@ -27,9 +28,21 @@ let startDemo = () => {}
 export const onDemo = start => { startDemo = start }
 // A newer version is one quiet line in the head panel, hidden by Not now until the page is opened again
 let skipped = ''
+// Each way of installing gets a new version differently
+const WAYS = {
+  git: '', list: "Paseo's list offers a version after Paseo has approved it. If this finds nothing new, it is not there yet.",
+  folder: 'This office runs from a folder on your computer. Get the new version there, for example with git pull, then reload the plugin in Paseo.',
+  unknown: "If you installed it from GitHub or Paseo's list, run this. From Paseo's list a version can come later.",
+}
+const EITHER = 'paseo plugin update ai-office || paseo plugin update agent-office'
 export function drawUpdate(update) {
   const box = $('#update'), latest = update?.latest || ''
-  box.hidden = !latest || latest === skipped; set(box.querySelector('span'), latest && `Version ${latest} is out`)
+  box.hidden = !latest || latest === skipped; set(box.querySelector('span'), latest && `Version ${latest} is out${update.way === 'list' ? ' on GitHub' : ''}`)
+  if (!latest) return
+  const way = update.way === 'folder' || update.command && WAYS[update.way] !== undefined ? update.way : 'unknown', command = way === 'folder' ? '' : way === 'unknown' ? EITHER : update.command
+  set($('#update .about'), WAYS[way]); $('#update .about').hidden = !WAYS[way]
+  for (const sel of ['.run', 'code', '.take']) $('#update ' + sel).hidden = !command
+  if ($('#update code').textContent !== command) { set($('#update code'), command); set($('#update .take'), 'Copy') }
 }
 function setHowOpen(isOn) { $('#update .cmd').hidden = !isOn; $('#update .how').setAttribute('aria-expanded', isOn) }
 $('#update .how').onclick = () => setHowOpen($('#update .cmd').hidden)
@@ -38,8 +51,7 @@ $('#update .take').onclick = e => copy(e.target, $('#update code').textContent, 
 // Merged and closed pull requests pile up, so only the latest of them are listed
 const PAST = 10
 // What to do when there is nobody to show
-const HIDDEN = { all: 'Every chat is hidden by your `show` setting. Change it in the settings file to see them here.', one: 'This chat is hidden by your `show` setting. Choose Everyone at the top left for the other chats.' }
-export const emptyOffice = d => d.isHidden ? HIDDEN[d.selected === 'all' ? 'all' : 'one'] : !d.sessions.length ? 'No Claude Code or Codex sessions yet. Run claude or codex in any project and your team walks in.' : !d.people.length && !d.home?.length ? 'This session has ended. Pick another one at the top left.' : ''
+export const emptyOffice = d => d.isHidden ? sayHidden(d) : !d.sessions.length ? 'No Claude Code or Codex sessions yet. Run claude or codex in any project and your team walks in.' : !d.people.length && !d.home?.length ? 'This session has ended. Pick another one at the top left.' : ''
 
 // Words typed but not sent yet, kept while the rows are rebuilt
 const drafts = new Map()
@@ -105,8 +117,8 @@ function linkedRow(meta, parts, open, label, buttons) {
 const answerRow = (n, meta, parts, open, label) => linkedRow(meta, [...parts, ...controls(n)], open, label, dismissal(n))
 const offer = n => n.isOffer && el('em', 'quiet', 'Offer')
 const tool = n => toolName(n) && el('em', 'quiet', toolName(n))
-// Codex outside Paseo asks a question the office can show but not answer
-const isTerminalQuestion = n => n.tool === 'codex' && n.kind === 'question' && n.answer === 'none' && !!n.place
+// A chat outside Paseo asks a question the office can show but not answer
+const isTerminalQuestion = n => n.tool !== 'other' && n.kind === 'question' && n.answer === 'none' && !n.agentId && !!n.place
 const hint = n => isTerminalQuestion(n) && el('span', 'hint', 'Answer it in its terminal')
 // Where a chat runs, for one that cannot be opened from here
 const where = n => !n.agentId && n.place && el('span', 'where', placeLine(n.place))
@@ -147,7 +159,10 @@ function fold(label, list, isShown, flip, make = rowFor) {
 // Somebody with no sessions can look around first
 export const offerDemo = () => !office.data.sessions.length && !office.data.isHidden && !office.isDemo ? [press('act', 'See a demo', () => startDemo())] : []
 // An empty office may be an empty one or a broken one, so both ways out are offered
-export const offerHelp = () => emptyOffice(office.data) ? [...offerDemo(), press('act', 'Check setup', () => showTab('setup'))] : []
+export function offerHelp() {
+  if (!emptyOffice(office.data)) return []
+  const show = offerShow(); return show.length ? show : [...offerDemo(), press('act', 'Check setup', () => showTab('setup'))]
+}
 function needRows(all) {
   const done = (office.data.ready || []).map(r => ({ ...r, isReady: true })).sort((a, b) => a.at - b.at)
   const fresh = done.filter(r => !r.isOld), away = fresh.filter(r => isElsewhere(r.person))
@@ -216,9 +231,10 @@ const askSetup = () => { setup = office.isDemo ? { rows: DEMO_SETUP } : null; if
 // What the office found on this machine, one row for each thing it needs
 function setupRows() {
   const again = press('act', 'Check again', () => { askSetup(); draw() }), bar = el('div', 'bar'); bar.append(el('h2', '', 'Check setup'), again); again.dataset.role = 'again'
-  if (!setup) return [...drawChoices(), bar, el('p', 'empty', 'Checking…')]
-  if (setup.error) return [...drawChoices(), bar, el('p', 'empty', 'Could not check: ' + setup.error)]
-  return [...drawChoices(), bar, ...setup.rows.map(r => {
+  const top = [...drawChoices(), ...drawShowRows(), bar]
+  if (!setup) return [...top, el('p', 'empty', 'Checking…')]
+  if (setup.error) return [...top, el('p', 'empty', 'Could not check: ' + setup.error)]
+  return [...top, ...setup.rows.map(r => {
     const b = row(null, [el('em', r.state, FOUND[r.state]), el('b', '', r.title)], el('span', 'what', r.found), r.fix && el('span', 'ctx', r.fix))
     b.classList.add('full', 'setup'); return b
   })]
@@ -248,7 +264,7 @@ function draw() {
   for (const b of $('#tabs').children) { const t = b.dataset.tab, n = b.querySelector('span'); b.setAttribute('aria-selected', open && t === tab); if (n) { n.hidden = !counts[t]; set(n, String(counts[t])) } }
   const isToggled = $('#body').hidden === open; $('#body').hidden = !open; drawFold(open)
   $('#list').hidden = tab !== 'team'; const box = $('#items'); box.hidden = tab === 'team'
-  const list = all[tab], key = JSON.stringify([tab, list, tab === 'worktrees' && readTreesState(), tab === 'setup' && d.choices, tab === 'needs' && d.ready, report, setup, seenAt, d.selected, d.people.map(p => p.id), isOthersOpen, isAwayOpen, isOlderOpen, isReadyOpen, d.canOpen, office.isDemo, office.isList, office.isStale, (d.home || []).map(h => h.id), [...sent], getResumeAsked(), emptyOffice(d), list && names(all.warnings.flatMap(w => w.people))])
+  const list = all[tab], key = JSON.stringify([tab, list, tab === 'worktrees' && readTreesState(), tab === 'setup' && d.choices, d.shows, tab === 'needs' && d.ready, report, setup, seenAt, d.selected, d.people.map(p => p.id), isOthersOpen, isAwayOpen, isOlderOpen, isReadyOpen, d.canOpen, office.isDemo, office.isList, office.isStale, (d.home || []).map(h => h.id), [...sent], getResumeAsked(), emptyOffice(d), list && names(all.warnings.flatMap(w => w.people))])
   if (tab !== 'team' && key !== drawn) {
     // Coming from another tab is not the rows moving under the pointer
     const isGuarded = tab === 'needs' || tab === drawnTab && (tab === 'prs' || tab === 'worktrees')
@@ -261,6 +277,7 @@ function draw() {
     else if (at >= 0) box.children[at]?.focus()
     const again = held && box.querySelector(`[data-id="${CSS.escape(held.dataset.id)}"]`), target = again && (active.dataset.role && again.querySelector(`[data-role="${active.dataset.role}"]:not(:disabled)`) || again)
     target?.focus(); if (caret && target?.tagName === 'INPUT') target.setSelectionRange(...caret)
+    passFocus(active, box)
   }
   for (const t of box.querySelectorAll('time')) fillAge(t, d.now)
   watchDecisions()

@@ -1,8 +1,9 @@
 // The plain list view: everyone in view as rows, the most urgent first, without the 3D office.
-import { $, set, office, watched, canChat, openChat, send, isShellBusy, labelOf, toolName, waited, orderChildren, doubtLine, hasModifier, sayStopped, sayCheckout, nameCheckout, sayCount } from './state.js'
+import { $, set, office, watched, canChat, openChat, send, isShellBusy, labelOf, sent, toolName, waited, orderChildren, doubtLine, hasModifier, sayStopped, sayCheckout, nameCheckout, sayCount } from './state.js'
 import { show, closeCard, says, proofLine } from './hud.js'
 import { drawSteps, sayLeft, sayStep } from './progress.js'
 import { emptyOffice, offerHelp } from './inbox.js'
+import { passFocus } from './shows.js'
 import { saySpend } from './spend.js'
 
 const NEW = '\u0000new'
@@ -124,11 +125,12 @@ function applyFilter(isFrozen) {
 }
 function drawNobody(d, rows, found) {
   const text = !rows.length ? emptyOffice(d) || 'Nobody is here' : found.words && !found.count ? 'Nobody matches the filter. Press Esc to clear it.' : rows.every(r => r.isAway) ? 'Everyone has gone home.' : ''
-  const box = $('#nobody'), key = text + d.sessions.length + !!d.isHidden + office.isDemo
+  const box = $('#nobody'), key = text + d.sessions.length + !!d.isHidden + office.isDemo + (d.isHidden ? JSON.stringify([d.shows, [...sent], office.isStale]) : '')
   if (box.dataset.key === key) return
+  const held = box.contains(document.activeElement) ? document.activeElement : null
   box.dataset.key = key; box.replaceChildren()
-  if (!text) return
-  box.append(Object.assign(document.createElement('p'), { className: 'empty', textContent: text }), ...rows.length ? [] : offerHelp())
+  if (text) box.append(Object.assign(document.createElement('p'), { className: 'empty', textContent: text }), ...rows.length ? [] : offerHelp())
+  passFocus(held, box)
 }
 
 export function drawList() {

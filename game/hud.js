@@ -187,7 +187,7 @@ export function writeHeader(d) {
   // One who is listed as needing you is counted there only
   const told = new Set(watched(d.needs).filter(x => x.kind === 'stopped').map(x => x.person))
   const halted = d.people.filter(p => p.stopped && !told.has(p.id)).length, stop = $('#chips [data-status=stopped]'); stop.hidden = !halted; set(stop, `${halted} stopped`)
-  const title = d.selected === 'all' && !d.isHidden ? 'Everyone in the office' : d.sessions.find(s => s.id === d.selected)?.name || (d.isHidden ? 'Hidden by your show setting' : 'This session has ended')
+  const title = d.selected === 'all' && !d.isHidden ? 'Everyone in the office' : d.sessions.find(s => s.id === d.selected)?.name || (d.isHidden ? d.selected === 'all' ? 'All chats are hidden' : 'This chat is hidden' : 'This session has ended')
   const counts = [`${d.people.length} in`, `${n('working') + n('thinking')} busy`, n('waiting') && `${n('waiting')} ${n('waiting') > 1 ? 'need' : 'needs'} you`, d.left && `${d.left} went home`].filter(Boolean).join(' · ')
   set($('#title'), title); set($('#counts'), d.left ? `${d.left} went home` : '')
   const pick = $('#pick'), opts = [['all', 'Everyone (all live sessions)'], ...d.sessions.map(s => [s.id, `${s.name} (${s.project})`])]

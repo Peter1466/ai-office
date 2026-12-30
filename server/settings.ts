@@ -56,7 +56,7 @@ export function settings() {
 }
 
 // Plain text, any case; an empty entry matches nothing
-const mentions = (name, text) => !!text && String(name ?? '').toLowerCase().includes(text.toLowerCase())
+export const mentions = (name, text) => !!text && String(name ?? '').toLowerCase().includes(text.toLowerCase())
 export const isShownName = name => { const show = settings().show.filter(Boolean); return !show.length || show.some(t => mentions(name, t)) }
 // Tells one "show" from another without saying what it holds
 export const fingerprintShow = () => createHash('sha256').update(JSON.stringify(settings().show)).digest('hex').slice(0, 16)
@@ -81,13 +81,11 @@ export function listChoices() {
 }
 const readText = file => { try { return fs.readFileSync(file, 'utf8') } catch (e) { if (e.code === 'ENOENT') return null; throw e } }
 
-// Changes one switch alone: written beside the file and renamed over it, unless the file changed meanwhile
-export function writeChoice(name: string, isOn: boolean): "sent" | "refused" | "failed" {
-  const found = readEditable()
-  if (!found || !CHOICES.includes(name)) return 'refused'
-  const { target, text, mode, raw } = found, temp = `${target}.${process.pid}.tmp`
+// Written beside the file and renamed over it, unless the file changed meanwhile
+function replaceSettings({ target, text, mode }, next): "sent" | "failed" {
+  const temp = `${target}.${process.pid}.tmp`
   const indent = text === null ? 2 : /\n([ \t]+)"/.exec(text)?.[1] ?? 0
-  const written = JSON.stringify({ ...raw, [name]: isOn }, null, indent) + (text === null || text.endsWith('\n') ? '\n' : '')
+  const written = JSON.stringify(next, null, indent) + (text === null || text.endsWith('\n') ? '\n' : '')
   try {
     fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 })
     fs.writeFileSync(temp, written, { mode, flag: 'wx' })
@@ -96,4 +94,16 @@ export function writeChoice(name: string, isOn: boolean): "sent" | "refused" | "
     fs.renameSync(temp, target)
     return 'sent'
   } catch { return 'failed' } finally { fs.rmSync(temp, { force: true }) }
+}
+// Changes one switch alone
+export function writeChoice(name: string, isOn: boolean): "sent" | "refused" | "failed" {
+  const found = readEditable()
+  if (!found || !CHOICES.includes(name)) return 'refused'
+  return replaceSettings(found, { ...found.raw, [name]: isOn })
+}
+// Changes "show" alone; one that is not a list of words is the user's to fix
+export function writeShow(change: (show: string[]) => string[]): "sent" | "refused" | "failed" {
+  const found = readEditable(), show = found && words.safeParse(found.raw.show)
+  if (!show?.success) return 'refused'
+  return replaceSettings(found, { ...found.raw, show: change(show.data) })
 }

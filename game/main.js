@@ -14,6 +14,7 @@ import { Worker } from './worker.js'
 import { startLoop } from './loop.js'
 import { nabil } from './nabil.js'
 import { drawList, onView, setList } from './list.js'
+import { drawShows } from './shows.js'
 import { takeTrees, takeCommand } from './worktrees.js'
 import { takeDecision } from './decide.js'
 import { takeTuning, takeTuned } from './tuning.js'
@@ -45,7 +46,7 @@ function announce(d, isSwitch) {
 function renderPage(d) {
   office.data = d
   const head = writeHeader(d)
-  drawUpdate(d.update); drawPanel(); drawList()
+  drawUpdate(d.update); drawShows(); drawPanel(); drawList()
   if (office.openId) detail()
   drawReader(); offerLast()
   return head
@@ -153,7 +154,7 @@ function checkStale() {
   if (isStale === office.isStale) return
   office.isStale = isStale; document.body.classList.toggle('stale', isStale)
   if (!office.data) return
-  drawPanel(); drawAlerts(); drawList(); if (office.openId) detail()
+  drawShows(); drawPanel(); drawAlerts(); drawList(); if (office.openId) detail()
 }
 setInterval(checkStale, 1000)
 
@@ -190,6 +191,6 @@ addEventListener('message', e => {
   else if (typeof e.data?.command === 'object') { if (!office.isDemo) takeCommand(e.data.command) }
   else if (e.data?.tuning) { takeTuning(e.data.tuning); if (office.openId) detail() }
   else if (e.data?.tuned) { takeTuned(e.data.tuned); if (office.openId) detail() }
-  else if (e.data?.answered) { const { key, status } = e.data.answered; (key.startsWith('decide:') ? takeDecision : settle)(key, status); drawPanel(); if (office.data) drawAlerts(); if (office.openId) detail() } else if (e.data?.error) { set($('#counts'), 'Lost touch with the office: ' + e.data.error); isFailed = true; office.wanted = null; checkStale() }
+  else if (e.data?.answered) { const { key, status } = e.data.answered; (key.startsWith('decide:') ? takeDecision : settle)(key, status); if (office.data) { drawShows(); drawList() } drawPanel(); if (office.data) drawAlerts(); if (office.openId) detail() } else if (e.data?.error) { set($('#counts'), 'Lost touch with the office: ' + e.data.error); isFailed = true; office.wanted = null; checkStale() }
 })
 parent.postMessage({ ready: true }, '*')

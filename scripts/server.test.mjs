@@ -1549,7 +1549,8 @@ test('a newer published version is reported; anything else is silence, asked sel
   const reply = (found, ok = true) => { const read = async url => (read.asked.push(url), { ok, body: [Buffer.from(JSON.stringify({ version: found }))] }); read.asked = []; return read }
   const offline = () => { const read = async () => { read.asked.push(1); throw new Error('offline') }; read.asked = []; return read }
   configure(BASE)
-  for (const [read, expected, wait] of [[reply(later), { current: version, latest: later }, 24], [reply(version), null, 24], [reply(older), null, 24], [reply('v9 beta'), null, 1], [reply(later, false), null, 1], [offline(), null, 1]]) {
+  fs.mkdirSync(process.env.PASEO_HOME, { recursive: true })
+  for (const [read, expected, wait] of [[reply(later), { current: version, latest: later, way: 'folder', command: '' }, 24], [reply(version), null, 24], [reply(older), null, 24], [reply('v9 beta'), null, 1], [reply(later, false), null, 1], [offline(), null, 1]]) {
     const { newVersion } = await fresh()
     newVersion(read)
     await sleep(5)
@@ -1580,6 +1581,58 @@ test('a newer published version is reported; anything else is silence, asked sel
   assert.equal(read.asked.length, 0)
   configure(BASE)
   assert.equal(officeState('all').update, null)
+})
+
+test('a newer version says how to get it for the way the office was installed', async t => {
+  const { version } = await load('version.ts')
+  const later = version.replace(/\d+$/, n => Number(n) + 1), record = path.join(process.env.PASEO_HOME, 'plugins', 'sources.json')
+  t.after(() => fs.rmSync(record, { recursive: true, force: true }))
+  configure(BASE)
+  fs.mkdirSync(process.env.PASEO_HOME, { recursive: true })
+  const { newVersion } = await import(pathToFileURL(path.join(SERVER, 'update.ts')).href + '?install')
+  const read = async () => ({ ok: true, body: [Buffer.from(JSON.stringify({ version: later }))] })
+  newVersion(read)
+  await sleep(5)
+  let writes = 0
+  // A time of its own for each, as two writes can fall in one tick of the file system
+  const wayOf = content => {
+    fs.rmSync(record, { recursive: true, force: true })
+    if (content !== undefined) {
+      write(record, typeof content === 'string' ? content : JSON.stringify(content))
+      fs.utimesSync(record, new Date(1000 * ++writes), new Date(1000 * writes))
+    }
+    const { way, command } = newVersion(read)
+    return [way, command]
+  }
+  const git = (remote, extra) => ({ kind: 'git', remote, ...extra }), slug = 'Peter1466/ai-office', listed = { registry: { url: 'https://list.example', id: slug } }
+  const update = (way, id = 'ai-office') => [way, `paseo plugin update ${id}`], unknown = ['unknown', ''], folder = ['folder', '']
+  for (const remote of ['https://github.com/Peter1466/ai-office.git', 'https://github.com/peter1466/AI-Office', 'https://github.com/Peter1466/ai-office/', 'git@github.com:Peter1466/ai-office.git', 'ssh://git@github.com/Peter1466/ai-office', 'ssh://git@github.com:22/Peter1466/ai-office.git', 'git+https://token@github.com/Peter1466/ai-office.git', 'github.com/Peter1466/ai-office'])
+    assert.deepEqual(wayOf({ other: git('https://github.com/acme/thing'), 'ai-office': git(remote) }), update('git'), remote)
+  for (const remote of ['https://github.com/acme/ai-office.git', 'https://github.com/Peter1466/ai-office-fork', 'https://notgithub.com/Peter1466/ai-office', 'https://example.com/github.com/Peter1466/ai-office']) {
+    assert.deepEqual(wayOf({ 'ai-office': git(remote) }), unknown, remote)
+    assert.deepEqual(wayOf({ thing: git(remote) }), folder, remote)
+  }
+  assert.deepEqual(wayOf({ 'agent-office': git('https://github.com/acme/office') }), unknown)
+  assert.deepEqual(wayOf({ 'ai-office': git('https://github.com/acme/mirror', listed) }), update('list'))
+  assert.deepEqual(wayOf({ 'ai-office': { kind: 'npm', ...listed } }), update('list'))
+  assert.deepEqual(wayOf({ 'my_office-2': git('https://github.com/Peter1466/ai-office') }), update('git', 'my_office-2'), 'its real id')
+  assert.deepEqual(wayOf({ 'x; rm -rf ~': git('https://github.com/Peter1466/ai-office') }), unknown, 'an id that is no id is not put in a command')
+  assert.deepEqual(wayOf({ old: git('https://github.com/Peter1466/ai-office'), 'ai-office': git('https://github.com/Peter1466/ai-office') }), update('git'))
+  assert.deepEqual(wayOf({ old: git('https://github.com/Peter1466/ai-office', listed), 'ai-office': git('https://github.com/Peter1466/ai-office') }), unknown, 'two that differ')
+  for (const content of ['{nope', '[]', 'null', '"text"']) assert.deepEqual(wayOf(content), unknown, content)
+  assert.deepEqual(wayOf({ 'other': null }), folder)
+  assert.deepEqual(wayOf({}), folder)
+  assert.deepEqual(wayOf(), folder, 'a folder install may leave no record')
+  fs.mkdirSync(record, { recursive: true })
+  assert.equal(newVersion(read).way, 'unknown', 'a record that cannot be read')
+  fs.rmSync(record, { recursive: true })
+  fs.symlinkSync(path.join(HOME, 'no-record.json'), record)
+  assert.equal(newVersion(read).way, 'unknown', 'a link that leads nowhere')
+  fs.rmSync(record)
+  const home = process.env.PASEO_HOME
+  fs.renameSync(home, home + '-away')
+  try { assert.equal(newVersion(read).way, 'unknown', 'no Paseo folder to judge by') } finally { fs.renameSync(home + '-away', home) }
+  assert.equal(officeRpc.output.shape.update.parse(newVersion(read)).latest, later)
 })
 
 test('a resting standing teammate leaves after three idle minutes and returns under the same name', async () => {
@@ -1790,6 +1843,7 @@ test('an odd or endless published version is ignored, and never breaks the readi
   const fresh = () => import(pathToFileURL(path.join(SERVER, 'update.ts')).href + '?odd' + Math.random())
   const reply = body => async () => ({ ok: true, body: [Buffer.from(body)] })
   configure(BASE)
+  fs.mkdirSync(process.env.PASEO_HOME, { recursive: true })
   for (const body of [JSON.stringify({ version: [later] }), JSON.stringify({ version: later, long: 'x'.repeat(70_000) }), 'nope']) {
     const { newVersion } = await fresh()
     newVersion(reply(body))
@@ -1804,7 +1858,7 @@ test('an odd or endless published version is ignored, and never breaks the readi
   t.mock.method(Date, 'now', () => clock)
   newVersion(reply(JSON.stringify({ version: ['99.0.0'] })))
   await sleep(5)
-  assert.deepEqual(newVersion(reply('')), { current: version, latest: later })
+  assert.deepEqual(newVersion(reply('')), { current: version, latest: later, way: 'folder', command: '' })
   const find = Array.prototype.findIndex
   t.after(() => { Array.prototype.findIndex = find })
   Array.prototype.findIndex = function (...args) { if (this.length === 3 && this.every(n => typeof n === 'number')) throw new Error('boom'); return find.apply(this, args) }
@@ -3126,6 +3180,208 @@ test('a settings file changed while being written keeps the other change', t => 
   assert.equal(onDisk(), '{"show":["theirs"]}')
   assert.deepEqual(leftovers(path.dirname(settingsFile)), [])
 })
+
+const { showChat } = await load('shows.ts')
+const { officeReading } = await load('office.ts')
+const { writeShow } = await load('settings.ts')
+const showingOnly = (...show) => configure({ ...BASE, show, nicknames: {} })
+const showList = () => JSON.parse(onDisk()).show
+// Only the rows of these chats, in the order listed; the chats of other tests are live too
+const rowsOf = (chats, session = 'all', agentId = '') => officeRpc.output.parse(officeState(session, agentId)).shows.filter(r => chats.some(c => c.id === r.id))
+const click = (chat, isOn, others = 0) => showChat({ id: chat.id, isOn, others }).status
+const gridOf = (chats, ...args) => rowsOf(chats, ...args).map(r => [r.id, r.isOn, r.others, r.canChange])
+// Closed again afterwards, so a later test does not count them
+function openChat(t, name, title) {
+  const chat = makeSession([asked('Start')], { name })
+  if (title) inPaseo(chat, { title })
+  t.after(() => fs.rmSync(path.join(process.env.CLAUDE_CONFIG_DIR, 'sessions', chat.id + '.json'), { force: true }))
+  return chat
+}
+
+test('showing a chat adds its name to "show" and changes nothing else in the file, and hiding takes it out again', t => {
+  t.after(restoreSettings)
+  const chat = openChat(t, 'Zq alpha')
+  const real = path.join(HOME, 'elsewhere', 'shows.json'), kept = { unknown: { deep: [1] }, show: ['zq-kept', ''], checkUpdates: 'typo', notify: false }
+  const spelled = value => JSON.stringify(value, null, '\t') + '\n'
+  write(real, spelled(kept))
+  fs.chmodSync(real, 0o640)
+  fs.rmSync(settingsFile, { force: true })
+  fs.symlinkSync(real, settingsFile)
+  assert.deepEqual(gridOf([chat]), [[chat.id, false, 0, true]])
+  assert.equal(click(chat, true), 'sent')
+  assert.equal(onDisk(), spelled({ ...kept, show: ['zq-kept', '', 'Zq alpha'] }))
+  assert.ok(fs.lstatSync(settingsFile).isSymbolicLink())
+  assert.ok(hasMode(real, 0o640))
+  assert.deepEqual(leftovers(path.dirname(real)), [])
+  assert.deepEqual(gridOf([chat]), [[chat.id, true, 0, true]])
+  const written = fs.statSync(real).mtimeMs
+  assert.equal(click(chat, true), 'sent')
+  assert.equal(fs.statSync(real).mtimeMs, written, 'already so: nothing is written')
+  assert.equal(click(chat, false), 'sent')
+  assert.equal(onDisk(), spelled(kept))
+  assert.deepEqual(gridOf([chat]), [[chat.id, false, 0, true]])
+})
+
+test('the name added is the one that shows the fewest other chats, and a tie goes to the title', t => {
+  t.after(restoreSettings)
+  showingOnly('zq-kept')
+  const narrow = openChat(t, 'Zq one own', 'Zq family'), broad = openChat(t, 'Zq family second'), tied = openChat(t, 'Zq tie name', 'Zq tie title')
+  assert.deepEqual(gridOf([narrow]), [[narrow.id, false, 0, true]], 'its own name shows nobody else')
+  assert.equal(click(narrow, true), 'sent')
+  assert.equal(click(tied, true), 'sent')
+  assert.deepEqual(showList(), ['zq-kept', 'Zq one own', 'Zq tie title'])
+  assert.deepEqual(gridOf([broad]), [[broad.id, false, 0, true]])
+})
+
+test('a click says how many other chats it takes along, and does nothing when that grew meanwhile', t => {
+  t.after(restoreSettings)
+  showingOnly('zq-kept')
+  const dee = openChat(t, 'Zq dee'), two = openChat(t, 'Zq dee two'), chats = [dee, two]
+  // Shown before and after, so it never counts
+  openChat(t, 'zq-kept stays')
+  assert.deepEqual(gridOf(chats), [[dee.id, false, 1, true], [two.id, false, 0, true]])
+  assert.equal(click(dee, true, 0), 'changed')
+  assert.deepEqual(showList(), ['zq-kept'])
+  assert.equal(click(dee, true, 1), 'sent')
+  // The other one is shown by a name that is not its own, so only the first can be hidden
+  assert.deepEqual(gridOf(chats), [[dee.id, true, 1, true]])
+  assert.equal(click(dee, false, 0), 'changed')
+  assert.deepEqual(showList(), ['zq-kept', 'Zq dee'])
+  assert.equal(click(dee, false, 1), 'sent')
+  assert.deepEqual(showList(), ['zq-kept'])
+  assert.deepEqual(gridOf(chats), [[dee.id, false, 1, true], [two.id, false, 0, true]])
+})
+
+test('only entries that are the chat\'s own name are taken out, and never the last one', t => {
+  t.after(restoreSettings)
+  const solo = openChat(t, 'Zq solo')
+  for (const show of [['zq sol', 'zq-kept'], ['Zq solo', 'zq s', 'zq-kept'], ['Zq solo'], ['Zq solo', '']]) {
+    showingOnly(...show)
+    assert.deepEqual(gridOf([solo]), [], show.join())
+    assert.equal(click(solo, false), 'refused', show.join())
+    assert.deepEqual(showList(), show)
+  }
+  showingOnly('ZQ SOLO', 'zq-kept', 'zq solo', '')
+  assert.deepEqual(gridOf([solo]), [[solo.id, true, 0, true]])
+  assert.equal(click(solo, false), 'sent')
+  assert.deepEqual(showList(), ['zq-kept', ''])
+  // An empty list shows everybody, so there is nothing to show or hide
+  for (const show of [[], ['']]) {
+    showingOnly(...show)
+    assert.deepEqual(officeState('all').shows, [])
+    assert.deepEqual([click(solo, true), click(solo, false)], ['sent', 'refused'])
+    assert.deepEqual(showList(), show)
+  }
+})
+
+test('a chat without any name cannot be shown, and a closed one is gone', t => {
+  t.after(restoreSettings)
+  showingOnly('zq-kept')
+  const bare = openChat(t, '  ')
+  assert.deepEqual(gridOf([bare]), [[bare.id, false, 0, false]])
+  assert.equal(click(bare, true), 'refused')
+  assert.equal(showChat({ id: 'no-such-chat', isOn: true, others: 0 }).status, 'gone')
+  assert.deepEqual(showList(), ['zq-kept'])
+})
+
+test('a row carries the name the office shows, never the raw one', t => {
+  t.after(restoreSettings)
+  const secret = 'ghp_abcdefghijklmnopqrstuvwxyz012345'
+  configure({ ...BASE, show: ['zq-kept'], nicknames: { 'zq nicked': 'Nick' } })
+  const leaky = openChat(t, `Zq ${secret}`), nicked = openChat(t, 'Zq nicked PRIVATEWORD')
+  const rows = rowsOf([leaky, nicked])
+  assert.deepEqual(rows.map(r => [r.project, r.name.startsWith('Zq ')]), [['demo', true], ['demo', false]])
+  assert.equal(rows[1].name, 'Nick')
+  assert.doesNotMatch(JSON.stringify(officeState('all')), /ghp_abc|PRIVATEWORD/)
+})
+
+test('the chat asked for or the one the office was opened beside is marked here, and a count lists none', t => {
+  t.after(restoreSettings)
+  showingOnly('zq-kept')
+  const asked = openChat(t, 'Zq here one'), beside = openChat(t, 'Zq here two', 'Zq here title'), chats = [asked, beside]
+  const here = (...args) => rowsOf(chats, ...args).map(r => r.isHere)
+  assert.deepEqual(here(), [false, false])
+  assert.deepEqual(here(asked.id), [true, false])
+  assert.deepEqual(here('all', 'agent-' + beside.id), [false, true])
+  assert.deepEqual(officeReading('all', true).state.shows, [])
+})
+
+test('an agent of another provider is shown by its title', async t => {
+  configure({ ...BASE, show: ['zq-kept'], nicknames: {} })
+  t.after(() => { restoreSettings(); watchPaseo(null) })
+  await withRoster(listing([inRoster('zqp', { title: 'Zq paseo chat' }), inRoster('zqn', { title: '' })]))
+  const rows = () => officeState('all', 'zqp').shows.filter(r => r.id.startsWith('paseo:zq')).map(r => [r.id, r.name, r.isOn, r.isHere, r.canChange]).sort()
+  assert.deepEqual(rows(), [['paseo:zqn', 'demo-other', false, false, false], ['paseo:zqp', 'Zq paseo chat', false, true, true]])
+  assert.equal(click({ id: 'paseo:zqp' }, true), 'sent')
+  assert.deepEqual(showList(), ['zq-kept', 'Zq paseo chat'])
+  assert.deepEqual(rows()[1], ['paseo:zqp', 'Zq paseo chat', true, true, true])
+})
+
+test('a Codex chat is shown by its name, and by its folder only when it has none', needsCodex, t => withCodex(async () => {
+  t.after(restoreSettings)
+  showingOnly('zq-kept')
+  const named = makeThread(prompted('Start demo'), { name: 'Zq codex named' }), plain = makeThread(prompted('Start demo').slice(0, 2), { meta: { cwd: '/tmp/zq-folder' } })
+  await untilCodex(r => [named, plain].every(c => r.shows.some(x => x.id === c.id)))
+  assert.deepEqual(gridOf([named, plain]).map(r => r.slice(1)), [[false, 0, true], [false, 0, true]])
+  assert.deepEqual([click(named, true), click(plain, true)], ['sent', 'sent'])
+  assert.deepEqual(showList(), ['zq-kept', 'Zq codex named', 'zq-folder'])
+  // Shown by its folder alone, which is not the name of a chat that has one
+  showingOnly('zq-kept', 'demo-codex')
+  assert.deepEqual(gridOf([named]), [])
+  assert.equal(click(named, false), 'refused')
+}))
+
+test('"show" is left as it is when the file cannot be written safely', t => {
+  t.after(restoreSettings)
+  const chat = openChat(t, 'Zq stuck'), add = () => writeShow(show => [...show, 'more'])
+  for (const broken of ['{nope', '[]', '{"show":"zq"}', '{"show":["zq",1]}']) {
+    configure(broken)
+    assert.equal(add(), 'refused', broken)
+    assert.equal(onDisk(), broken)
+  }
+  const kept = '{"show":["zq-kept"]}'
+  configure(kept)
+  fs.chmodSync(settingsFile, 0o400)
+  assert.equal(click(chat, true), 'refused')
+  assert.equal(onDisk(), kept)
+  fs.chmodSync(settingsFile, 0o600)
+  fs.rmSync(settingsFile)
+  fs.symlinkSync(path.join(HOME, 'nowhere.json'), settingsFile)
+  assert.equal(add(), 'refused')
+  assert.ok(fs.lstatSync(settingsFile).isSymbolicLink())
+  fs.rmSync(settingsFile)
+  configure(kept)
+  const writeFile = fs.writeFileSync
+  t.mock.method(fs, 'writeFileSync', (file, ...rest) => {
+    writeFile(file, ...rest)
+    if (String(file).endsWith('.tmp') && String(file).includes('settings')) writeFile(settingsFile, '{"show":["theirs"]}')
+  })
+  assert.equal(click(chat, true), 'failed')
+  assert.equal(onDisk(), '{"show":["theirs"]}')
+  assert.deepEqual(leftovers(path.dirname(settingsFile)), [])
+})
+
+test('pull requests of closed chats stay when a chat is shown, and leave when one is hidden', async t => {
+  t.after(restoreSettings)
+  const { opened, views } = await load('scan.ts'), { fingerprintShow } = await load('settings.ts')
+  showingOnly('zq-kept')
+  const chat = openChat(t, 'Zq pulls'), urls = ['shown', 'hidden'].map(repo => `https://github.com/octo/zq-${repo}/pull/1`)
+  urls.forEach((url, i) => {
+    views.set(url, { pr: { url, number: 1, title: 'Kept', state: 'open', checks: 'none', review: 'waiting', paths: [] }, askedAt: Date.now(), readAt: Date.now(), isBusy: false })
+    opened.set('zq-closed' + i, { urls: new Map([[url, 1]]), isBusy: true, isRead: true, at: Date.now(), chat: { seenAt: Date.now(), isShown: !i, show: fingerprintShow() } })
+  })
+  t.after(() => urls.forEach((url, i) => { opened.delete('zq-closed' + i); views.delete(url) }))
+  // A half written session file left by another test would withhold every closed chat
+  const sessions = path.join(process.env.CLAUDE_CONFIG_DIR, 'sessions')
+  for (const f of fs.readdirSync(sessions)) try { const x = JSON.parse(fs.readFileSync(path.join(sessions, f), 'utf8')); assert.ok(x.pid && x.sessionId) } catch { fs.rmSync(path.join(sessions, f), { recursive: true, force: true }) }
+  const listed = () => officeState('all').prs.map(p => p.url).filter(url => urls.includes(url))
+  assert.deepEqual(listed(), [urls[0]])
+  assert.equal(click(chat, true), 'sent')
+  assert.deepEqual(listed(), [urls[0]])
+  assert.equal(click(chat, false), 'sent')
+  assert.deepEqual(listed(), [])
+})
+
 
 test('a failed or hung look keeps the others listed for a minute, and no longer', async t => {
   configure(OPEN_BOOK)
@@ -4549,6 +4805,16 @@ test('a Claude turn that ended on an error or a limit says so, and the answer be
   assert.equal(makeSession([asked('Start'), failed('server_error'), said('It went on.')]).read().people[0].stopped, '', 'another try in the same turn')
   const mate = makeSession([asked('Start')], { status: 'busy', team: { one: { rows: [asked('Help'), failed('rate_limit', 'You have hit your limit')] } } }).read().people.find(p => !p.lead)
   assert.equal(mate.stopped, 'limit')
+})
+
+test('a signed-out Claude says how to sign in, and can be continued after that', async () => {
+  configure(BASE)
+  const s = makeSession([asked('Start'), failed('authentication_failed', 'Please run /login PRIVATE', 3)])
+  inPaseo(s)
+  const [need] = s.read().needs
+  assert.deepEqual([need.kind, need.text], ['stopped', 'Claude is not signed in. Run claude auth login in a terminal, then continue.'])
+  assert.deepEqual([s.read().people[0].stopped, need.resume], ['login', { state: 'ready', at: 0 }])
+  assert.doesNotMatch(JSON.stringify(need), /PRIVATE/)
 })
 
 test('a chat that stopped early stays a day, to be seen', async () => {
