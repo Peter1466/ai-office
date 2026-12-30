@@ -18,6 +18,13 @@ const place = z.object({ app: z.string(), folder: z.string() });
 // "other" is any agent known only through Paseo; provider is its label, such as "OpenCode"
 const tool = z.enum(["claude", "codex", "other"]).default("claude");
 
+// A shell command an agent wants to run, shown in full or not offered at all. seal is a hash of the request and of everything
+// shown; says is the agent's own description, never a fact
+const permission = z.object({
+  command: z.string(), folder: z.string(), says: z.string().default(""),
+  isBackground: z.boolean().default(false), isOutsideSandbox: z.boolean().default(false), isRisky: z.boolean().default(false), seal: z.string(),
+});
+
 // Something only you can answer; agentId is the Paseo chat to open, empty when the session has none
 const need = z.object({
   tool, provider: z.string().default(""),
@@ -25,8 +32,8 @@ const need = z.object({
   kind: z.enum(["question", "plan", "permission", "reply", "background"]),
   text: z.string(), context: z.string(), options: z.array(z.string()), at: z.number(),
   descriptions: z.array(z.string()).default([]),
-  // What the panel may send: one of the options, a short text, or nothing, which leaves only opening the chat
-  answer: z.enum(["options", "text", "none"]).default("none"), isOther: z.boolean().default(false),
+  // What the panel may send: one of the options, a short text, allow or deny, or nothing, which leaves only opening the chat
+  answer: z.enum(["options", "text", "decide", "none"]).default("none"), permission: permission.nullable().default(null), isOther: z.boolean().default(false),
   // An offer ("Want me to…?") counts, below real questions; an old one is folded away and not counted
   isOffer: z.boolean().default(false), isOld: z.boolean().default(false), canDismiss: z.boolean().default(false),
   place: place.nullable().default(null),
@@ -109,6 +116,8 @@ export const officeRpc = defineRpc({
       files: z.array(file).default([]), fileCount: z.number().default(0),
       // The turn is over, but a command it started in the background still runs
       isShellRunning: z.boolean().default(false),
+      // The last turn did not finish: an error of the provider, or a usage limit. An answer from before it is not its result
+      stopped: z.enum(["", "error", "limit"]).default(""),
       // Codex only: it may be waiting for an approval, which its log never says; or its log is in a shape not read yet
       isMaybeWaiting: z.boolean().default(false), isUnreadable: z.boolean().default(false),
       // Why this may not be true: no log, a log that failed or is in an unknown shape, an unknown state, or Paseo not answering
@@ -205,4 +214,12 @@ export const removeCommandRpc = defineRpc({
   name: "office.remove_command",
   input: z.object({ id: z.string().max(64) }),
   output: z.object({ status: z.enum(["ready", "changed", "failed"]), command: z.string() }),
+});
+
+// Allows once or denies one waiting command, on the user's click. The server finds the request again, rebuilds the seal and
+// decides anew; "confirm" asks for a second click on a risky one, "changed" means it no longer reads as it was shown
+export const decideRpc = defineRpc({
+  name: "office.decide",
+  input: z.object({ needId: z.string(), seal: z.string().max(100), decision: z.enum(["allow", "deny"]), isConfirmed: z.boolean().default(false) }),
+  output: z.object({ status: z.enum(["sent", "gone", "changed", "confirm", "refused", "failed", "unsure"]) }),
 });

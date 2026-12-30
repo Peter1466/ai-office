@@ -9,6 +9,7 @@ import { CLAUDE, areSessionsUnsure, listCrew, liveSessions as claudeSessions, re
 import { readCheckout } from './checkout.ts'
 import { liveSessions as codexSessions, readStrays } from './codex.ts'
 import { blockerOf, isHeld, needsOf, warningsOf, OLD_AFTER } from './attention.ts'
+import { canDecide } from './decide.ts'
 import { fixOf, isSettled, isUnreadable, prState, sameFilesOf } from './github.ts'
 import { isOtherProvider, listOthers, makeOther, OTHER, titleOf } from './others.ts'
 import { readRoster } from './roster.ts'
@@ -16,7 +17,7 @@ import { filesOf, lastChangeOf, proofOf } from './proof.ts'
 import { readReview } from './review.ts'
 import { view } from './keep.ts'
 import { placeOf } from './place.ts'
-import { isAwaiting, openedBy, tallies } from './scan.ts'
+import { isAwaiting, opened, openedBy, tallies } from './scan.ts'
 import { canSetNotify, isShownName, isStandingTeam, nicknameOf, settings } from './settings.ts'
 import { writeSummary } from './summary.ts'
 import { newVersion } from './update.ts'
@@ -127,7 +128,8 @@ function isResting(p, { want, people, flagged, tally, now }) {
   // Until its log is read, whether its last check failed is not known
   // A failed check, like a production write, is a warning and so is flagged
   if (!tally?.isRead || p.blocker || flagged.has(p.id)) return false
-  return now - p.t.mtime > STAYS_AFTER_DONE && !hasBusyMate(p.session, people)
+  // One that failed stays a day, to be seen
+  return now - p.t.mtime > (p.stopped ? OLD_AFTER : STAYS_AFTER_DONE) && !hasBusyMate(p.session, people)
 }
 
 const listLeadFields = (s, number, model) => ({
@@ -201,7 +203,7 @@ function teamOf(s, file, isWaiting) {
       status: meta.finished ? 'done' : now?.asks ? 'waiting' : now ? 'working' : 'thinking', ...markFailed(t, stat),
     }))
   })
-  return { here }
+  return { here, logs: crew.map(c => c.jsonl) }
 }
 
 // A finished turn with nothing left running, that raised no need and that nobody has looked at
@@ -293,9 +295,9 @@ function jobNeeds(live, asking, now, hideAnswers) {
   })
 }
 
-// What Paseo holds matters only while a Codex step is unfinished; nothing back means it has not said
+// What Paseo holds matters only while a step is unfinished; nothing back means it has not said. A Claude chat says itself that it waits
 function readRequests(s, record, people, roster) {
-  if (s.tool !== 'codex' || !record) return undefined
+  if (!record || (s.tool !== 'codex' && !canDecide('claude'))) return undefined
   const started = people.flatMap(p => [...p.t.pending.values()].map(d => d.at))
   if (!started.length) return []
   // An answer from before the step began says nothing about it
@@ -308,6 +310,15 @@ const fileOf = p => tallies.get(p.t.file)
 const teamTallies = (s, file) => {
   const dir = path.join(file.slice(0, -6), 'subagents') + path.sep, crew = new Set(crewFiles(s))
   return [...tallies].filter(([f, t]) => t.isRead && (f.startsWith(dir) || crew.has(f))).map(([, t]) => t)
+}
+
+// The last review. Until every teammate's log was read once, nothing says it holds for their changes too
+function readTeamReview(s, read, people, logs) {
+  const pass = opened.get(s.sessionId), isAllRead = !!pass?.isRead && logs.every(f => tallies.get(f)?.isRead)
+  // A log that can't be read could hold any change
+  const isUnsure = !!pass?.isUnread || people.some(p => p.isUnreadable || p.t.isUnreadable || p.t.isFailed)
+  const review = readReview(s.sessionId, isUnsure ? Infinity : Math.max(0, ...read.map(t => lastChangeOf(t, s.cwd))))
+  return review?.state === 'approved' && !isAllRead && !isUnsure ? null : review
 }
 
 // The reading, and whether the first pass over the logs or GitHub is still under way
@@ -357,7 +368,7 @@ function readOffice(asked, isCounting = false) {
       const room = { session: s, record, name: nick(s.name), people: mine }
       const place = record ? null : placeOf(s)
       const requests = readRequests(s, record, mine, roster.fresh)
-      const asked = unanswered(needsOf({ ...room, now, requests })).map(n => ({ ...n, place }))
+      const asked = unanswered(needsOf({ ...room, now, requests, readAt: roster.fresh?.at })).map(n => ({ ...n, place }))
       // An old reply raises no sign and keeps nobody at a desk
       const fresh = asked.filter(n => !n.isOld)
       for (const p of mine) {
@@ -370,6 +381,8 @@ function readOffice(asked, isCounting = false) {
         p.isMaybeWaiting = p.tool === 'codex' && (!record || !requests) && !asked.some(n => n.person === p.id) && isEscalated(p)
         p.isUnreadable = p.t.isUnreadable || /^(missing|failed)$/.test(p.doubt || '')
         p.doubt ||= p.isUnreadable ? 'format' : ''
+        // While a lead is still at it, the next try may go through
+        p.stopped = p.t.current() || (p.lead && p.status !== 'idle') ? '' : p.t.stopped
         p.place = place
         p.checkout = isCounting ? null : checkoutOf(p, s)
         p.blocker = blockerOf(p, room, fresh, now)
@@ -378,9 +391,9 @@ function readOffice(asked, isCounting = false) {
           p.isShellRunning ||= p.lead && p.status === 'idle' && !p.isShellOver && isAwaiting(tally, Math.max(p.startedAt, now - SHELL_HOLDS))
           p.tokens = { ...tally.tokens }; p.busyMs = tally.busy
           Object.assign(p, filesOf(tally, s.cwd))
-          const team = p.lead ? teamTallies(s, file) : []
-          p.proof = proofOf(tally, team)
-          if (p.lead) p.review = readReview(s.sessionId, Math.max(0, ...[tally, ...team].map(t => lastChangeOf(t, s.cwd))))
+          const mates = p.lead ? teamTallies(s, file) : []
+          p.proof = proofOf(tally, mates)
+          if (p.lead) p.review = readTeamReview(s, [tally, ...mates], mine, team.logs)
           p.context = tally.context.used || tally.context.compactions ? { ...tally.context } : null
         }
         p.canAskCheck = p.lead && s.tool !== 'codex' && !!record && s.status === 'idle' && /^(stale|none|failed|unknown)$/.test(p.proof?.state || '') && !hasAskedCheck(p)
@@ -404,8 +417,8 @@ function readOffice(asked, isCounting = false) {
       const file = logOf(s)
       if (!file) { addHeld('missing'); continue }
       const record = records.get(s.sessionId), people = [leadOf(s, file, '')]
-      const found = unanswered(needsOf({ session: s, record, name: nick(s.name), people, now, requests: readRequests(s, record, people, roster.fresh) }))
-      needs.push(...found.map(n => ({ ...n, place: record ? null : placeOf(s), isOther: !isShown(s), ...(!isShown(s) && { answer: 'none' }) })))
+      const found = unanswered(needsOf({ session: s, record, name: nick(s.name), people, now, requests: readRequests(s, record, people, roster.fresh), readAt: roster.fresh?.at }))
+      needs.push(...found.map(n => ({ ...n, place: record ? null : placeOf(s), isOther: !isShown(s), ...(!isShown(s) && { answer: 'none', permission: null }) })))
     } catch (error) { warnOnce(s.sessionId, 'a chat could not be read', error); addHeld('failed') }
   }
   // Agents known only through Paseo: a desk when shown, and what they wait on either way

@@ -5,7 +5,15 @@ import { W, LEFT } from './world.js'
 import { makeSky, HAZE } from './sky.js'
 import { $, office, workers, isStill, isSheet } from './state.js'
 
-export const renderer = new THREE.WebGLRenderer({ canvas: $('#view'), antialias: true, alpha: true })
+// Stands in where WebGL can't start, so the rest of the page works on and the list is shown
+function makeRenderer() {
+  try { return new THREE.WebGLRenderer({ canvas: $('#view'), antialias: true, alpha: true }) } catch {
+    office.blind = 'none'
+    const skip = () => {}
+    return { domElement: $('#view'), shadowMap: {}, setPixelRatio: skip, setSize: skip, setAnimationLoop: skip, render: skip }
+  }
+}
+export const renderer = makeRenderer()
 renderer.toneMapping = THREE.NeutralToneMapping; renderer.toneMappingExposure = 1.08
 renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap
 // The loop says when shadows are drawn again

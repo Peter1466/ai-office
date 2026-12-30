@@ -41,7 +41,7 @@ function readTask(dir) {
   return { ...shown, state: line === 'APPROVED' ? 'approved' : count ? 'changes' : 'unclear', count: Number(count || 0), at: answer.mtimeMs }
 }
 
-// The newest task of this chat; "editedAt" is the last change known of the lead and the team
+// The newest task of this chat; "editedAt" is the last change known of the lead and the team, endless when it can't be known
 export function readReview(sessionId, editedAt) {
   if (!/^[\w-]+$/.test(sessionId)) return null
   const dir = path.join(REVIEWS, sessionId)

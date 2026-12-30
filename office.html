@@ -20,7 +20,9 @@ button,select{font:inherit;color:inherit}
 .tag.nabil{--s:#8a5a34}.tag small{display:block;font-size:11.5px;font-weight:600;color:var(--muted)}.tag:has(small:not([hidden])){border-radius:12px}
 .tag[data-status=waiting] small{color:#fff}.tag[data-blocker=stuck] small{color:#8f5b00}.tag[data-blocker=agent] small{color:#2c5f9e}
 .tag.you{background:var(--accent);color:#ffd66b;font-weight:700;font-size:12px;padding:2px 9px;pointer-events:none}
-[data-status=working]{--s:#187a48}[data-status=thinking]{--s:#8f5b00}[data-status=waiting]{--s:#b3341f}[data-status=idle]{--s:#64716f}[data-status=done]{--s:#2c5f9e}[data-status=shell]{--s:#187a48}
+[data-status=working]{--s:#187a48}[data-status=thinking]{--s:#8f5b00}[data-status=waiting]{--s:#b3341f}[data-status=idle]{--s:#64716f}[data-status=done]{--s:#2c5f9e}[data-status=shell]{--s:#187a48}[data-status=stopped]{--s:#8a3b12}
+/* A square, as for stop, so it never reads as something running */
+.tag[data-status=stopped] b:before,.chip[data-status=stopped]:before,#card[data-status=stopped] em:before{border-radius:1px}
 [data-kind]{--k:#64716f}[data-kind=terminal]{--k:#187a48}[data-kind=code]{--k:#6a55a5}[data-kind=read]{--k:#c07a12}[data-kind=web]{--k:#2b7fb5}[data-kind=prod]{--k:#c23a2b}[data-kind=staging]{--k:#2b8f5e}[data-kind=team]{--k:#c44d7d}[data-kind=ask]{--k:#b3341f}
 .panel{position:fixed;background:var(--card);border-radius:14px;box-shadow:0 6px 22px #1f2d2c2e;z-index:2}
 #head{left:12px;top:12px;padding:12px 14px;width:min(290px,calc(100vw - 24px))}
@@ -28,7 +30,7 @@ button,select{font:inherit;color:inherit}
 #title{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 #chips{display:flex;flex-wrap:wrap;gap:4px 12px;margin:6px 0 0}
 .chip{display:inline-flex;align-items:center;gap:5px;color:var(--s);font-weight:600;font-size:12px}
-#counts{margin:4px 0 0;color:var(--muted);font-size:12px}#counts:empty{display:none}#note{margin:4px 0 0;font-size:12px;font-weight:700}#note:empty,.top .doing:empty,.away #screen{display:none}
+#counts{margin:4px 0 0;color:var(--muted);font-size:12px}#counts:empty{display:none}#blind{margin:6px 0 0;padding:5px 9px;border-radius:9px;background:#ece5d6;font-size:12px}#note{margin:4px 0 0;font-size:12px;font-weight:700}#note:empty,.top .doing:empty,.away #screen,.halted #screen{display:none}
 #stale{margin:6px 0 0;padding:5px 9px;border-radius:9px;background:#f6e3b4;font-size:12px}#stale b{font-weight:700}
 /* Greyed by colour and ground, not faded, so the words stay as readable */
 .stale #chips,.stale #items .item,.stale #list button,.stale #groups,.stale #card{filter:grayscale(1)}.stale #items .item,.stale #list button,.stale #groups button,.stale #card{background:#ece9e2}
@@ -56,10 +58,15 @@ button.item{cursor:pointer}button.item:hover{background:#f7f0e0}button.item:focu
 .opts button:hover:enabled,.reply button:hover:enabled,.check:hover:enabled{background:#2c5f9e;color:#fff}.opts button:disabled,.reply button:disabled,.check:disabled{border-color:var(--line);color:var(--muted);cursor:default}
 .reply{display:flex;gap:6px;margin:7px 0 0}.reply input{flex:1;min-width:0;border:1px solid #cfc6b0;border-radius:99px;padding:4px 12px;background:#fff;font:inherit;font-size:12.5px;color:var(--ink)}.reply input:disabled{opacity:.6}
 .choices,.state{display:block;margin-top:5px;font-size:12px;color:var(--muted)}.state{font-weight:700;color:var(--ink)}button.go{border:0;background:none;padding:0;cursor:pointer}
+/* A command to allow or deny: shown whole, wrapped and never cut */
+.decide{display:block;margin-top:6px}.command{display:block;padding:7px 10px;border-radius:8px;border:1px solid #cfc6b0;background:#f4ecdb;font:12px/1.5 ui-monospace,"SF Mono",Menlo,Consolas,monospace;white-space:break-spaces;overflow-wrap:anywhere;direction:ltr;text-align:left;unicode-bidi:isolate;user-select:text}
+.fact{display:block;margin-top:4px;font-size:12px;color:var(--muted);unicode-bidi:plaintext}.fact.loud{color:#8f2816;font-weight:700}.fact.says{color:var(--ink)}.decide .state small{font-weight:400;font-size:11px;color:var(--muted)}
+.decide .opts{gap:14px;margin-top:9px}.decide button{min-height:28px;padding:4px 14px}.decide .deny{border-color:#5a6967;color:var(--ink)}
+.risky{display:flex;flex-direction:column;align-items:flex-end;gap:8px;margin-top:12px}.risky b{align-self:flex-start;color:#8f2816;font-size:12px}.risky .anyway{border:1px solid #b3341f;border-radius:99px;background:#fff;color:#8f2816;font-weight:700;font-size:12px;cursor:pointer}.risky .anyway:hover:enabled{background:#b3341f;color:#fff}.risky .anyway:disabled{border-color:var(--line);color:var(--muted);cursor:default}
 /* Dismiss, where a chat runs, and what a pull request touches */
 .actions{display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px;margin-top:5px}.actions:empty{display:none}.actions .go,.actions .state{margin:0}.drop{border:0;background:none;padding:0;cursor:pointer;font-weight:700;font-size:12px;color:var(--muted)}.drop:hover:enabled{text-decoration:underline}.drop:disabled{cursor:default;opacity:.6}.actions .drop{margin-left:auto}
 .where,.size,.same,.hint{display:block;margin-top:2px;font-size:12px;color:var(--muted)}.hint{color:var(--ink);font-weight:700}.same{color:#8f5b00;font-weight:600}.meta .quiet{flex:none}
-.tag[data-blocker=shell] small{color:#187a48}.tag[data-blocker=maybe] small{color:#8f5b00}.tag[data-blocker=unread] small{color:#64716f}
+.tag[data-blocker=stopped] small{color:#8a3b12}.tag[data-blocker=shell] small{color:#187a48}.tag[data-blocker=maybe] small{color:#8f5b00}.tag[data-blocker=unread] small{color:#64716f}
 [data-state=passed]{--p:#187a48}[data-state=failed]{--p:#b3341f}[data-state=stale]{--p:#8f5b00}[data-state=none],[data-state=unknown]{--p:#64716f}
 .proof{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;color:var(--p,var(--ink));font-weight:600}.top .proof{margin-top:8px}.top .review{margin-top:6px;color:var(--p);font-weight:600}.check{margin-left:auto}
 .context{color:var(--muted);font-size:12px}.tag[data-blocker=check] small{color:#b3341f}.tag[data-status=waiting][data-blocker=check] small{color:#fff}
@@ -85,7 +92,7 @@ button.item{cursor:pointer}button.item:hover{background:#f7f0e0}button.item:focu
 #card{width:min(440px,calc(100% - 24px));display:block;overflow:auto}
 .top .line{position:sticky;top:0;z-index:1;background:var(--card);margin:-14px -16px 0;padding:14px 16px 4px}
 .top{padding:14px 16px 12px;border-bottom:1px solid var(--line)}
-.top h2{margin:0;font-size:19px;line-height:1.2}.top .line{display:flex;align-items:center;gap:10px}.close{margin-left:auto}.chat~.close{margin-left:0}.chat{margin-left:auto;border:0;border-radius:99px;padding:5px 13px;background:var(--accent);color:#fff;font-weight:600;font-size:12px;cursor:pointer}.top .blocked{margin-top:6px;color:#b3341f;font-weight:600}
+.top h2{margin:0;font-size:19px;line-height:1.2}.top .line{display:flex;align-items:center;gap:10px}.close{margin-left:auto}.chat~.close{margin-left:0}.close,.chat{white-space:nowrap}.chat{margin-left:auto;border:0;border-radius:99px;padding:5px 13px;background:var(--accent);color:#fff;font-weight:600;font-size:12px;cursor:pointer}.top .blocked{margin-top:6px;color:#b3341f;font-weight:600}
 #screen{display:block;width:100%;height:auto;border-radius:8px;margin:10px 0 4px;border:3px solid #171c1f;box-sizing:border-box}
 #card em{font-style:normal;display:inline-flex;gap:5px;align-items:center;color:var(--s);font-weight:600;font-size:12px}
 .top p{margin:3px 0 0;overflow-wrap:anywhere}.role,.facts,.top .branch{color:var(--muted);font-size:12px}.top .task{font-weight:600;margin-top:8px}
@@ -138,8 +145,8 @@ button.item{cursor:pointer}button.item:hover{background:#f7f0e0}button.item:focu
 <canvas id="view" aria-label="3D office. The Team tab has the same information as text."></canvas>
 <section class="panel" id="head"><h1 id="title">AI Office</h1>
 <select id="pick" aria-label="Which session to watch"><option>Opening the office…</option></select>
-<div id="chips"><span class="chip" data-status="working" hidden></span><span class="chip" data-status="thinking" hidden></span><span class="chip" data-status="waiting" hidden></span><span class="chip" data-status="shell" hidden></span><span class="chip" data-status="idle" hidden></span><span class="chip" data-status="done" hidden></span></div>
-<p id="counts" role="status"></p><p id="note" role="status"></p><p id="stale" hidden><span></span> <b role="status">What you see may have changed.</b></p>
+<div id="chips"><span class="chip" data-status="working" hidden></span><span class="chip" data-status="thinking" hidden></span><span class="chip" data-status="waiting" hidden></span><span class="chip" data-status="shell" hidden></span><span class="chip" data-status="stopped" hidden></span><span class="chip" data-status="idle" hidden></span><span class="chip" data-status="done" hidden></span></div>
+<p id="counts" role="status"></p><p id="blind" role="status" hidden></p><p id="note" role="status"></p><p id="stale" hidden><span></span> <b role="status">What you see may have changed.</b></p>
 <p id="demo" hidden><b>Demo</b><span role="status"></span><button>Exit demo</button></p>
 <div id="update" hidden><p><span role="status"></span><button class="how" aria-expanded="false">How to update</button><button class="later">Not now</button></p><p class="cmd" hidden><code>paseo plugin update ai-office || paseo plugin update agent-office</code><button class="take">Copy</button></p></div>
 <div class="row"><button id="fit">Whole office</button><button id="switch" aria-keyshortcuts="v" title="Plain list view (V)">List</button><button id="open-setup" title="Check setup" aria-label="Check setup">&#9881;&#65038;</button><button id="alerts" class="alerts" role="switch" aria-checked="false" aria-describedby="why" hidden>Alerts</button><span id="score"></span></div><p id="why" role="status"></p></section>

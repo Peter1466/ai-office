@@ -20,6 +20,8 @@ const BOOKKEEPING = new Set(['agent-name', 'agent-setting', 'ai-title', 'api-req
   'artifact-comment-monitor', 'atis-latch', 'attachment', 'continued-in', 'cost-state', 'custom-title', 'file-history-delta', 'file-history-snapshot', 'frame-link', 'isolation-latch',
   'last-prompt', 'mode', 'permission-mode', 'pr-link', 'progress', 'queue-operation', 'relocated', 'session-owner', 'summary', 'system', 'tools-used'])
 const UNREAD_ROWS = 20
+// Claude writes this row only once its retries are over; a rate limit that is "API Error" is the provider's own trouble
+const readFailure = ({ error, message }) => error === 'billing_error' || (error === 'rate_limit' && !/^API Error/.test(resultText(message.content))) ? 'limit' : 'error'
 const isTalk = row => ((row.type === 'user' || row.type === 'assistant') && row.message?.content != null) || row.type === 'call-started'
 // A shell command that ran and failed says its exit code; a refusal or a permission notice does not
 
@@ -57,6 +59,8 @@ export class Transcript {
     this.said = null; this.ask = null; this.isEnded = false; this.lastAt = 0
     // The last finished answer, which only the person's next message ends
     this.final = null
+    // Why the last turn did not finish: "error" or "limit"
+    this.stopped = ''
     // Codex logs no busy flag, so its turns are followed here
     this.isBusy = false; this.isDone = false; this.rowAt = 0
     this.strangeRows = 0
@@ -130,8 +134,10 @@ export class Transcript {
   startTurn(isFromUser) {
     if (isFromUser) this.ask = this.final = null
     else if (this.said && findQuestion(this.said.text)) this.ask = this.said
-    this.said = null; this.isEnded = false
+    this.said = null; this.isEnded = false; this.stopped = ''
   }
+  // An answer from before is not what this turn came to
+  stop(why) { this.stopped = why; this.said = this.final = null; this.isEnded = false }
   question(isTurnOver) { return isTurnOver && this.said && findQuestion(this.said.text) ? this.said : this.ask }
   take(row) {
     const at = Date.parse(row.timestamp) || Date.now()
@@ -139,16 +145,17 @@ export class Transcript {
     // Shown as what is happening, but not a step of its own: the commands inside are counted
     if (row.type === 'step-started') {
       this.isBusy = true; this.said = null; this.isEnded = false; this.isDone = false
-      const { id, kind, text, name, isEscalated, command } = row, peek = command ? peekAt('Bash', { command }) : undefined
-      return this.pending.set(id, { kind, text, at, id, state: 'running', peek, name, input: {}, limit: OPEN_ENDED.has(name) ? Infinity : SHELL_LIMIT, isEscalated })
+      const { id, kind, text, name, isEscalated, isWidened, command } = row, peek = command ? peekAt('Bash', { command }) : undefined
+      return this.pending.set(id, { kind, text, at, id, state: 'running', peek, name, input: {}, limit: OPEN_ENDED.has(name) ? Infinity : SHELL_LIMIT, isEscalated, isWidened })
     }
     if (row.type === 'step-ended') return this.pending.delete(row.id)
-    if (row.type === 'system' && row.subtype === 'turn_start') { this.isBusy = true; this.isDone = false; return this.pending.clear() }
+    if (row.type === 'system' && row.subtype === 'turn_start') { this.isBusy = true; this.isDone = false; this.stopped = ''; return this.pending.clear() }
     if (row.type === 'call-started') return this.startTool(row.toolUseId, row.name, row.input, at)
     if (row.type === 'attachment' && row.attachment?.type === 'queued_command') return this.startTurn(isUserQueued(row.attachment))
     const content = row.message?.content
     if (row.type === 'assistant' && Array.isArray(content)) {
       this.lastAt = at
+      if (content.length) this.stopped = ''
       if (row.message.model && !row.message.model.startsWith('<')) this.model = row.message.model
       for (const b of content) {
         if (b.type === 'tool_use') this.startTool(b.id, b.name, b.input, at)
@@ -158,6 +165,7 @@ export class Transcript {
           if (this.isEnded) this.final = this.said
         }
       }
+      if (row.isApiErrorMessage) this.stop(readFailure(row))
     } else if (row.type === 'user') {
       this.lastAt = at
       const results = Array.isArray(content) ? content.filter(b => b.type === 'tool_result') : []
@@ -173,7 +181,10 @@ export class Transcript {
       const isFromUser = isUserRow(row)
       this.startTurn(isFromUser)
       if (isFromUser || typeof content === 'string') this.pending.clear()
-    } else if (row.type === 'system' && row.subtype === 'turn_duration') { this.isBusy = false; this.isDone = true; this.pending.clear() }
+    } else if (row.type === 'system' && row.subtype === 'turn_duration') {
+      this.isBusy = false; this.isDone = true; this.pending.clear()
+      if (row.stopped) this.stop(row.stopped)
+    }
   }
   current() { return [...this.pending.values()].at(-1) }
   get isUnreadable() { return this.translate ? this.translate.isUnreadable() : this.strangeRows >= UNREAD_ROWS }
