@@ -119,7 +119,7 @@ const offer = n => n.isOffer && el('em', 'quiet', 'Offer')
 const tool = n => toolName(n) && el('em', 'quiet', toolName(n))
 // A chat outside Paseo asks a question the office can show but not answer
 const isTerminalQuestion = n => n.tool !== 'other' && n.kind === 'question' && n.answer === 'none' && !n.agentId && !!n.place
-const hint = n => isTerminalQuestion(n) && el('span', 'hint', 'Answer it in its terminal')
+const hint = n => isTerminalQuestion(n) && el('span', 'hint', 'Answer it where it runs')
 // Where a chat runs, for one that cannot be opened from here
 const where = n => !n.agentId && n.place && el('span', 'where', placeLine(n.place))
 // Beside a command shown whole, a shortened wording of it would only mislead

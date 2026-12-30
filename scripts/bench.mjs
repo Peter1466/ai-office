@@ -641,8 +641,9 @@ async function checkShows(check) {
   await next(reading([])); check('and to the gear when the line is gone', await focused() === 'open-setup|||')
   await start(reading(rows().slice(0, 1), { choices })); await click(one)
   check('a file that cannot be written says so and sends nothing', await sent() === '' && await text('#shows span') === "Can't be changed here: check the settings file" && await run(`document.querySelector('${one}').getAttribute('aria-disabled')`) === 'true')
+  await start(reading([row('beside', 'Other work', { isHere: true })], { selected: 's' })); check('with another chat picked, no button acts on the one beside the office', !await isShown(one) && await text('#shows .many') === '1 chat hidden')
   await start(reading([row('here', '', { isHere: true, canChange: false })])); await click(one)
-  check('nor can a chat without a name', await sent() === '' && await text('#shows span') === 'It has no name to show it by')
+  check('nor can a chat without a name', await sent() === '' && await text('#shows span') === 'Give it a title first')
 
   // The list under the gear
   await start(reading(rows())); await click(many)
@@ -1481,7 +1482,7 @@ async function checkStopped(check) {
   const sign = name => run(`(() => { const t = [...document.querySelectorAll('button.tag')].find(t => t.firstChild.textContent === ${JSON.stringify(name)}); return t.dataset.status + '|' + (t.children[1].hidden ? '' : t.children[1].textContent) })()`)
   await size(1400, 900); await open('#virtual'); await run('__step(2)'); const data = halted(); await post(data); await run('__step(30)')
   check('the sign says why it stopped', await sign(data.people[6].name) === 'stopped|Stopped: usage limit' && await sign(data.people[10].name) === 'stopped|Stopped: the provider failed')
-  const signedOut = halted(); signedOut.people[6].stopped = 'login'; await post(signedOut); await run('__step(10)'); check('a signed-out chat says so', await sign(data.people[6].name) === 'stopped|Stopped: not signed in'); await post(data); await run('__step(10)')
+  const signedOut = halted(); signedOut.people[6].stopped = 'login'; await post(signedOut); await run('__step(10)'); check('a signed-out chat says so', await sign(data.people[6].name) === 'stopped|Stopped: could not sign in'); await post(data); await run('__step(10)')
   check('the header counts them as stopped, not finished', await text('#chips [data-status=stopped]') === '2 stopped' && await run(`document.querySelector('#chips [data-status=done]').hidden`))
   const dot = sel => run(`(() => { const c = getComputedStyle(document.querySelector(${JSON.stringify(sel)}), '::before'); return c.backgroundColor + ' ' + c.borderRadius })()`)
   const stop = await dot('#chips [data-status=stopped]')
@@ -2046,7 +2047,7 @@ if (mode === 'smoke') {
   check('a Codex question says whose it is, and only that one', await run(`[...document.querySelectorAll('#items .item[data-person]')].filter(i => [...i.querySelectorAll('.meta em')].some(e => e.textContent === 'Codex')).map(i => i.dataset.id).join()`) === 'n3')
   check('a guess is not counted as needing you', await text('#tabs [data-tab=needs] span') === '4' && await text('#chips [data-status=waiting]') === '4 need you')
   if (!await run(`!!document.querySelector('[data-id=o1]')`)) await click('#items .group')
-  check('a question in a terminal says to answer it there, for Codex and Claude alike', await text('[data-id=o1] .hint') === 'Answer it in its terminal' && await run(`document.querySelectorAll('#items .hint').length`) === 2)
+  check('a question in a terminal says to answer it there, for Codex and Claude alike', await text('[data-id=o1] .hint') === 'Answer it where it runs' && await run(`document.querySelectorAll('#items .hint').length`) === 2)
   await openTab('team')
   check('the team list names the tool only for Codex', (await text('#list [data-id=p1]')).includes('Codex · executor · ') && !(await text('#list [data-id=p0]')).includes('Codex'))
   check('a possible approval is said as a guess', (await text('#list [data-id=p9]')).includes('May be waiting for your OK. Open its chat to check.') && await sign(9) === 'May be waiting')

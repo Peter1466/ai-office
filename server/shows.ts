@@ -7,12 +7,13 @@ import { fingerprintShow, mentions, settings, writeShow } from './settings.ts'
 import { base, mask } from './text.ts'
 
 // texts is what "show" is matched against; names is what can be added to it, the Paseo title first
-const makeChat = (id, agentId, texts, names, name, cwd) => ({ id, agentId, texts, names: names.map(n => String(n ?? '').trim()).filter(Boolean), name, project: cwd ? mask(base(cwd)) : '' })
+const makeChat = (id, agentId, texts, names, name, cwd) => ({ id, agentId, texts, names: names.map(n => String(n || '').trim()).filter(Boolean), name, project: cwd ? mask(base(cwd)) : '' })
+// Until Codex names a chat its name is what was typed first, which changes and is not for the settings file
+const listAddable = s => [s.title, s.isUntitled ? s.cwd && base(s.cwd) : s.name]
 
 function describeChats({ records, live, agents }) {
   return [
-    // A Codex chat without a name already has its folder as one
-    ...live.map(s => makeChat(s.sessionId, records.get(s.sessionId)?.id || '', listShownBy(s), [s.title, s.name], nick(s.name, s.title), s.cwd)),
+    ...live.map(s => makeChat(s.sessionId, records.get(s.sessionId)?.id || '', listShownBy(s), listAddable(s), nick(s.name, s.title), s.cwd)),
     ...agents.map(a => makeChat(OTHER + a.id, a.id, [titleOf(a)], [a.title], nick(titleOf(a)), a.cwd)),
   ]
 }
@@ -52,7 +53,7 @@ export function showChat({ id, isOn, others }: { id: string, isOn: boolean, othe
   const plan = planShow(chat, chats, settings().show)
   if (plan.isOn === isOn) return { status: 'sent' }
   if (!plan.canChange) return { status: 'refused' }
-  // Never more chats than the page said it would
+  // A chat that opened meanwhile may match too, so more than the page said is asked again
   if (plan.others > others) return { status: 'changed' }
   const before = fingerprintShow(), status = writeShow(plan.change)
   if (status === 'sent' && isOn) carryShownChats(before)

@@ -185,7 +185,7 @@ export function liveSessions() {
   if (process.platform === 'win32') return []
   const threads = openThreads()
   return threads.filter(t => t.meta.isOwnThread).map(({ id, pid, file, meta, lockedAt, error }) => ({
-    tool: 'codex', sessionId: id, pid, file, lockedAt, error, cwd: meta.cwd, startedAt: meta.startedAt, name: titleOf(id) || firstPromptOf(file) || path.basename(meta.cwd || '') || 'Codex chat',
+    tool: 'codex', sessionId: id, pid, file, lockedAt, error, cwd: meta.cwd, startedAt: meta.startedAt, isUntitled: !titleOf(id), name: titleOf(id) || firstPromptOf(file) || path.basename(meta.cwd || '') || 'Codex chat',
     crew: threads.filter(t => t.meta.lead === id).sort((a, b) => a.meta.startedAt - b.meta.startedAt).map(t => ({ jsonl: t.file, meta: t.meta.teammate, stat: t.stat })),
   }))
 }

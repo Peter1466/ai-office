@@ -17,6 +17,7 @@ const HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'office test-'))
 process.on('exit', () => fs.rmSync(HOME, { recursive: true, force: true }))
 process.env.CLAUDE_CONFIG_DIR = path.join(HOME, 'claude')
 process.env.PASEO_HOME = path.join(HOME, 'paseo')
+fs.mkdirSync(process.env.PASEO_HOME)
 process.env.CODEX_HOME = path.join(HOME, 'codex')
 process.env.AGENT_OFFICE_CACHE = path.join(HOME, 'cache', 'pulls.json')
 process.env.AGENT_OFFICE_SETTINGS = path.join(HOME, 'config', 'settings.json')
@@ -1620,6 +1621,7 @@ test('a newer version says how to get it for the way the office was installed', 
   assert.deepEqual(wayOf({ old: git('https://github.com/Peter1466/ai-office'), 'ai-office': git('https://github.com/Peter1466/ai-office') }), update('git'))
   assert.deepEqual(wayOf({ old: git('https://github.com/Peter1466/ai-office', listed), 'ai-office': git('https://github.com/Peter1466/ai-office') }), unknown, 'two that differ')
   for (const content of ['{nope', '[]', 'null', '"text"']) assert.deepEqual(wayOf(content), unknown, content)
+  assert.deepEqual(wayOf({ 'ai-office': { remote: 'https://github.com/Peter1466/ai-office' } }), update('git'), 'an older record names no kind')
   assert.deepEqual(wayOf({ 'other': null }), folder)
   assert.deepEqual(wayOf({}), folder)
   assert.deepEqual(wayOf(), folder, 'a folder install may leave no record')
@@ -3332,11 +3334,14 @@ test('an agent of another provider is shown by its title', async t => {
 test('a Codex chat is shown by its name, and by its folder only when it has none', needsCodex, t => withCodex(async () => {
   t.after(restoreSettings)
   showingOnly('zq-kept')
-  const named = makeThread(prompted('Start demo'), { name: 'Zq codex named' }), plain = makeThread(prompted('Start demo').slice(0, 2), { meta: { cwd: '/tmp/zq-folder' } })
+  const named = makeThread(prompted('Start demo'), { name: 'Zq codex named' }), plain = makeThread(prompted('Private first words'), { meta: { cwd: '/tmp/zq-folder' } })
   await untilCodex(r => [named, plain].every(c => r.shows.some(x => x.id === c.id)))
   assert.deepEqual(gridOf([named, plain]).map(r => r.slice(1)), [[false, 0, true], [false, 0, true]])
   assert.deepEqual([click(named, true), click(plain, true)], ['sent', 'sent'])
+  // What was typed first never reaches the settings file
   assert.deepEqual(showList(), ['zq-kept', 'Zq codex named', 'zq-folder'])
+  assert.equal(click(plain, false), 'sent')
+  assert.deepEqual(showList(), ['zq-kept', 'Zq codex named'])
   // Shown by its folder alone, which is not the name of a chat that has one
   showingOnly('zq-kept', 'demo-codex')
   assert.deepEqual(gridOf([named]), [])
@@ -3382,7 +3387,9 @@ test('pull requests of closed chats stay when a chat is shown, and leave when on
     views.set(url, { pr: { url, number: 1, title: 'Kept', state: 'open', checks: 'none', review: 'waiting', paths: [] }, askedAt: Date.now(), readAt: Date.now(), isBusy: false })
     opened.set('zq-closed' + i, { urls: new Map([[url, 1]]), isBusy: true, isRead: true, at: Date.now(), chat: { seenAt: Date.now(), isShown: !i, show: fingerprintShow() } })
   })
-  t.after(() => urls.forEach((url, i) => { opened.delete('zq-closed' + i); views.delete(url) }))
+  // Left out by an earlier change, so it stays out
+  opened.set('zq-old', { urls: new Map([['https://github.com/octo/zq-old/pull/1', 1]]), isBusy: true, isRead: true, at: Date.now(), chat: { seenAt: Date.now(), isShown: true, show: 'earlier' } })
+  t.after(() => { urls.forEach((url, i) => { opened.delete('zq-closed' + i); views.delete(url) }); opened.delete('zq-old') })
   // A half written session file left by another test would withhold every closed chat
   const sessions = path.join(process.env.CLAUDE_CONFIG_DIR, 'sessions')
   for (const f of fs.readdirSync(sessions)) try { const x = JSON.parse(fs.readFileSync(path.join(sessions, f), 'utf8')); assert.ok(x.pid && x.sessionId) } catch { fs.rmSync(path.join(sessions, f), { recursive: true, force: true }) }
@@ -3390,6 +3397,7 @@ test('pull requests of closed chats stay when a chat is shown, and leave when on
   assert.deepEqual(listed(), [urls[0]])
   assert.equal(click(chat, true), 'sent')
   assert.deepEqual(listed(), [urls[0]])
+  assert.equal(opened.get('zq-old').chat.show, 'earlier')
   assert.equal(click(chat, false), 'sent')
   assert.deepEqual(listed(), [])
 })
@@ -4825,7 +4833,7 @@ test('a signed-out Claude says how to sign in, and can be continued after that',
   const s = makeSession([asked('Start'), failed('authentication_failed', 'Please run /login PRIVATE', 3)])
   inPaseo(s)
   const [need] = s.read().needs
-  assert.deepEqual([need.kind, need.text], ['stopped', 'Claude is not signed in. Run claude auth login in a terminal, then continue.'])
+  assert.deepEqual([need.kind, need.text], ['stopped', 'Claude could not sign in. Run claude auth login in a terminal, or fix your API key, then continue.'])
   assert.deepEqual([s.read().people[0].stopped, need.resume], ['login', { state: 'ready', at: 0 }])
   assert.doesNotMatch(JSON.stringify(need), /PRIVATE/)
 })

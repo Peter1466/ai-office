@@ -101,7 +101,7 @@ The switches and the rest live in `~/.config/agent-office/settings.json`. You ca
 }
 ```
 
-- `show`: only sessions whose name contains one of these. The office says how many chats are hidden, and **Show this chat** or a switch under the gear adds one chat by its name; the same place hides it again. A chat that gets another name later can be hidden again. Questions from hidden chats are still listed under "Other chats". After you edit the list or hide a chat, pull requests of chats that are already closed leave the list.
+- `show`: only sessions whose name contains one of these. The office says how many chats are hidden, and **Show this chat** or a switch under the gear adds one chat by its name; the same place hides it again. That chat's name goes into the settings file, and later chats whose name contains it show too. If its name changes later, it may be hidden again until you show it once more. A chat shown by a wider word of yours has no switch. Questions from hidden chats are still listed under "Other chats". After you edit the list or hide a chat, pull requests of chats that are already closed leave the list.
 - `nicknames`: a shorter name for a session. Without one, a chat has the name you gave it in Paseo. `show` and `nicknames` match that name or the one Claude Code or Codex gave it.
 - `cannotMerge`: repos where someone else merges, so an approved PR there isn't shown as your move.
 - `workflow`: give every new Claude chat you start in Paseo the team workflow below. Off unless you turn it on.

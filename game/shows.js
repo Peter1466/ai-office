@@ -7,10 +7,10 @@ import { drawList } from './list.js'
 const keyFor = id => 'show:' + id
 const listShows = () => office.data?.shows || []
 const nameOf = row => stripControls(row.name).trim() || 'Unnamed chat'
-// The chat picked or beside the office; the picked one comes first
-const findHere = () => { const here = listShows().filter(r => r.isHere); return here.find(r => r.id === office.data.selected) || here[0] }
+// The chat picked, or with everyone in view the one beside the office
+const findHere = () => { const here = listShows().filter(r => r.isHere); const { selected } = office.data; return here.find(r => r.id === selected) || (selected === 'all' ? here[0] : undefined) }
 const sayOthers = row => row.others > 0 ? `Also ${row.isOn ? 'hides' : 'shows'} ${sayCount(row.others, 'other chat')}` : ''
-const sayBlocked = row => !office.data.choices?.canChange ? "Can't be changed here: check the settings file" : row.canChange ? '' : 'It has no name to show it by'
+const sayBlocked = row => !office.data.choices?.canChange ? "Can't be changed here: check the settings file" : row.canChange ? '' : 'Give it a title first'
 function readStatus(row) {
   const key = keyFor(row.id)
   // A click is spent once the reading shows another state
@@ -80,7 +80,7 @@ export function drawShowRows() {
   const rows = listShows(); if (!rows.length) return []
   for (const { id } of rows) if (!order.includes(id)) order.push(id)
   const bar = el('div', 'bar'); bar.id = 'chats'; bar.append(el('h2', '', 'Chats'))
-  return [bar, el('p', 'read', 'A chat that is on shows in the office.'), ...[...rows].sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id)).map(drawRow)]
+  return [bar, el('p', 'read', 'A chat that is on shows in the office. So does any later chat whose name contains its name.'), ...[...rows].sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id)).map(drawRow)]
 }
 
 // What an office with nobody in it says about hidden chats

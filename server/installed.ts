@@ -11,7 +11,7 @@ const NAMES = ['ai-office', 'agent-office']
 const REMOTE = /^(?:(?:git\+)?(?:https?|ssh|git):\/\/)?(?:[^/@]+@)?(?:www\.)?github\.com(?::\d+\/|[:/])peter1466\/ai-office(?:\.git)?\/?$/i
 const UNKNOWN = { way: 'unknown', command: '' }
 
-const isOurs = entry => (entry?.kind === 'git' && REMOTE.test(String(entry.remote))) || String(entry?.registry?.id).toLowerCase() === OURS
+const isOurs = entry => ((entry?.kind ?? 'git') === 'git' && REMOTE.test(String(entry?.remote))) || String(entry?.registry?.id).toLowerCase() === OURS
 
 function findWay(sources) {
   if (!sources || typeof sources !== 'object' || Array.isArray(sources)) return UNKNOWN
