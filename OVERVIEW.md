@@ -20,6 +20,7 @@ Settings are optional and live in `~/.config/agent-office/settings.json`. You ca
 - `replies`: type a reply to a chat's question from the office.
 - `notify`: a notification when an agent is stuck, stops with a failed check, or a chat outside Paseo needs you.
 - `workflow`: add a team workflow to the instructions of every new Claude chat you start in Paseo. It can use more tokens.
+- `codexReview`: with `workflow`, Codex reviews the medium and large tasks Claude Code built. It sends your code to OpenAI.
 
 ## What you can do
 
@@ -34,6 +35,7 @@ Settings are optional and live in `~/.config/agent-office/settings.json`. You ca
 - Ask the idle Claude chat that opened a pull request to fix its failing checks or merge conflicts.
 - Turn notifications on or off with the Alerts switch.
 - Get warned when two agents change the same file, a step hangs, an agent stops with a failed check, or a command looks like a write on a production database.
+- With `codexReview` on, see on the lead's card whether Codex approved, asked for changes or was skipped. If Codex cannot run, the work goes on.
 - Copy a summary of the day.
 
 ## Limits
@@ -48,10 +50,10 @@ Settings are optional and live in `~/.config/agent-office/settings.json`. You ca
 ## Data access
 
 - It installs no Claude Code hooks and never edits your Claude or Codex settings.
-- It does not edit your Claude Code, Codex or Paseo files, and never opens a login file. It sends something to a chat only when you click an answer, send a reply or ask it to check or fix, and then that agent's provider receives it. With `workflow` on, the provider also receives the workflow text.
+- It does not edit your Claude Code, Codex or Paseo files, and never opens a login file. It sends something to a chat only when you click an answer, send a reply or ask it to check or fix, and then that agent's provider receives it. With `workflow` on, the provider also receives the workflow text. With `codexReview` on, your Claude chat, not the office, runs Codex, which sends code to OpenAI, including other files it opens while reading.
 - What the panel shows, including text from your chats, is sent to the Paseo app you view it in.
-- It keeps small files of its own in `~/.cache/agent-office`: what it has read from session logs, such as changed file paths, check commands and pull request links, titles and changed file paths, what it already asked or notified you about, what you dismissed or looked at, and the view you chose.
-- It runs only `gh`, `lsof`, `ps` and `codex`. `ps` and `lsof` find which app a chat outside Paseo runs in and which Codex chats are open. `codex` is asked for its version, only in Check setup.
+- It keeps small files of its own in `~/.cache/agent-office`: what it has read from session logs, such as changed file paths, check commands and pull request links, titles and changed file paths, what it already asked or notified you about, what you dismissed or looked at, and the view you chose. With `codexReview` on, your chats also save each request for a review and Codex's answer there, which can quote your code.
+- It runs only `gh`, `lsof`, `ps` and `codex`. `ps` and `lsof` find which app a chat outside Paseo runs in and which Codex chats are open. The office asks `codex` only for its version, in Check setup.
 - It runs `gh pr view`, read only, with your own GitHub login, for pull requests your sessions opened, and `gh auth status` in Check setup, whose output is never shown.
 - Once a day it reads the newest version number from GitHub. You can turn this off with `checkUpdates`. It never updates itself.
 - It tries to hide passwords and keys in the text it shows, but no filter catches everything. Be careful when you share your screen.

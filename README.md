@@ -15,6 +15,7 @@ Every working agent is a person with a desk. Idle ones go home after 3 minutes a
 - **Was it checked?** Whether tests or a build ran after an agent's last edit. When the office can't tell, it says so. **Ask it to check** sends the agent a short message.
 - **Files:** what each agent changed. Edits made through shell commands can be missing.
 - **PRs:** the next step for each pull request your agents opened, its size, and which others change the same files.
+- **Codex review:** if you turn it on, Codex reviews what Claude built, and the lead's card says what it answered.
 - **Ask it to fix:** for failing checks or merge conflicts, one click asks the idle Claude chat in Paseo that opened the pull request.
 - **Warnings:** two agents editing the same file, a step that has hung, what looks like a write on a production database. They are hints, not a safety net: no warning does not mean nothing happened.
 - **Today:** what was merged, what is open and what is waiting, ready to copy.
@@ -79,6 +80,7 @@ Without settings, every running Claude Code and Codex session shows. To change t
   "nicknames": { "my very long session name": "Website" },
   "cannotMerge": ["my-company/app"],
   "workflow": true,
+  "codexReview": true,
   "notify": true
 }
 ```
@@ -87,6 +89,8 @@ Without settings, every running Claude Code and Codex session shows. To change t
 - `nicknames`: a shorter name for a session.
 - `cannotMerge`: repos where someone else merges, so an approved PR there isn't shown as your move.
 - `workflow`: give every new Claude chat you start in Paseo the team workflow below. Off unless you turn it on.
+- `codexReview`: after Claude's own review, let Codex review medium and large tasks, at most twice. Needs `workflow` and a signed-in Codex. **It sends your code to OpenAI.** Off unless you turn it on.
+- `codexModel`: the model Codex reviews with. Empty means Codex's own default.
 - `notify`: a notification when an agent is stuck or stops with a failed check, or a chat outside Paseo asks you something. It contains no chat text. Off unless you turn it on, here or with the **Alerts** switch in the office.
 - `replies`: set it to `true` to also type a reply to a chat's question from the office. Off unless you turn it on.
 - `checks`: your own scripts that count as a check, for example `["scripts/verify.sh"]`.
@@ -98,16 +102,16 @@ Without settings, every running Claude Code and Codex session shows. To change t
 
 | | |
 |---|---|
-| **Reads** | Claude Code, Codex and Paseo files on your computer, and its own settings and workflow files. It never edits your Claude Code, Codex or Paseo files and never opens your Codex or Claude login |
+| **Reads** | Claude Code, Codex and Paseo files on your computer, its own settings and workflow files, and the Codex review files in its cache. It never edits your Claude Code, Codex or Paseo files and never opens your Codex or Claude login |
 | **Runs** | `gh`, `lsof`, `ps`, `codex`, and no other program |
-| **Contacts** | GitHub only: through your own GitHub CLI login to read pull requests and to check that you are signed in, and once a day to read the newest version number of the office |
-| **Stores** | Small files of its own in `~/.cache/agent-office`, readable only by you |
+| **Contacts** | GitHub only: through your own GitHub CLI login to read pull requests and to check that you are signed in, and once a day to read the newest version number of the office. With `codexReview` on, your Claude chat, not the office, runs Codex, which sends code to OpenAI |
+| **Stores** | Small files of its own in `~/.cache/agent-office`, readable only by you. With `codexReview` on, your chats also save each request for a review and Codex's answer there, which can quote your code |
 
 A test reads the source and catches the ordinary ways of running another program or connecting somewhere else. It is a check on mistakes, not a sandbox, and it cannot see what the GitHub CLI itself contacts.
 
 - It writes to a chat only when you click an answer, send a reply or click **Ask it to check** or **Ask it to fix**. The **Alerts** switch changes `notify` in the office's own settings file, and nothing else in it. It installs no Claude Code hooks and never edits your Claude or Codex settings.
 - The programs: the GitHub CLI for pull requests; `ps` to say which app a chat runs in; `lsof` to see which program holds a Codex chat open; and, only when you open **Check setup**, the version of the Codex command. It never updates itself.
-- What it stores from your session logs: the paths of changed files and their folders, the check commands it saw (passwords hidden) and whether they passed, token counts, ids and times. From GitHub: pull request links, titles, states, sizes, changed file paths and reviewer names. Also what it already asked or notified you about, what you dismissed or looked at, and the view you chose. No chat messages and no command output.
+- What it stores from your session logs: the paths of changed files and their folders, the check commands it saw (passwords hidden) and whether they passed, token counts, ids and times. From GitHub: pull request links, titles, states, sizes, changed file paths and reviewer names. Also what it already asked or notified you about, what you dismissed or looked at, and the view you chose. Apart from the Codex review files above, no chat messages and no command output.
 - It tries to hide passwords and keys in the text it shows, but no filter catches everything. Be careful when you share your screen.
 
 ## The team workflow
@@ -126,6 +130,20 @@ Before building, it checks that the work isn't already done or declined and writ
 - Medium and large tasks use more tokens, because more than one agent works on them.
 - Chats that are already open don't change, and a chat keeps what it started with.
 - To change the steps, copy [WORKFLOW.md](WORKFLOW.md) to `~/.config/agent-office/WORKFLOW.md` and edit it.
+
+### With Codex as the last reviewer
+
+With `"codexReview": true` as well, **Claude Code** builds and **Codex** reviews. It is off unless you turn it on, and **it sends your code to OpenAI**.
+
+1. After Claude's own review of a medium or large task that changed code, your Claude chat writes a short request and runs Codex, read only.
+2. Claude checks each finding and fixes the real ones. There are two rounds at most.
+3. The report says whether Codex approved. The lead's card shows the last answer.
+
+- If Codex cannot run, for example it is missing, signed out or out of tokens, the work goes on without it and the report says why.
+- Read only stops edits, not reading. Codex can open other files on your computer, and what it opens goes to OpenAI. It also uses your Codex limits.
+- To leave a project out, write a line in its rules, such as "Do not send this code to Codex". Claude is asked to follow it; it is not a lock.
+- To turn it off, set `codexReview` to `false`. Open chats stop before their next review.
+- It does not work with a Codex that is set up to use its own provider.
 
 ## Work on it with Claude
 
