@@ -1,7 +1,7 @@
 // The neighbours and the sky: a few facade styles with shopfronts and busy rooftops, all drawn in a handful of calls.
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
-import { box, tube, mat, canvasTexture } from './world.js'
+import { box, tube, canvasTexture } from './world.js'
 import { CHRISTMAS } from './christmas.js'
 
 const WALLS = ['#d8b08c', '#b9c7cc', '#c98f78', '#e2d6bd', '#9fb2a5'], FRAME = '#f5efe2', PANE = '#6f98ab', AWNINGS = ['#c8452e', '#2f7f8c', '#e0a526', '#6a55a5', '#3f8f5c']

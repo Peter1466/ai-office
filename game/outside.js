@@ -13,10 +13,6 @@ import { CHRISTMAS, makeWinter } from './christmas.js'
 const PAINT = ['#c8452e', '#2f7fb5', '#f0ece2', '#3a4348', '#e0a526', '#3f8f5c', '#7a8f9c', '#6a55a5', '#a9c4cf', '#8c2f23']
 const LINE = '#f1ece0', EDGE = 85
 
-function flat(g, w, d, color, x, y, z) {
-  const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), typeof color === 'string' ? mat(color, { roughness: 1 }) : color)
-  m.rotation.x = -Math.PI / 2; m.position.set(x, y, z); m.receiveShadow = true; g.add(m); return m
-}
 export function makeOutside(room, D) {
   const g = new THREE.Group(); room.add(g); const Y = -.44, half = W / 2
   const lights = { bulb: new THREE.MeshStandardMaterial({ color: '#fff6da', emissive: '#ffdf95', emissiveIntensity: 0 }) }

@@ -29,10 +29,6 @@ import { readCold } from './usage.ts'
 import { follow, isLogGone, Transcript } from './transcript.ts'
 import { base, clip, mask, plainWords } from './text.ts'
 
-export { describeTool } from './describe.ts'
-export { readPr } from './github.ts'
-export { isPrCreate } from './scan.ts'
-
 export { PASEO }
 const STAYS_AFTER_DONE = 3 * 60_000
 const QUIET_MEANS_GONE = 15 * 60_000
@@ -539,7 +535,7 @@ function readOffice(asked, isCounting = false, agentId = '') {
       const asking = { kind: 'ask', text: need.text, at: need.at }
       return { ...p, status: 'waiting', now: p.tool === 'codex' ? { ...p.now, ...asking } : p.now || asking }
     }),
-    sessions: [...sessions.map(s => ({ id: s.sessionId, name: nick(s.name, s.title), project: s.cwd ? mask(base(s.cwd)) : '', status: s.status })),
+    sessions: [...sessions.map(s => ({ id: s.sessionId, name: nick(s.name, s.title), project: s.cwd ? mask(base(s.cwd)) : '' })),
       ...listed.map(o => ({ id: OTHER + o.agent.id, name: o.task, project: o.agent.cwd ? mask(base(o.agent.cwd)) : '' })),
       // Until Paseo has answered, the chat asked for must not read as ended
       ...(!roster.listed && want.startsWith(OTHER) ? [{ id: want, name: 'Chat', project: '' }] : [])],

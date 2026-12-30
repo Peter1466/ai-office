@@ -77,11 +77,11 @@ Only if the user wants to change the code: clone the repo, run `npm install` in 
 
 ## 6. Show it
 
-The office opens from a Claude or Codex chat inside Paseo. Tell the user:
+Tell the user:
 
-> In Paseo, open or start a Claude or Codex chat, then click **Office** above the message box.
+> In Paseo, click **AI Office** in the sidebar. Beside a Claude or Codex chat, **Office** above the message box opens it too.
 
-Paseo may first ask **Allow plugin in this app?** for AI Office. The office only shows after the user chooses **Allow**; that choice is theirs.
+Paseo may first ask **Allow plugin in this app?** for AI Office. The office only shows after the user chooses **Allow**; that choice is theirs. If they closed the question, the plugin says "blocked": they open it in **Settings → Plugins** and choose **Allow on this device**.
 
 You cannot click it for them. Ask whether they see the office, and use the table at the end of README.md if they don't. If they see it and Claude Code or Codex chats or pull requests are missing, ask them to open **Check setup** in the office and tell you what it says.
 
@@ -117,8 +117,8 @@ If they don't want one, set `progress`, `notify` or `replies` to `false` in the 
 
 First ask the user the question from step 4 and wait for a yes. Then guide them in the app:
 
-1. **Settings → Plugins:** turn on **Enable plugins**.
-2. Under **Plugin source**, enter `git:Peter1466/ai-office` and choose **Install plugin**.
+1. Open **Settings → Plugins → Installed** and choose **Turn on**.
+2. Open the **···** menu at the top right, choose **Install from source**, enter `git:Peter1466/ai-office` and choose **Install**.
 3. Check that `ai-office` shows as running.
 
 Then continue with step 6 and go on to the end.

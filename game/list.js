@@ -37,7 +37,28 @@ function readRow(p, d) {
     : p.status === 'working' || p.status === 'thinking' || isShellBusy(p) ? [3, isShellBusy(p) ? 'shell' : p.status, labelOf(p), p.now?.at ?? idle]
     : [4, p.status, labelOf(p), idle]
   // Busy rows sort by when they started, so a new step does not reshuffle them
-  return { id: p.id, name: p.name, role: [toolName(p), p.role].filter(Boolean).join(' · '), task: p.task, agentId: p.agentId, checkout: p.checkout, doubt: doubtLine(p), proof: rank === 1 || rank === 4 ? proofLine(p, d.now) : '', rank, status, state, since, order: rank === 3 ? p.startedAt : since, text, who: p, step: sayStep(p), left: sayLeft(p), files: p.files, recall: p.recall, spend: saySpend(p) }
+  return {
+    id: p.id,
+    name: p.name,
+    role: [toolName(p), p.role].filter(Boolean).join(' · '),
+    task: p.task,
+    agentId: p.agentId,
+    checkout: p.checkout,
+    doubt: doubtLine(p),
+    proof: rank === 1 || rank === 4 ? proofLine(p, d.now) : '',
+    rank,
+    status,
+    state,
+    since,
+    order: rank === 3 ? p.startedAt : since,
+    text,
+    who: p,
+    step: sayStep(p),
+    left: sayLeft(p),
+    files: p.files,
+    recall: p.recall,
+    spend: saySpend(p),
+  }
 }
 const readHome = h => ({ id: h.id, name: h.name, role: '', task: h.task, agentId: h.agentId, checkout: h.checkout, rank: 5, status: 'done', state: 'Went home', since: h.at, order: h.at, text: h.last, isAway: true, recall: h.recall, files: h.files, spend: saySpend(h) })
 const byUrgency = (a, b) => a.rank - b.rank || a.order - b.order || String(a.id).localeCompare(String(b.id))

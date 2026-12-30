@@ -15,7 +15,7 @@ The office reads the Claude Code session files in `~/.claude`, the Codex ones in
 - For the pull request list: the GitHub CLI (`gh`), signed in. Everything else works without it.
 - Used on macOS. The tests also pass on Windows and Linux, but nobody has used it there yet.
 
-Settings are optional. The gear in the office has a switch for each feature, and the rest lives in `~/.config/agent-office/settings.json`: which sessions show, short names for chats, the names of your production and staging databases, and your own scripts that count as a check.
+Settings are optional. The gear in the office has a switch for each feature, and the rest lives in `~/.config/agent-office/settings.json`: which sessions show (a click in the office shows or hides one chat), short names for chats, the names of your production and staging databases, and your own scripts that count as a check.
 
 On unless you turn them off:
 

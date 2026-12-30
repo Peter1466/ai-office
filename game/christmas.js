@@ -7,7 +7,7 @@ import { makeGlows } from './glow.js'
 
 export const CHRISTMAS = true
 
-const NEEDLE = ['#2f7a4c', '#276b42', '#3a8a55'], RED = '#c8352e', GOLD = '#f2c14e', SNOW = '#fbf7ec', BLUE = '#2f7fb5', WIRE = '#21402f'
+const NEEDLE = ['#2f7a4c', '#276b42', '#3a8a55'], RED = '#c8352e', GOLD = '#f2c14e', SNOW = '#fbf7ec', BLUE = '#2f7fb5'
 const BAUBLES = [RED, GOLD, BLUE, SNOW], BULBS = ['#ff5a48', '#ffd15c', '#5fe08a', '#6cc4ff']
 const WALL_TOP = 3.36
 
