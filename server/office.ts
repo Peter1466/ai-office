@@ -22,7 +22,7 @@ import { isAwaiting, opened, openedBy, rememberChats, tallies } from './scan.ts'
 import { canSetNotify, fingerprintShow, isShownName, isStandingTeam, nicknameOf, settings } from './settings.ts'
 import { writeSummary } from './summary.ts'
 import { newVersion } from './update.ts'
-import { follow, isLogGone, Transcript, WORTH_READING } from './transcript.ts'
+import { follow, isLogGone, Transcript } from './transcript.ts'
 import { base, clip, mask, plainWords } from './text.ts'
 
 export { describeTool } from './describe.ts'
@@ -204,10 +204,10 @@ function teamOf(s, file, isWaiting) {
   return { here, logs: crew.map(c => c.jsonl) }
 }
 
-// The last long answer that was finished; writing in the chat, a shorter one or dismissing its row changes nothing
+// The last long answer; writing in the chat, a shorter one or dismissing its row changes nothing
 function findAnswer(p) {
-  const isOver = p.status === 'idle' && !p.t.current(), last = isOver ? p.t.outcome : null, final = last?.text.trim().length >= WORTH_READING ? last : p.t.long
-  return p.lead && !p.isUnreadable && final ? { id: `${p.id}:${final.at}`, at: final.at, text: final.text } : null
+  const long = p.lead && !p.isUnreadable && p.t.findLong()
+  return long ? { id: `${p.id}:${long.at}`, at: long.at, text: long.text } : null
 }
 const offerAnswer = p => { const found = findAnswer(p); return found && { id: found.id, at: found.at } }
 

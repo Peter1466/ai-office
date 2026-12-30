@@ -4631,18 +4631,30 @@ test('a long finished answer can be read until a newer long one, dismissed or no
   assert.equal(openAnswer(s.id, answerOf(s).id).status, 'ready')
 })
 
-test('a short, unfinished or stopped answer is not offered, and a question at the end of a long one is no obstacle', () => {
+test('a short answer is not offered; one in the middle of the work, before a stop or with a question at the end is', () => {
   configure(BASE)
   const unended = said(LONG), cut = said(LONG)
   unended.message.stop_reason = null; cut.message.stop_reason = 'max_tokens'
-  const none = {
-    short: [said('a'.repeat(599))], unfinished: [unended], stopped: [cut], 'gone on': [unended, called('ra1', 'Read', { file_path: '/tmp/demo/a' })],
+  const kept = {
+    unfinished: [unended], stopped: [cut], 'gone on': [unended, called('ra1', 'Read', { file_path: '/tmp/demo/a' })],
   }
-  for (const [why, rows] of Object.entries(none)) assert.equal(answerOf(makeSession([asked('Start'), ...rows], { status: why === 'stopped' ? 'idle' : 'busy' })), null, why)
+  for (const [why, rows] of Object.entries(kept)) assert.ok(answerOf(makeSession([asked('Start'), ...rows], { status: why === 'stopped' ? 'idle' : 'busy' })), why)
+  assert.equal(answerOf(makeSession([asked('Start'), said('a'.repeat(599))])), null)
   assert.ok(answerOf(makeSession([asked('Start'), said('a'.repeat(600))])))
   assert.ok(answerOf(makeSession([asked('Start'), said(`${LONG}\n\nShould I go on?`)])))
   const team = makeSession([asked('Start')], { status: 'busy', team: { mate: { rows: [said(LONG, { ago: 0 })] } } })
   assert.deepEqual(officeState(team.id).people.filter(p => p.answer), [])
+})
+
+test('a long answer far back in a long log is found when the office starts, and a newer one wins', () => {
+  configure(BASE)
+  const work = Array.from({ length: 30 }, (_, i) => [called('fb' + i, 'Read', { file_path: '/tmp/demo/a' }), result('fb' + i, 'x'.repeat(100_000))]).flat()
+  const s = makeSession([asked('Start'), said(`${LONG} First.`, { ago: 9 }), said(LONG, { ago: 8 }), { ...said(`${LONG} Side.`), isSidechain: true }, ...work], { status: 'busy' })
+  const found = answerOf(s)
+  assert.equal(found?.at, Date.parse(JSON.parse(fs.readFileSync(s.file, 'utf8').split('\n')[2]).timestamp))
+  assert.equal(openAnswer(s.id, found.id).status, 'ready')
+  s.add(said(`${LONG} New.`, { ago: 0 }))
+  assert.notEqual(answerOf(s).id, found.id)
 })
 
 test('an answer opens for a chat at home or out of view, and never for a hidden one', async () => {
@@ -4666,14 +4678,14 @@ test('an answer opens for a chat at home or out of view, and never for a hidden 
   assert.equal(openAnswer(other.id, at.answer.id).status, 'gone')
 })
 
-test('a long Codex answer can be read, not one of a stopped turn or a hidden chat', needsCodex, () => withCodex(async () => {
+test('a long Codex answer can be read, also in the middle of the work, and not in a hidden chat', needsCodex, () => withCodex(async () => {
   configure(BASE)
   const answer = phase => ended({ type: 'AgentMessage', id: 'a', phase, content: [{ type: 'text', text: LONG }] })
   const done = makeThread([...prompted('Start demo'), answer('final_answer'), event('task_complete', {}, 1)], { name: 'Demo reader' })
   const busy = makeThread([...prompted('Start demo'), answer('commentary')], { name: 'Demo busy' })
   const halted = makeThread([...prompted('Start demo'), answer('commentary'), event('turn_aborted', { reason: 'interrupted' }, 1)], { name: 'Demo halted' })
   const r = await untilCodex(r => r.people.some(p => p.id === done.id)), found = id => r.people.find(p => p.id === id)?.answer
-  assert.deepEqual([busy, halted].map(s => found(s.id)), [null, null])
+  assert.deepEqual([busy, halted].map(s => !!found(s.id)), [true, true])
   const read = () => openAnswer(done.id, found(done.id).id)
   assert.deepEqual(read().sections.map(x => x.title), ['What it does', 'Why'])
   configure({ ...BASE, show: ['something else'] })

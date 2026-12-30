@@ -6,8 +6,8 @@ import { describeTool, peekAt } from './describe.ts'
 import { clip, findQuestion, isUserQueued, isUserRow, mask, resultText, screenLines, plainWords } from './text.ts'
 
 const FIRST_READ = 1024 * 1024
-// How many such parts are searched back for the model and approval policy of a long Codex turn
-const CONTEXT_PARTS = 16
+// How many such parts are searched back for what a long log says earlier
+const BACK_PARTS = 16
 const LOG_SIZE = 40
 const MINUTE = 60_000
 // Bash is stopped or moved to the background after 10 minutes at most, so 15 is never an honest run
@@ -32,22 +32,24 @@ function limitOf(name, input = {}) {
   return name === 'Bash' ? Math.max(SHELL_LIMIT, (Number(input.timeout) || 0) + 5 * MINUTE) : TOOL_LIMIT
 }
 
-function findContext(fd, end) {
+// The last line before end that pick makes something of
+function findBack(fd, end, pick) {
   let carry = Buffer.alloc(0)
-  for (let to = end, left = CONTEXT_PARTS; to > 0 && left; left--) {
+  for (let to = end, left = BACK_PARTS; to > 0 && left; left--) {
     const from = Math.max(0, to - FIRST_READ), part = Buffer.alloc(to - from)
     fs.readSync(fd, part, 0, part.length, from)
     const data = Buffer.concat([part, carry]), cut = from ? data.indexOf(10) + 1 : 0
     to = from
     if (from && !cut) { carry = data; continue }
-    const line = data.subarray(cut).toString('utf8').split('\n').findLast(l => l.includes('"type":"turn_context"'))
-    if (line) return line
+    const lines = data.subarray(cut).toString('utf8').split('\n')
+    for (let i = lines.length - 1; i >= 0; i--) { const found = pick(lines[i]); if (found) return found }
     carry = data.subarray(0, cut)
   }
 }
 
 // Shorter answers are read where they are
-export const WORTH_READING = 600
+const WORTH_READING = 600
+const findLong = row => row.type === 'assistant' && Array.isArray(row.message?.content) && !row.message.model?.startsWith('<') ? row.message.content.findLast(b => b.type === 'text' && b.text.trim().length >= WORTH_READING) : null
 
 export class Transcript {
   constructor(file) {
@@ -64,8 +66,8 @@ export class Transcript {
     this.said = null; this.ask = null; this.isEnded = false; this.lastAt = 0
     // The last finished answer, which only the person's next message ends
     this.final = null
-    // The last finished one worth opening in the reader; it stays until a newer long one, also while the person writes
-    this.long = null
+    // The last one worth opening in the reader, also from the middle of the work; it stays until a newer long one
+    this.long = null; this.searchFrom = 0
     // Why the last turn did not finish: "error" or "limit", and since when
     this.stopped = ''; this.stoppedAt = 0
     // The last thing done since the person wrote, which is what a turn without a written answer leaves
@@ -97,8 +99,9 @@ export class Transcript {
     let got, context
     try {
       got = fs.readSync(fd, buf, 0, buf.length, this.offset)
-      if (skipPartial && this.translate) context = findContext(fd, this.offset + buf.indexOf(10) + 1)
+      if (skipPartial && this.translate) context = findBack(fd, this.offset + buf.indexOf(10) + 1, line => line.includes('"type":"turn_context"') && line)
     } finally { fs.closeSync(fd) }
+    if (skipPartial) this.searchFrom = this.offset + buf.indexOf(10) + 1
     this.offset += got
     let data = Buffer.concat([this.rest, buf.subarray(0, got)])
     if (skipPartial) data = data.subarray(data.indexOf(10) + 1)
@@ -108,6 +111,21 @@ export class Transcript {
     if (end < 0) return this
     for (const line of data.subarray(0, end).toString('utf8').split('\n')) this.readLine(line, isSidechainFile)
     return this
+  }
+  // The last long answer, looked for once in the part of the log that the first reading skipped
+  findLong() {
+    const end = this.searchFrom; this.searchFrom = 0
+    if (this.long || !end) return this.long
+    const translate = this.translate && createReader()
+    const pick = line => {
+      if (line.length < WORTH_READING || !line.includes(translate ? 'AgentMessage' : '"type":"assistant"')) return null
+      try {
+        const row = JSON.parse(line), found = (translate ? translate(row) : [row]).filter(one => !one.isSidechain).map(findLong).findLast(Boolean)
+        return found && { text: found.text, at: Date.parse(row.timestamp) || this.mtime }
+      } catch { return null }
+    }
+    try { const fd = fs.openSync(this.file, 'r'); try { this.long = findBack(fd, end, pick) || null } finally { fs.closeSync(fd) } } catch { /* gone since the reading */ }
+    return this.long
   }
   // A row in a shape this does not know is skipped, never fatal
   readLine(line, isSidechainFile) {
@@ -177,7 +195,8 @@ export class Transcript {
           this.note({ kind: 'say', text: clip(mask(plainWords(b.text)), 400), at })
           if (!isOwn) continue
           this.said = { text: b.text, at }; this.isEnded = row.message.stop_reason === 'end_turn'
-          if (this.isEnded) { this.final = this.said; if (b.text.trim().length >= WORTH_READING) this.long = this.said }
+          if (this.isEnded) this.final = this.said
+          if (b === findLong(row)) this.long = this.said
         }
       }
       if (row.isApiErrorMessage || CUT_OFF.has(row.message.stop_reason)) this.stop(readFailure(row), at)
