@@ -3670,6 +3670,8 @@ test('files of git that point at another computer are not followed', () => {
   const repo = makeRepo(), one = repo.add('one'), common = path.join(git(one, 'rev-parse', '--absolute-git-dir'), 'commondir')
   write(common, '//host.invalid/share\n')
   assert.throws(() => findRepo(one), /another computer/)
+  // Hidden on Windows, where a hidden file can't be written over
+  fs.rmSync(path.join(one, '.git'))
   write(path.join(one, '.git'), 'gitdir: //host.invalid/share\n')
   assert.throws(() => findRepo(one), /another computer/)
 })
