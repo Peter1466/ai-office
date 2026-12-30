@@ -22,7 +22,7 @@ export const isHeld = (session, record) => /wait|input|permission/i.test(session
   || (!!record?.requiresAttention && record.attentionReason === 'permission')
 
 // people is one session's: the lead first, then the team
-export function needsOf({ session, record, name, people, now, requests = [] }) {
+export function needsOf({ session, record, name, people, now, requests = [], readAt = 0 }) {
   const needs = [], isCodex = session.tool === 'codex'
   // Only a chat Paseo holds can be answered from the panel
   const add = (p, kind, id, at, text, context = '', options = [], answer = 'none', descriptions = [], permission = null) => {
@@ -50,13 +50,13 @@ export function needsOf({ session, record, name, people, now, requests = [] }) {
   }
   // What Paseo says it holds; questions, and a Claude plan, are read from the log
   for (const request of requests) {
-    if (request.kind === 'question' || !people.length || isAnswered(record.id, request)) continue
+    if (request.kind === 'question' || !people.length || isAnswered(record.id, request, readAt)) continue
     if (!isCodex) {
       const id = request.kind === 'tool' && request.metadata?.toolUseId, p = id && working.find(w => w.t.pending.has(id))
       // A step this does not know is left to what the session says of itself
       if (!p) continue
       const doing = p.t.pending.get(id), permission = readPermission(request, { tool: 'claude', agentId: record.id, folder: p.t.cwd, logged: doing.input?.command })
-      add(p, 'permission', id, doing.at, `Allow this? ${doing.text}`, request.description || doing.peek?.lines?.[0], [], 'none', [], permission)
+      add(p, 'permission', id, doing.at, `Allow this? ${doing.text}`, (permission && request.description) || doing.peek?.lines?.[0], [], 'none', [], permission)
       continue
     }
     const p = working.find(w => pendingOf(w).some(d => d.isEscalated)) || people[0]

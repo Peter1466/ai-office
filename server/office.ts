@@ -9,6 +9,7 @@ import { CLAUDE, areSessionsUnsure, listCrew, liveSessions as claudeSessions, re
 import { readCheckout } from './checkout.ts'
 import { liveSessions as codexSessions, readStrays } from './codex.ts'
 import { blockerOf, isHeld, needsOf, warningsOf, OLD_AFTER } from './attention.ts'
+import { canDecide } from './decide.ts'
 import { fixOf, isSettled, isUnreadable, prState, sameFilesOf } from './github.ts'
 import { isOtherProvider, listOthers, makeOther, OTHER, titleOf } from './others.ts'
 import { readRoster } from './roster.ts'
@@ -296,7 +297,7 @@ function jobNeeds(live, asking, now, hideAnswers) {
 
 // What Paseo holds matters only while a step is unfinished; nothing back means it has not said. A Claude chat says itself that it waits
 function readRequests(s, record, people, roster) {
-  if (!record || (s.tool !== 'codex' && !settings().decide)) return undefined
+  if (!record || (s.tool !== 'codex' && !canDecide('claude'))) return undefined
   const started = people.flatMap(p => [...p.t.pending.values()].map(d => d.at))
   if (!started.length) return []
   // An answer from before the step began says nothing about it
@@ -367,7 +368,7 @@ function readOffice(asked, isCounting = false) {
       const room = { session: s, record, name: nick(s.name), people: mine }
       const place = record ? null : placeOf(s)
       const requests = readRequests(s, record, mine, roster.fresh)
-      const asked = unanswered(needsOf({ ...room, now, requests })).map(n => ({ ...n, place }))
+      const asked = unanswered(needsOf({ ...room, now, requests, readAt: roster.fresh?.at })).map(n => ({ ...n, place }))
       // An old reply raises no sign and keeps nobody at a desk
       const fresh = asked.filter(n => !n.isOld)
       for (const p of mine) {
@@ -416,7 +417,7 @@ function readOffice(asked, isCounting = false) {
       const file = logOf(s)
       if (!file) { addHeld('missing'); continue }
       const record = records.get(s.sessionId), people = [leadOf(s, file, '')]
-      const found = unanswered(needsOf({ session: s, record, name: nick(s.name), people, now, requests: readRequests(s, record, people, roster.fresh) }))
+      const found = unanswered(needsOf({ session: s, record, name: nick(s.name), people, now, requests: readRequests(s, record, people, roster.fresh), readAt: roster.fresh?.at }))
       needs.push(...found.map(n => ({ ...n, place: record ? null : placeOf(s), isOther: !isShown(s), ...(!isShown(s) && { answer: 'none', permission: null }) })))
     } catch (error) { warnOnce(s.sessionId, 'a chat could not be read', error); addHeld('failed') }
   }

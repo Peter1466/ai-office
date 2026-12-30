@@ -123,8 +123,8 @@ export function decide({ needId, seal, decision, isConfirmed = false }, paseo) {
     if (!permission) return 'refused'
     if (permission.seal !== seal || permission.seal !== need.permission.seal) return 'changed'
     if (decision === 'allow' && permission.isRisky && isConfirmed !== true) return 'confirm'
-    const sent = await deliver(() => agent.respondToPermission({ requestId: request.id, response: { ...response } }))
     noteDecided(agentId, request, 'unsure')
+    const sent = await deliver(() => agent.respondToPermission({ requestId: request.id, response: { ...response } }))
     if (sent !== 'sent' || !await isTaken(agent, request)) return 'unsure'
     noteDecided(agentId, request, 'sent')
     return 'sent'

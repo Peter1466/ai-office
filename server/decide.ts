@@ -14,26 +14,32 @@ const LONGEST = { command: 2000, folder: 500, says: 500 }
 const PARTS = new Set(['id', 'provider', 'name', 'kind', 'title', 'description', 'input', 'detail', 'suggestions', 'actions', 'metadata'])
 const FIELDS = { claude: new Set(['command', 'description', 'timeout', 'run_in_background', 'dangerouslyDisableSandbox']), codex: new Set(['command', 'cwd']) }
 const NAMES = { claude: 'Bash', codex: 'CodexBash' }
-// Characters that show nothing, look like a plain space, or turn the reading direction, as every right-to-left letter does
-const HIDDEN = /[^\P{C}\n\t]|[\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]|[^\P{Zs} ]|[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefe\u{10800}-\u{10fff}\u{1e800}-\u{1efff}]/u
-// Enough empty room to push the rest out of sight
-const GAP = / {40}|\t{10}|(\n[ \t]*){6}/
+// Characters that show nothing, look like a plain space, pile up over other lines, or turn the reading direction, as every right-to-left letter does
+const HIDDEN = /[^\P{C}\n\t]|[\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]|[^\P{Zs} ]|[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefe\u{10800}-\u{10fff}\u{1e800}-\u{1efff}\u{1d159}]|\p{M}{3}/u
+// Empty room this wide, however it is mixed, can push the rest out of sight
+const WIDEST = 40, WIDTHS = { ' ': 1, '\t': 4, '\n': 7 }
+const hasGap = text => (text.match(/\s+/g) || []).some(room => [...room].reduce((sum, c) => sum + (WIDTHS[c] ?? WIDEST), 0) >= WIDEST)
 // Codex's own way to write a shell call: one quoted word with nothing escaped in it
 const CODEX_SHELL = /^(?:\/bin\/)?(?:zsh|bash|sh) -l?c (?:'([^']*)'|"([^"\\$`]*)"|([\w@%+=:,./-]+))$/
 
 const RISKS = [
-  /\b(rm|rmdir|unlink|rmtree|rmSync|shred|mkfs\S*|dd|fdisk|diskutil|shutdown|reboot|halt|kill|pkill|killall|crontab|launchctl|systemctl)\b/, /\bfind\b[\s\S]*\s-(delete|exec\w*|ok\w*)\b/, /\bxargs\b/, /\bos\.remove\b/,
-  /\b(sudo|doas|su|eval)\b/, /\bch(mod|own|grp)\b/, />\s*\/(dev|etc|usr|bin|sbin|System|Library)\//, /\|\s*(\S*\/)?(env\s+)?(ba|z|da|k|fi)?sh\b/, /\|\s*(\S*\/)?(python\d*|node|perl|ruby|php|osascript)\b/, /\b(curl|wget)\b[\s\S]*(\bsh\b|\bbash\b|\bzsh\b|\s-(X|d|F|T)\b|--(data|request|form|upload)\S*)/, /(<\(|\$\(|`)\s*(curl|wget)\b/,
-  /\bgit\b[\s\S]*\bpush\b[\s\S]*(\s-\w*[fd]|--(force|delete|mirror|prune)|\s\+|\s:)/, /\bgit\b[\s\S]*\b(reset|clean|restore|checkout|switch|rebase|merge|filter-branch|filter-repo|reflog|gc|update-ref|stash)\b/, /\bgit\b[\s\S]*\b(branch|tag|remote|worktree)\b[\s\S]*(\s-[dDfM]\b|--(delete|force)|\bremove\b|\bprune\b)/,
+  /\b(rm|rmdir|unlink(Sync)?|rmtree|rmSync|rimraf|dropdb|shred|mkfs\S*|dd|fdisk|diskutil|shutdown|reboot|halt|kill|pkill|killall|crontab|launchctl|systemctl)\b/, /\bfind\b[\s\S]*\s-(delete|exec\w*|ok\w*)\b/, /\bxargs\b/, /\bos\.remove\b/,
+  /\b(sudo|doas|su|eval)\b/, /\bch(mod|own|grp)\b/, />\s*\/(dev|etc|usr|bin|sbin|System|Library)\//, /\|\s*(\S*\/)?(env\s+)?(ba|z|da|k|fi)?sh\b/, /\|\s*(\S*\/)?(python\d*|node|perl|ruby|php|osascript)\b/, /\b(curl|wget)\b[\s\S]*(\bsh\b|\bbash\b|\bzsh\b|\s-\w*[XdFT]|--(data|request|form|upload|json|post|method|body)\S*)/, /(<\(|\$\(|`)\s*(curl|wget)\b/,
+  /\bgit\b[\s\S]*\bpush\b[\s\S]*(\s-\w*[fd]|--(force|delete|mirror|prune)|\s\+|\s:|([\s:+]|heads\/)(main|master)(?![\w.\/-]))/, /\bgit\b[\s\S]*\b(reset|clean|restore|checkout|switch|rebase|merge|filter-branch|filter-repo|reflog|gc|update-ref|stash)\b/, /\bgit\b[\s\S]*\b(branch|tag|remote|worktree)\b[\s\S]*(\s-[dDfM]\b|--(delete|force)|\bremove\b|\bprune\b)/,
   /\bgh\b[\s\S]*\b(merge|delete|close|release|api|secret|workflow|run)\b/, /\b(drop|delete|truncate|alter|update|insert|replace|grant|revoke|flushall|flushdb)\b/i,
   /\b(kubectl|oc)\b[\s\S]*\b(delete|apply|create|replace|patch|scale|drain|cordon|rollout|exec|edit|set)\b/, /\bhelm\b[\s\S]*\b(install|upgrade|uninstall|rollback|delete)\b/, /\b(terraform|tofu|terragrunt|pulumi|cdk)\b[\s\S]*\b(apply|destroy|import|state|up|deploy)\b/,
   /\b(aws|gcloud|az|doctl|heroku|flyctl|fly|vercel|netlify|wrangler|firebase)\b/, /\b(docker|podman)\b[\s\S]*\b(rm|rmi|prune|down|kill|stop|push)\b/,
-  /\b(publish|deploy|unpublish|migrate|release|uninstall)\b/i, /\b(twine|gem|cargo|docker)\b[\s\S]*\b(upload|push|yank)\b/,
+  /\b(publish|unpublish|migrate|release|uninstall)\b/i, /\b(twine|gem|cargo|docker)\b[\s\S]*\b(upload|push|yank)\b/,
+  /(^|[^a-z])(re)?deploy/i, /(^|[^a-z])prod(uction)?([^a-z]|$)/i, /[a-z]Prod(uction)?(?![a-z])/, /(?<![\w.-])(ssh|scp|sftp)(?=\s|$)/, /\brsync\b[\s\S]*\S:/, /\bansible-playbook\b/,
+  /\bdb:(reset|wipe)\b|--accept-data-loss\b|\b(flush|downgrade|destroy_all)\b/,
 ]
 export const isRisky = command => [command, spellOut(command)].some(text => RISKS.some(risk => risk.test(text)))
 
+// Whether the user and the trials both allow buttons for this tool
+export const canDecide = tool => settings().decide && !!decidable[tool]
+
 // Whether a text reads on the page exactly as it is
-const isPlain = (text, longest) => typeof text === 'string' && text.length <= longest && !HIDDEN.test(text) && !GAP.test(text) && mask(text) === text
+const isPlain = (text, longest) => typeof text === 'string' && text.length <= longest && !HIDDEN.test(text) && !hasGap(text) && mask(text) === text
 const isFlag = value => value === undefined || typeof value === 'boolean'
 
 function readClaude({ input, detail, metadata }, { folder, logged }) {
@@ -56,13 +62,17 @@ function readCodex({ id, input, detail, metadata, description }, { isWidened }) 
 // What was answered from here, by chat and request; never offered or sent again
 const decided = new Map()
 const keyOf = (agentId, request) => `${agentId}:${request.id}`
-export const noteDecided = (agentId, request, status) => decided.set(keyOf(agentId, request), status)
-export const isAnswered = (agentId, request) => decided.get(keyOf(agentId, request)) === 'sent'
+export const noteDecided = (agentId, request, status) => decided.set(keyOf(agentId, request), { status, at: Date.now() })
+// Whether a list asked for at "readAt" still holds what was answered; a later one holds a new question
+export function isAnswered(agentId, request, readAt) {
+  const last = decided.get(keyOf(agentId, request))
+  return last?.status === 'sent' && !(readAt > last.at)
+}
 
 // The command as the panel may show it with buttons, or nothing. "chat" is what is known apart from the request
 export function readPermission(request, chat) {
   const { tool, agentId } = chat, { input, detail } = request
-  if (!settings().decide || !decidable[tool] || !agentId || decided.has(keyOf(agentId, request))) return null
+  if (!canDecide(tool) || !agentId || decided.has(keyOf(agentId, request))) return null
   if (request.kind !== 'tool' || request.provider !== tool || request.name !== NAMES[tool] || detail?.type !== 'shell' || !input) return null
   if (!Object.keys(request).every(part => PARTS.has(part)) || !Object.keys(input).every(field => FIELDS[tool].has(field))) return null
   // Neither tool offers choices for a command, so what a plain allow would pick is not known
