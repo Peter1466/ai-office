@@ -98,12 +98,12 @@ Without settings, every running Claude Code and Codex session shows. To change t
 
 | | |
 |---|---|
-| **Reads** | Claude Code, Codex and Paseo files on your computer, and its own settings file. It never edits your Claude Code, Codex or Paseo files and never opens your Codex or Claude login |
+| **Reads** | Claude Code, Codex and Paseo files on your computer, and its own settings and workflow files. It never edits your Claude Code, Codex or Paseo files and never opens your Codex or Claude login |
 | **Runs** | `gh`, `lsof`, `ps`, `codex`, and no other program |
 | **Contacts** | GitHub only: through your own GitHub CLI login to read pull requests and to check that you are signed in, and once a day to read the newest version number of the office |
 | **Stores** | Small files of its own in `~/.cache/agent-office`, readable only by you |
 
-A test reads the source and fails when it would run another program or open another connection. It cannot see what the GitHub CLI itself contacts.
+A test reads the source and catches the ordinary ways of running another program or connecting somewhere else. It is a check on mistakes, not a sandbox, and it cannot see what the GitHub CLI itself contacts.
 
 - It writes to a chat only when you click an answer, send a reply or click **Ask it to check** or **Ask it to fix**. The **Alerts** switch changes `notify` in the office's own settings file, and nothing else in it. It installs no Claude Code hooks and never edits your Claude or Codex settings.
 - The programs: the GitHub CLI for pull requests; `ps` to say which app a chat runs in; `lsof` to see which program holds a Codex chat open; and, only when you open **Check setup**, the version of the Codex command. It never updates itself.

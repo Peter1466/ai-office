@@ -16,10 +16,32 @@ const RUNNER = 'server/run.ts', FETCHER = 'server/update.ts'
 const ADDRESS = 'https://raw.githubusercontent.com/Peter1466/ai-office/main/package.json'
 const MODULES = new Set(['node:crypto', 'node:fs', 'node:os', 'node:path', 'node:url', '@getpaseo/plugin', '@getpaseo/plugin/server', '@getpaseo/plugin/client', '@getpaseo/plugin/client/ui',
   '@tanstack/react-query', 'react', 'react-native', 'zod', 'three', 'three/examples/jsm/controls/OrbitControls.js', 'three/examples/jsm/geometries/RoundedBoxGeometry.js', 'three/examples/jsm/utils/BufferGeometryUtils.js'])
-const BANNED = new Set(['WebSocket', 'EventSource', 'XMLHttpRequest', 'sendBeacon', 'importScripts', 'eval', 'Function', 'require'])
+const BANNED = new Set(['WebSocket', 'EventSource', 'XMLHttpRequest', 'sendBeacon', 'importScripts', 'eval', 'Function', 'require', 'TextureLoader', 'ImageLoader', 'FileLoader'])
+const SCANNED = /\.(ts|tsx|js|mjs)$/
+// What a page or an element loads from whatever these are set to
+const LOADS = new Set(['src', 'uri', 'href', 'srcset', 'srcdoc'])
+// Addresses the source may hold: links to pull requests, and the XML namespaces
+const ALLOWED = ['https://github.com/', 'http://www.w3.org/']
+
+const listAddresses = (file, text) => (text.match(/[a-z]*:\/\/[^\s"'<>)]*/gi) || [])
+  .filter(url => !ALLOWED.some(start => url.startsWith(start)) && !(file === FETCHER && url === ADDRESS))
+
+function findPageReach(file, source) {
+  const found = listAddresses(file, source).map(url => `address ${url}`)
+  for (const [, url] of source.matchAll(/(?:\b(?:src|href|srcset|action)\s*=\s*["']?|url\(\s*["']?)(\/\/[^\s"'<>)]*)/gi)) found.push(`address ${url}`)
+  if (/@import/i.test(source)) found.push('@import')
+  if (/<[a-z][^<>]*\son[a-z]+\s*=/i.test(source)) found.push('inline handler')
+  for (const [, script] of source.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)) found.push(...findReach(`${file}.js`, script))
+  return found
+}
+
+// The name a text reaches a property by, as a.b or a['b']
+const nameOf = node => ts.isIdentifier(node) ? node.text : ts.isPropertyAccessExpression(node) ? node.name.text
+  : ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression) ? node.argumentExpression.text : ''
 
 function findReach(file, source) {
-  if (file.endsWith('.html')) return (source.match(/[a-z]+:\/\/[^\s"'<>)]*/gi) || []).filter(url => !url.startsWith('http://www.w3.org/')).map(url => `address ${url}`)
+  if (file.endsWith('.html')) return findPageReach(file, source)
+  if (!SCANNED.test(file)) return ['unscanned file']
   const found = [], report = what => found.push(what)
   const isRunner = file === RUNNER, isFetcher = file === FETCHER
   const checkModule = spec => {
@@ -34,11 +56,23 @@ function findReach(file, source) {
     if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier) checkModule(node.moduleSpecifier.text)
     if (ts.isImportDeclaration(node) && node.moduleSpecifier.text === 'node:child_process' && node.importClause?.getText() !== '{ execFile }') report('child_process other than execFile')
     if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) report('dynamic import')
-    const name = ts.isIdentifier(node) ? node.text : ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression) ? node.argumentExpression.text : ''
+    const name = ts.isIdentifier(node) ? node.text : ts.isElementAccessExpression(node) ? nameOf(node) : ''
     if (BANNED.has(name)) report(name)
     if (name === 'fetch' && !isFetcher) report('fetch outside update.ts')
-    if (isFetcher && (ts.isStringLiteralLike(node) || ts.isTemplateHead(node)) && node.text.includes('://') && node.text !== ADDRESS) report(`address ${node.text}`)
+    const isText = ts.isStringLiteralLike(node) || ts.isTemplateHead(node) || ts.isTemplateMiddle(node) || ts.isTemplateTail(node)
+    // A bare :// is what reading a command for its host looks for
+    if (isText && node.text !== '://') for (const url of listAddresses(file, node.text)) report(`address ${url}`)
+    if (isText && /^\s*\/\/[\w-]+\.[\w.-]+/.test(node.text)) report(`address ${node.text}`)
+    if (isRunner && name === 'execFile' && !ts.isImportSpecifier(node.parent)) {
+      const program = ts.isCallExpression(node.parent) && node.parent.expression === node ? node.parent.arguments[0]?.getText() : ''
+      if (program !== 'program' && program !== 'ELSEWHERE[program]') report('execFile of a program that was not checked')
+    }
+    const set = ts.isBinaryExpression(node) && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && node.operatorToken.kind <= ts.SyntaxKind.LastAssignment ? nameOf(node.left) : ''
+    if (LOADS.has(set)) report(`sets ${set}`)
+    if (startsPrograms && set === 'shell') report('a shell')
+    if (ts.isCallExpression(node) && nameOf(node.expression) === 'setAttribute' && LOADS.has(node.arguments[0]?.text)) report(`sets ${node.arguments[0].text}`)
     const isNamed = ts.isJsxAttribute(node) || ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)
+    if (isNamed && LOADS.has(node.name.getText())) report(`sets ${node.name.getText()}`)
     if (isNamed && node.name.getText() === 'csp') report('csp')
     if (isNamed && startsPrograms && node.name.getText() === 'shell') report('a shell')
     // A spread could carry a csp, which would let the page connect out
@@ -50,8 +84,10 @@ function findReach(file, source) {
   return found
 }
 
-const listSources = () => [...ENTRIES, ...FOLDERS.flatMap(folder => fs.readdirSync(path.join(ROOT, folder), { recursive: true })
-  .map(file => `${folder}/${file.split(path.sep).join('/')}`).filter(file => /\.(ts|tsx|js|mjs)$/.test(file) && file !== BUILT))]
+// Every file, so one with an extension the scanner does not read is reported rather than passed over
+const listSources = () => [...ENTRIES, ...FOLDERS.flatMap(folder => fs.readdirSync(path.join(ROOT, folder), { recursive: true, withFileTypes: true })
+  .filter(entry => !entry.isDirectory() && !entry.name.startsWith('.'))
+  .map(entry => path.relative(ROOT, path.join(entry.parentPath, entry.name)).split(path.sep).join('/')).filter(file => file !== BUILT))]
 const read = file => fs.readFileSync(path.join(ROOT, file), 'utf8')
 
 test('the shipped source reaches only what is listed', () => {
@@ -86,8 +122,36 @@ test('the scanner reports each way out it is shown', () => {
     ['client/a.tsx', 'const a = <HtmlFrame {...more} />', /spread/],
     ['client/a.tsx', 'const a = { csp: {} }', /csp/],
     ['office.html', '<script src="https://example.com/a.js"></script>', /address/],
+    ['office.html', '<img src="//example.com/a.png">', /address/],
+    ['office.html', '<style>body { background: url(//example.com/a.png) }</style>', /address/],
+    ['office.html', '<style>@import "a.css";</style>', /@import/],
+    ['office.html', '<body onload="go()">', /inline handler/],
+    ['office.html', '<script>new WebSocket(x)</script>', /WebSocket/],
+    ['office.html', '<script>\nimport(x)\n</script>', /dynamic import/],
+    ['client/a.tsx', 'const a = <Image source={{ uri: "https://example.com/a.png" }} />', /sets uri/],
+    ['client/a.tsx', 'const a = <Image source={{ uri }} />', /sets uri/],
+    ['client/a.tsx', 'const a = <img src={x} />', /sets src/],
+    ['game/a.js', 'img.src = x', /sets src/],
+    ['game/a.js', 'img["src"] = x', /sets src/],
+    ['game/a.js', 'location.href = x', /sets href/],
+    ['game/a.js', 'img.setAttribute("src", x)', /sets src/],
+    ['game/a.js', 'new THREE.TextureLoader().load(x)', /TextureLoader/],
+    ['game/a.js', 'load("//example.com/a.png")', /address/],
+    ['game/a.js', 'load("https://example.com/a.png")', /address/],
+    ['server/a.ts', 'const a = `see https://${host}/x`', /address/],
+    [RUNNER, "execFile('curl', args, done)", /not checked/],
+    [RUNNER, 'const go = execFile', /not checked/],
+    [RUNNER, 'options.shell = true', /a shell/],
+    [RUNNER, 'options["shell"] = true', /a shell/],
+    ['server/a.cjs', "require('net')", /unscanned/],
+    ['game/a.json', '{}', /unscanned/],
   ]
   for (const [file, source, expected] of bad) assert.match(findReach(file, source).join('; '), expected, source)
+})
+
+test('a link to a pull request and an XML namespace are not ways out', () => {
+  for (const [file, source] of [['game/a.js', 'const a = `https://github.com/${owner}`'], ['game/a.js', 'el("http://www.w3.org/2000/svg")'], ['server/a.ts', "a.includes('://')"]])
+    assert.deepEqual(findReach(file, source), [], source)
 })
 
 test('only a listed program is started', () => {

@@ -12,7 +12,7 @@ To update: `paseo plugin update ai-office`
 - **Show at desk** now always does something, also for people who went home or are outside the view.
 - **Nothing vanishes quietly:** a chat whose log is missing, can't be read or is in a new shape keeps its row and says so. A status the office doesn't know is no longer shown as a break, and old pull request details and old readings are marked.
 - **Check setup:** what the office found for Claude Code, Codex, Paseo, GitHub and itself, and what to do about each problem.
-- **What it touches:** the README lists it, and a test fails if the office would run another program or connect anywhere else.
+- **What it touches:** the README lists it, and a test catches the ordinary ways of running another program or connecting anywhere else.
 
 ## 0.5.0
 
