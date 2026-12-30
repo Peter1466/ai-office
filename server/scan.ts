@@ -183,12 +183,13 @@ export async function scanFile(file, isSide) {
 // "crew" holds teammates whose logs are not kept beside the session's own
 async function scanSession(state, file, crew) {
   const dir = path.join(file.slice(0, -6), 'subagents')
-  let subs = []
-  try { subs = (await fs.promises.readdir(dir, { recursive: true })).filter(f => f.endsWith('.jsonl')).map(f => path.join(dir, f)) } catch { /* no team */ }
+  let subs = [], isUnread = false
+  // A teammate may be known by its record alone
+  try { subs = [...new Set((await fs.promises.readdir(dir, { recursive: true })).filter(f => /\.(jsonl|meta\.json)$/.test(f)).map(f => path.join(dir, f.replace(/\.meta\.json$/, '.jsonl'))))] } catch (error) { isUnread = error.code !== 'ENOENT' }
   for (const f of [file, ...subs, ...crew]) {
-    try { for (const [url, at] of (await scanFile(f, f !== file)).found) state.urls.set(url, at) } catch { /* gone or being rewritten */ }
+    try { for (const [url, at] of (await scanFile(f, f !== file)).found) state.urls.set(url, at) } catch { isUnread = true /* gone or being rewritten */ }
   }
-  state.isRead = true
+  Object.assign(state, { isUnread, isRead: true })
 }
 // Starts the next background reading of a session when the last one is old, and answers from what is known
 export function openedBy(id, file, crew = []) {

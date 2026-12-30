@@ -16,7 +16,7 @@ import { filesOf, lastChangeOf, proofOf } from './proof.ts'
 import { readReview } from './review.ts'
 import { view } from './keep.ts'
 import { placeOf } from './place.ts'
-import { isAwaiting, openedBy, tallies } from './scan.ts'
+import { isAwaiting, opened, openedBy, tallies } from './scan.ts'
 import { canSetNotify, isShownName, isStandingTeam, nicknameOf, settings } from './settings.ts'
 import { writeSummary } from './summary.ts'
 import { newVersion } from './update.ts'
@@ -201,7 +201,7 @@ function teamOf(s, file, isWaiting) {
       status: meta.finished ? 'done' : now?.asks ? 'waiting' : now ? 'working' : 'thinking', ...markFailed(t, stat),
     }))
   })
-  return { here }
+  return { here, logs: crew.map(c => c.jsonl) }
 }
 
 // A finished turn with nothing left running, that raised no need and that nobody has looked at
@@ -310,6 +310,15 @@ const teamTallies = (s, file) => {
   return [...tallies].filter(([f, t]) => t.isRead && (f.startsWith(dir) || crew.has(f))).map(([, t]) => t)
 }
 
+// The last review. Until every teammate's log was read once, nothing says it holds for their changes too
+function readTeamReview(s, read, people, logs) {
+  const pass = opened.get(s.sessionId), isAllRead = !!pass?.isRead && logs.every(f => tallies.get(f)?.isRead)
+  // A log that can't be read could hold any change
+  const isUnsure = !!pass?.isUnread || people.some(p => p.isUnreadable || p.t.isUnreadable || p.t.isFailed)
+  const review = readReview(s.sessionId, isUnsure ? Infinity : Math.max(0, ...read.map(t => lastChangeOf(t, s.cwd))))
+  return review?.state === 'approved' && !isAllRead && !isUnsure ? null : review
+}
+
 // The reading, and whether the first pass over the logs or GitHub is still under way
 function readOffice(asked, isCounting = false) {
   const records = paseoRecords(), live = liveSessions(records), sessions = live.filter(isShown), now = Date.now()
@@ -378,9 +387,9 @@ function readOffice(asked, isCounting = false) {
           p.isShellRunning ||= p.lead && p.status === 'idle' && !p.isShellOver && isAwaiting(tally, Math.max(p.startedAt, now - SHELL_HOLDS))
           p.tokens = { ...tally.tokens }; p.busyMs = tally.busy
           Object.assign(p, filesOf(tally, s.cwd))
-          const team = p.lead ? teamTallies(s, file) : []
-          p.proof = proofOf(tally, team)
-          if (p.lead) p.review = readReview(s.sessionId, Math.max(0, ...[tally, ...team].map(t => lastChangeOf(t, s.cwd))))
+          const mates = p.lead ? teamTallies(s, file) : []
+          p.proof = proofOf(tally, mates)
+          if (p.lead) p.review = readTeamReview(s, [tally, ...mates], mine, team.logs)
           p.context = tally.context.used || tally.context.compactions ? { ...tally.context } : null
         }
         p.canAskCheck = p.lead && s.tool !== 'codex' && !!record && s.status === 'idle' && /^(stale|none|failed|unknown)$/.test(p.proof?.state || '') && !hasAskedCheck(p)

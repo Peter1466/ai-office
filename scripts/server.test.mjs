@@ -3771,3 +3771,29 @@ test('an archive is answered within five seconds, whatever hangs', needsShell, a
     assert.ok(performance.now() - from < 5000)
   }))
 })
+
+test('a review reads approved only once every teammate was read, and as edited when one never can be', async () => {
+  configure(BASE)
+  const { opened, tallies } = await load('scan.ts')
+  const make = async () => {
+    const s = makeSession([asked('Start')], { team: { one: { rows: [asked('Help'), said('Helped.')] } } })
+    await makeReview(s.id, 'task', [['1.brief.md', 'x', 9], ['1.answer.md', 'APPROVED', 5]])
+    return Object.assign(s, { mate: path.join(s.file.slice(0, -6), 'subagents', 'agent-one.jsonl'), review: () => s.read().people[0].review })
+  }
+  const s = await make()
+  await until(s, r => r.people[0].review)
+  assert.deepEqual([s.review().state, s.review().isEdited], ['approved', false])
+  // A teammate not read yet, as right after it started or a restart
+  const kept = tallies.get(s.mate)
+  tallies.delete(s.mate)
+  assert.equal(s.review(), null)
+  tallies.set(s.mate, kept)
+  opened.get(s.id).isRead = false
+  assert.equal(s.review(), null)
+
+  // A record whose log is never there: read as far as it can be, and the change it may hold counts
+  const lost = await make()
+  fs.rmSync(lost.mate)
+  await until(lost, r => r.people[0].review)
+  assert.deepEqual([lost.review().state, lost.review().isEdited], ['approved', true])
+})
