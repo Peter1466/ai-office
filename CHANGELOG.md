@@ -4,6 +4,10 @@ To update: `paseo plugin update ai-office`
 
 **From 0.1.0:** run `paseo plugin update agent-office`. Your copy keeps the id `agent-office`, shows the new name, and keeps your settings. Only if you want the new id too: `paseo plugin remove agent-office`, then `paseo plugin install git:Peter1466/ai-office`.
 
+## 1.9.0
+
+- **Change the model and the effort** of a chat on its card, without opening the chat. For Claude Code and Codex chats in Paseo. Only that chat changes, and no message is sent. For a large chat the card says first that its next message may read the chat again.
+
 ## 1.8.0
 
 - **What a whole chat used:** the card and the list show the tokens of a chat with all its helpers, also those who left, and the helpers' share. Claude Code and Codex.
