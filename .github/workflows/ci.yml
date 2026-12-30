@@ -17,7 +17,7 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 6
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -36,7 +36,6 @@ jobs:
             exit 1
           fi
       - run: npx tsc --noEmit
-      - run: node scripts/walls.mjs
       - name: No prop was lost or moved
         run: |
           if ! node scripts/inventory.mjs; then
@@ -46,6 +45,21 @@ jobs:
       - name: The built page draws and its panel opens
         run: node scripts/boot.mjs
         timeout-minutes: 2
+
+  # Takes longer than the rest of check together, so it runs beside it
+  walls:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: node scripts/walls.mjs
 
   # The server tests are most of the time, so each system runs them in three parts on separate runners
   tests:
@@ -169,7 +183,7 @@ jobs:
 
   ok:
     if: ${{ always() }}
-    needs: [check, tests, load, rules]
+    needs: [check, walls, tests, load, rules]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
@@ -177,7 +191,7 @@ jobs:
       - name: Every job passed
         run: test "$PASSED" = true
         env:
-          PASSED: ${{ join(needs.*.result, ' ') == 'success success success success' }}
+          PASSED: ${{ join(needs.*.result, ' ') == 'success success success success success' }}
 
   release:
     # Only after every check passed on main. A version that is already released is left alone
