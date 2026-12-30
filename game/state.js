@@ -51,7 +51,7 @@ export function send(message) {
 export const sent = new Map(), SAID = { sending: 'Sending…', sent: 'Sent', gone: 'Already answered', refused: 'Open the chat to answer', failed: 'Could not send. Try again', busy: 'It is working. Try again when it stops', unsure: 'It may have arrived. Open the chat', demo: 'Demo: nothing was sent' }
 export const statusOf = (key, stamp = 0) => sent.get(key)?.stamp === stamp ? sent.get(key).status : ''
 // A failed send and a busy agent can both be tried again
-export const isTaken = status => !!status && status !== 'failed' && status !== 'busy'
+export const isTaken = status => !!status && !['failed', 'busy', 'confirm'].includes(status)
 export function sendOnce(key, message, stamp = 0) {
   // Nothing is sent on what may no longer be true
   if (office.isStale || isTaken(statusOf(key, stamp))) return false
@@ -59,12 +59,12 @@ export function sendOnce(key, message, stamp = 0) {
 }
 // What a button that asks an agent's chat for something says
 export const sayAsk = (status, label) => status === 'gone' ? 'No longer there' : status === 'refused' ? 'Open the chat to ask' : SAID[status] || label
-// Being busy passes, so its note does not stay
+// Being busy or out of date passes, so its note does not stay
 const BUSY_SHOWN = 8000
 export function settle(key, status) {
   const entry = sent.get(key); if (!entry) return
   entry.status = status
-  if (status === 'busy') setTimeout(() => sent.get(key) === entry && sent.delete(key), BUSY_SHOWN)
+  if (status === 'busy' || status === 'changed') setTimeout(() => sent.get(key) === entry && sent.delete(key), BUSY_SHOWN)
 }
 // Needs of the watched teams; other chats and old ones are listed apart and interrupt nobody
 export const watched = needs => (needs || []).filter(n => !n.isOther && !n.isOld)
@@ -72,7 +72,14 @@ export const watched = needs => (needs || []).filter(n => !n.isOther && !n.isOld
 export const placeLine = place => [place?.app, place?.folder].filter(Boolean).join(' · ')
 // The turn is over but a command it started in the background is not
 export const isShellBusy = p => !!p.isShellRunning && p.status === 'idle'
-export const labelOf = p => p.isUnreadable ? unreadLabel(p) : isShellBusy(p) ? 'Command still running' : LABEL[p.status]
+const STOPPED = { error: 'Stopped: the provider failed', limit: 'Stopped: usage limit' }
+// The last turn did not finish, so it is never shown as finished or on a break
+export const sayStopped = p => STOPPED[p.stopped] || ''
+// Stopped, and not also waiting for you, which comes first
+export const isHalted = p => !!p.stopped && p.status !== 'waiting' && p.blocker?.kind !== 'you'
+// The state that picks a colour
+export const lookOf = p => p.stopped ? 'stopped' : p.status
+export const labelOf = p => p.isUnreadable ? unreadLabel(p) : p.stopped ? sayStopped(p) : isShellBusy(p) ? 'Command still running' : LABEL[p.status]
 // Named only when it is not Claude, which is what the office is assumed to hold
 export const toolName = x => x.tool === 'codex' ? 'Codex' : x.tool === 'other' ? x.provider || 'Other agent' : ''
 export const unreadLabel = p => p.doubt === 'missing' ? 'Log not found' : 'Log not readable'
@@ -87,7 +94,7 @@ export const maybeLine = p => `May be waiting for your OK. ${canChat(p.agentId) 
 export const names = ids => ids.map(id => office.data.people.find(p => p.id === id)?.name).filter(Boolean).join(', ')
 
 // The latest reading of the office, the room built for it, the game clock and whose card is open
-export const office = { data: null, selected: null, room: null, plan: [], shape: '', now: 0, openId: null, isDemo: false, isList: false, isViewKnown: false, wanted: null, isStale: false, isSeen: true }
+export const office = { data: null, selected: null, room: null, plan: [], shape: '', now: 0, openId: null, isDemo: false, isList: false, isViewKnown: false, blind: '', wanted: null, isStale: false, isSeen: true }
 // Whoever a card can be about: somebody at a desk, or a lead who went home and has none
 export const findShown = id => { const p = office.data.people.find(p => p.id === id); if (p) return p; const h = office.data.home?.find(h => h.id === id); return h && { ...h, isAway: true } }
 // What the button that leads to a card says, as somebody at home and the list have no desk

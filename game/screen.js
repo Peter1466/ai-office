@@ -1,9 +1,11 @@
 // What is on a worker's screens, drawn from the real command, edit, file or search.
-import { doubtLine, toolName } from './state.js'
+import { doubtLine, toolName, sayStopped, isHalted } from './state.js'
 const MONO = '"SF Mono",Menlo,Consolas,monospace', SANS = '"Avenir Next",system-ui,sans-serif'
 const KEYWORD = /\b(func|return|if|else|for|range|const|let|var|type|struct|import|from|export|function|class|new|def|select|where|and|or|nil|null|true|false|err|error|package|async|await|case|switch|SELECT|FROM|WHERE|ORDER BY|LIMIT|UPDATE|INSERT|SET)\b/
 const TOKENS = /(\/\/.*|"[^"]*"?|'[^']*'?|`[^`]*`?|\b\d+\b|\b[A-Za-z_]\w*\b(?=\()|\b[A-Za-z_]+\b|\s+|.)/g
 const COLOR = { working: '#2fae66', thinking: '#d99a2b' }
+// The same as --s of a stopped person in office.html
+const RUST = '#8a3b12'
 
 export const fit = (c, text, w) => { if (c.measureText(text).width <= w) return text; let n = text.length; while (n > 1 && c.measureText(text.slice(0, n) + '…').width > w) n = Math.min(n - 1, Math.ceil(n * .92)); return text.slice(0, n) + '…' }
 function wrap(c, text, w, max) {
@@ -23,7 +25,7 @@ function code(c, text, x, y, w) {
 
 // How tall the card's copy needs to be for what is on it
 export function screenHeight(p) {
-  if (p.status === 'idle' || p.status === 'done' || p.isUnreadable) return 230
+  if (isHalted(p) || p.status === 'idle' || p.status === 'done' || p.isUnreadable) return 230
   const act = p.now || p.lastAction, lines = act?.peek?.lines?.length || 0, out = act?.peek?.out?.length || 0
   const rows = p.status === 'waiting' ? 0 : act?.kind === 'code' ? Math.min(lines, 9) : act?.kind === 'terminal' || act?.peek?.isShell ? Math.min(9, Math.min(lines, out ? 3 : 6) + out) : 0
   return rows ? Math.max(210, Math.min(384, 110 + rows * 29)) : 384
@@ -34,11 +36,16 @@ export function paintScreen(scr, p, t, isStill) {
   const fill = (col, x, y, a, b, r = 0) => { c.fillStyle = col; if (r) { c.beginPath(); c.roundRect(x, y, a, b, r); c.fill() } else c.fillRect(x, y, a, b) }
   const text = (str, x, y, col, font, max = w - x - 16) => { c.font = font; c.fillStyle = col; c.fillText(fit(c, str, max), x, y) }
   // The still screens change once a minute at most, so they are not drawn or sent to the graphics card again until then
-  const isAway = s === 'idle' || s === 'done' || !!p.isUnreadable
-  const still = p.isUnreadable ? 'unread' + s + p.doubt : s === 'waiting' ? s + (act?.text || '') : s === 'idle' || s === 'done' ? s + !!p.isShellRunning + Math.floor(Date.now() / 60000) : null
+  const isAway = s === 'idle' || s === 'done' || !!p.isUnreadable, isStopped = isHalted(p) && !p.isUnreadable
+  const still = isStopped ? 'stopped' + p.stopped : p.isUnreadable ? 'unread' + s + p.doubt : s === 'waiting' ? s + (act?.text || '') : s === 'idle' || s === 'done' ? s + !!p.isShellRunning + Math.floor(Date.now() / 60000) : null
   if (still && scr.key === still) return
   scr.key = still
   c.textAlign = 'left'; c.textBaseline = 'middle'
+  // A turn that did not finish is never drawn as finished or as ready
+  if (isStopped) {
+    fill(RUST, 0, 0, w, h); fill('#fff', w / 2 - 34, h / 2 - 90, 68, 68, 8); c.textAlign = 'center'; c.font = `700 40px ${SANS}`
+    wrap(c, sayStopped(p), w - 80, 2).forEach((l, i) => text(l, w / 2, h / 2 + 36 + i * 52, '#fff', `700 40px ${SANS}`, w - 40)); scr.t.needsUpdate = true; return
+  }
   if (isAway) {
     const f = c.createLinearGradient(0, 0, w, h); f.addColorStop(0, '#16323b'); f.addColorStop(1, '#274f57'); c.fillStyle = f; c.fillRect(0, 0, w, h); c.textAlign = 'center'
     if (p.isUnreadable) {

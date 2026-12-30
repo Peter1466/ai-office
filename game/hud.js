@@ -1,7 +1,7 @@
 // The text around the 3D view: name tags, the side card, the team list and the header.
 import * as THREE from 'three'
 import { fit, screenHeight } from './screen.js'
-import { $, set, office, workers, LABEL, ago, canChat, openChat, watched, send, sendOnce, sent, SAID, statusOf, isTaken, sayAsk, placeLine, isShellBusy, labelOf, toolName, doubtLine, unreadLabel, maybeLine, orderChildren, findShown, sayCheckout } from './state.js'
+import { $, set, office, workers, LABEL, ago, canChat, openChat, watched, send, sendOnce, sent, SAID, statusOf, isTaken, sayAsk, placeLine, isShellBusy, labelOf, toolName, doubtLine, unreadLabel, maybeLine, orderChildren, findShown, sayCheckout, sayStopped, isHalted, lookOf } from './state.js'
 import { camera, renderer, frameAll, focusOn } from './view.js'
 
 // The side card gets its own drawing at the sharpness of the display, not a stretched copy of the small one
@@ -23,6 +23,7 @@ export function says(p) {
 function doing(p) {
   if (isProdWrite(p)) return '⚠ Looks like a write on PROD'
   if (p.isMaybeWaiting && p.status !== 'waiting') return maybeLine(p)
+  if (p.stopped) return sayStopped(p)
   if (isShellBusy(p)) return SHELL
   if (p.status === 'working') return p.now?.text || 'Working'
   if (p.status === 'waiting') return p.now?.text || 'Waiting for your answer'
@@ -91,11 +92,12 @@ function drawProof(p, data) {
   ask.onclick = () => { if (sendOnce(key, { askCheck: p.id }, stamp)) detail() }
 }
 // Written once for each reading, not on every frame
-export function postSign(w, p, d) { const sign = w.tag.children[1], text = signFor(p, d); w.tag.dataset.blocker = p.isUnreadable ? 'unread' : isMaybe(p) ? 'maybe' : p.blocker?.kind || (!text ? '' : isShellBusy(p) ? 'shell' : 'check'); sign.hidden = !text; set(sign, text) }
+export function postSign(w, p, d) { const sign = w.tag.children[1], text = signFor(p, d); w.tag.dataset.blocker = p.isUnreadable ? 'unread' : isHalted(p) ? 'stopped' : isMaybe(p) ? 'maybe' : p.blocker?.kind || (!text ? '' : isShellBusy(p) ? 'shell' : 'check'); sign.hidden = !text; set(sign, text) }
 const isMaybe = p => !!p.isMaybeWaiting && p.blocker?.kind !== 'you'
 // The few words over somebody who is not moving
 function signFor(p, d) {
   if (p.isUnreadable) return unreadLabel(p)
+  if (isHalted(p)) return sayStopped(p)
   if (isMaybe(p)) return 'May be waiting'
   const b = p.blocker; if (!b) return isShellBusy(p) ? SHELL : hasStoppedOnFailure(p) ? 'Check failed' : ''
   if (b.kind === 'you') return 'Needs you'
@@ -122,9 +124,10 @@ $('#alerts').onclick = () => {
 }
 // Returns what the wall board shows above the pull requests
 export function writeHeader(d) {
-  const n = s => s === 'waiting' && d.needs ? new Set(watched(d.needs).map(x => x.person)).size : d.people.filter(p => p.status === s && !isShellBusy(p) && !p.isUnreadable).length
+  const n = s => s === 'waiting' && d.needs ? new Set(watched(d.needs).map(x => x.person)).size : d.people.filter(p => p.status === s && !isShellBusy(p) && !p.isUnreadable && !p.stopped).length
   for (const k of ['working', 'thinking', 'waiting', 'idle', 'done']) { const c = $(`#chips [data-status=${k}]`); c.hidden = !n(k); set(c, `${n(k)} ${k === 'waiting' && n(k) > 1 ? 'need you' : LABEL[k].toLowerCase()}`) }
   const shells = d.people.filter(isShellBusy).length, chip = $('#chips [data-status=shell]'); chip.hidden = !shells; set(chip, `${shells} ${shells > 1 ? 'commands' : 'command'} still running`)
+  const halted = d.people.filter(p => p.stopped).length, stop = $('#chips [data-status=stopped]'); stop.hidden = !halted; set(stop, `${halted} stopped`)
   const title = d.selected === 'all' && !d.isHidden ? 'Everyone in the office' : d.sessions.find(s => s.id === d.selected)?.name || (d.isHidden ? 'Hidden by your show setting' : 'This session has ended')
   const counts = [`${d.people.length} in`, `${n('working') + n('thinking')} busy`, n('waiting') && `${n('waiting')} ${n('waiting') > 1 ? 'need' : 'needs'} you`, d.left && `${d.left} went home`].filter(Boolean).join(' · ')
   set($('#title'), title); set($('#counts'), d.left ? `${d.left} went home` : '')
@@ -140,7 +143,7 @@ function drawCheckout(line, checkout, place) {
   const text = sayCheckout(checkout, place); line.hidden = !text; set(line, text)
 }
 // Whoever needs you, then whoever is busy, then whoever is on a break
-const rank = p => p.status === 'waiting' || p.blocker?.kind === 'you' ? 0 : p.status === 'working' || p.status === 'thinking' || isShellBusy(p) ? 1 : 2
+const rank = p => p.status === 'waiting' || p.blocker?.kind === 'you' ? 0 : p.stopped ? .5 : p.status === 'working' || p.status === 'thinking' || isShellBusy(p) ? 1 : 2
 // The team list: one group for each session when there are several, then whoever went home
 function drawTeam(d) {
   const list = $('#list'), rowsById = new Map([...list.children].map(e => [e.dataset.id, e])), teams = new Map(), home = []
@@ -153,7 +156,7 @@ function drawTeam(d) {
     const li = rowOf(p.id); li.onclick = () => show(p.id)
     const team = p.session || ''; if (!teams.has(team)) teams.set(team, []); teams.get(team).push([p, li])
     const [name, role, where, task, step, proof] = li.children
-    li.disabled = false; li.dataset.status = p.status; set(name, p.name); set(role, [toolName(p), p.role, labelOf(p)].filter(Boolean).join(' · ')); drawCheckout(where, p.checkout); set(task, p.task); set(step, says(p))
+    li.disabled = false; li.dataset.status = lookOf(p); set(name, p.name); set(role, [toolName(p), p.role, labelOf(p)].filter(Boolean).join(' · ')); drawCheckout(where, p.checkout); set(task, p.task); set(step, says(p))
     proof.dataset.state = p.proof?.state || ''; set(proof, proofLine(p, d.now)); proof.hidden = !p.proof || p.proof.state === 'unknown'
   }
   for (const h of d.home || []) {
@@ -202,9 +205,9 @@ function spreadTags(list) {
 export function tags(youTag, you, barista) {
   const list = [], isCrowd = workers.size > CROWD
   for (const w of workers.values()) {
-    const p = w.p; w.tag.dataset.status = isProdWrite(p) || p.blocker?.kind === 'you' ? 'waiting' : p.status; set(w.tag.children[0], p.name)
+    const p = w.p; w.tag.dataset.status = isProdWrite(p) || p.blocker?.kind === 'you' ? 'waiting' : lookOf(p); set(w.tag.children[0], p.name)
     // In a crowd only leads and whoever is in trouble keep their name; the others are a dot until pointed at
-    w.tag.classList.toggle('tiny', isCrowd && !p.lead && w.tag.dataset.status !== 'waiting' && p.blocker?.kind !== 'stuck' && w.id !== office.openId)
+    w.tag.classList.toggle('tiny', isCrowd && !p.lead && w.tag.dataset.status !== 'waiting' && !p.stopped && p.blocker?.kind !== 'stuck' && w.id !== office.openId)
     list.push(placeTag(w.tag, w.body.pos, 1.95))
   }
   spreadTags([...list, placeTag(barista.tag, barista.body.pos, 1.95), placeTag(youTag, you, 1.9)])
@@ -227,7 +230,7 @@ export function showWanted() { const id = office.wanted; if (id && office.data.s
 // Once you do something else the card must not open and take the focus
 for (const type of ['click', 'keydown']) addEventListener(type, () => { office.wanted = null }, true)
 let noteShown = 0
-function note(text) { set($('#note'), text); clearTimeout(noteShown); noteShown = setTimeout(() => set($('#note'), ''), 5000) }
+export function note(text) { set($('#note'), text); clearTimeout(noteShown); noteShown = setTimeout(() => set($('#note'), ''), 5000) }
 export function closeCard() {
   if (!office.openId) return
   const isHeld = $('#card').contains(document.activeElement)
@@ -247,7 +250,8 @@ export function detail() {
   $('#card').classList.toggle('away', !!p.isAway)
   $('#card .chat').hidden = !canChat(p.agentId); $('#card .chat').onclick = () => openChat(p.agentId)
   if (p.isAway) { $('#card').dataset.status = 'done'; return drawAway(p, data) }
-  $('#card').dataset.status = p.status; set($('#card h2'), p.name); set($('#card em'), labelOf(p)); set($('#card .role'), [toolName(p), p.role, p.model.replace(/^claude-/, ''), placeLine(p.place)].filter(Boolean).join(' · ')); set($('#card .task'), p.task); drawCheckout($('#card .branch'), p.checkout, p.place)
+  // The monitor would say the work is finished
+  $('#card').classList.toggle('halted', !!p.stopped); $('#card').dataset.status = lookOf(p); set($('#card h2'), p.name); set($('#card em'), labelOf(p)); set($('#card .role'), [toolName(p), p.role, p.model.replace(/^claude-/, ''), placeLine(p.place)].filter(Boolean).join(' · ')); set($('#card .task'), p.task); drawCheckout($('#card .branch'), p.checkout, p.place)
   set($('#card .doing'), says(p)); set($('#card .facts'), [spent(p), p.busyMs && `${ago(p.busyMs)} working`, p.tool !== 'other' && `${p.tools} actions`, `here for ${ago(data.now - p.startedAt)}`, p.now && `this step ${ago(data.now - p.now.at)}`].filter(Boolean).join(' · '))
   const blocked = $('#card .blocked'); blocked.hidden = !p.blocker; if (p.blocker) set(blocked, /\d/.test(p.blocker.text) ? p.blocker.text : `${p.blocker.text} · ${since(data.now - p.blocker.since)}`)
   drawProof(p, data); drawReview(p, data.now); drawFiles(p)

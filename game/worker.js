@@ -9,6 +9,8 @@ import { cardScreen } from './hud.js'
 import { COLS } from './seats.mjs'
 
 const PLAY = 75, BREAK = 25 // seconds of games, then a sit-down
+// Whoever has a command running, can't be read or stopped early neither plays nor goes for coffee
+const isKeptAtDesk = p => !!(p.isShellRunning || p.isUnreadable || p.stopped)
 const TRIP = { read: 'shelf', web: 'web', team: 'team', prod: 'prod', staging: 'staging' }
 
 export class Worker {
@@ -61,7 +63,7 @@ export class Worker {
   restPlace() {
     const now = office.now
     if (now % (PLAY + BREAK) > PLAY) return 'coffee'
-    const free = [...workers.values()].filter(w => !w.isLeaving && (w.p.status === 'idle' || w.p.status === 'done') && !w.p.isShellRunning && !w.p.isUnreadable).sort((a, b) => a.slot - b.slot), i = free.indexOf(this)
+    const free = [...workers.values()].filter(w => !w.isLeaving && (w.p.status === 'idle' || w.p.status === 'done') && !isKeptAtDesk(w.p)).sort((a, b) => a.slot - b.slot), i = free.indexOf(this)
     const games = Math.floor(now / (PLAY + BREAK)) % 2 ? ['foosball', 'pong'] : ['pong', 'foosball'], paired = Math.min(4, free.length - free.length % 2)
     return i < paired ? games[i >> 1] : i < paired + 2 ? 'arcade' : 'coffee'
   }
@@ -70,7 +72,7 @@ export class Worker {
     if (this.isLeaving) { if (this.place !== 'door') { this.body.carry(null); this.go('door') } else this.isGone = true; return }
     if (office.now < this.until) return
     if (!isBusy) {
-      this.trips = []; const want = s === 'waiting' ? 'bell' : this.p.isShellRunning || this.p.isUnreadable ? 'desk' : this.restPlace()
+      this.trips = []; const want = s === 'waiting' ? 'bell' : isKeptAtDesk(this.p) ? 'desk' : this.restPlace()
       if (this.place !== want) { this.body.carry(null); if (!this.go(want) && this.place !== 'desk') this.go('desk') }
       return
     }
