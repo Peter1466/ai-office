@@ -64,7 +64,7 @@ export function drawTuning(p) {
   const isLarge = p.context?.used >= LARGE_CHAT && !p.cold
   cost.hidden = !isLarge; set(cost, isLarge ? `Changing the model or effort can make the next message read about ${count(p.context.used)} tokens again.` : '')
   unfit.hidden = !offer.isUnfit; set(unfit, offer.isUnfit ? `${nameOf(offer.models, offer.model)} doesn't offer ${nameOf(offer.efforts, offer.effort)}. Pick another effort.` : '')
-  set(said, sayResult(tuning, p)); return true
+  said.classList.toggle('failed', !!result && result.status !== 'done'); set(said, sayResult(tuning, p)); return true
 }
 // Counts on after a reload, so an answer to the page before is not taken for a new one
 let turn = Date.now()
