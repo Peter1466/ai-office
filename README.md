@@ -105,7 +105,7 @@ Without settings, every running Claude Code and Codex session shows. To change t
 | **Reads** | Claude Code, Codex and Paseo files on your computer, its own settings and workflow files, and the Codex review files in its cache. It never edits your Claude Code, Codex or Paseo files and never opens your Codex or Claude login |
 | **Runs** | `gh`, `lsof`, `ps`, `codex`, and no other program |
 | **Contacts** | GitHub only: through your own GitHub CLI login to read pull requests and to check that you are signed in, and once a day to read the newest version number of the office. With `codexReview` on, your Claude chat, not the office, runs Codex, which sends code to OpenAI |
-| **Stores** | Small files of its own in `~/.cache/agent-office`, readable only by you. With `codexReview` on, your chats also save each request for a review and Codex's answer there, which can quote your code |
+| **Stores** | Small files of its own in `~/.cache/agent-office`, readable only by you. With `codexReview` on, your chats also save each request for a review, Codex's answer and its log of the run there, which can quote your code and any other file Codex opened |
 
 A test reads the source and catches the ordinary ways of running another program or connecting somewhere else. It is a check on mistakes, not a sandbox, and it cannot see what the GitHub CLI itself contacts.
 
@@ -137,7 +137,7 @@ With `"codexReview": true` as well, **Claude Code** builds and **Codex** reviews
 
 1. After Claude's own review of a medium or large task that changed code, your Claude chat writes a short request and runs Codex, read only.
 2. Claude checks each finding and fixes the real ones. There are two rounds at most.
-3. The report says whether Codex approved. The lead's card shows the last answer.
+3. The report says whether Codex approved. The lead's card shows the last answer. An approval is Codex's opinion, not proof.
 
 - If Codex cannot run, for example it is missing, signed out or out of tokens, the work goes on without it and the report says why.
 - Read only stops edits, not reading. Codex can open other files on your computer, and what it opens goes to OpenAI. It also uses your Codex limits.

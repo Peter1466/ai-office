@@ -2,7 +2,7 @@
 // Small lists remembered across reloads, beside the other cached readings.
 import fs from 'node:fs'
 import path from 'node:path'
-import { CACHE } from './scan.ts'
+import { CACHE } from './paths.ts'
 
 const fileOf = name => path.join(path.dirname(CACHE), name + '.json')
 export function loadKept(name) {

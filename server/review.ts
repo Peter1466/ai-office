@@ -2,9 +2,8 @@
 // Codex's last review of a chat, from the folder the chat writes: only fixed words, numbers and times are passed on.
 import fs from 'node:fs'
 import path from 'node:path'
-import { CACHE } from './scan.ts'
+import { REVIEWS } from './paths.ts'
 
-export const REVIEWS = path.join(path.dirname(CACHE), 'reviews')
 const REASONS = new Set(['off', 'no-git', 'not-installed', 'not-signed-in', 'no-tokens', 'model-refused', 'too-long', 'failed'])
 const LARGEST = 1024 * 1024
 const HEAD = 64
@@ -32,7 +31,8 @@ function readTask(dir) {
   const touched = Math.max(brief?.mtimeMs || 0, answer?.mtimeMs || 0, skip?.mtimeMs || 0)
   if (!touched) return null
   const shown = { round: round || 1, count: 0, reason: '', touched, briefAt: brief?.mtimeMs ?? skip.mtimeMs }
-  if (skip && skip.mtimeMs >= touched) {
+  // Each round gets one try, so an answer that comes after giving up does not count
+  if (skip && skip.mtimeMs >= (brief?.mtimeMs || 0)) {
     const word = readHead(path.join(dir, 'skipped.txt'))
     return { ...shown, state: 'skipped', reason: REASONS.has(word) ? word : 'failed', at: skip.mtimeMs }
   }

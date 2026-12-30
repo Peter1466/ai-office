@@ -2,7 +2,7 @@
 // Hands the team workflow to new Claude chats, when the user turned it on in the settings file.
 import fs from 'node:fs'
 import path from 'node:path'
-import { REVIEWS } from './review.ts'
+import { REVIEWS } from './paths.ts'
 import { SETTINGS_FILE, settings } from './settings.ts'
 import { codexReview, workflow } from './workflow-text.ts'
 

@@ -688,9 +688,29 @@ test('the real command block reviews read only, obeys the setting and stops a ha
     assert.deepEqual(off.listAsked(), [])
     assert.match(off.sh(fill(check), env).stdout, /\noff\n/)
 
+    // Only a real "true" of its own counts: a line commented out, nested or given twice is a no
+    for (const text of ['{\n// "codexReview": true\n}', '{"workflow": true /* , "codexReview": true */}', '{"old":{"codexReview":true}}', '{"codexReview":true,"codexReview":false}', '{"codexReview":"true"}', '[]', '']) {
+      write(process.env.AGENT_OFFICE_SETTINGS, text)
+      const no = makeFakeCodex()
+      assert.notEqual(no.sh(fill(run), env).status, 0, text)
+      assert.deepEqual(no.listAsked(), [], text)
+    }
+
     configure(reviewing)
     const hung = makeFakeCodex('exec sleep 30'), late = hung.sh(`${fill(run).replace(' 900 ', ' 1 ')}\necho $?`, env)
     assert.equal(late.stdout, '142\n', late.stderr)
+
+    // A codex that is only a wrapper: what it started has to end too, and a later answer does not count
+    fs.rmSync(path.join(folder, '1.answer.md'), { force: true })
+    const wrapped = makeFakeCodex(`(sleep 4; printf 'APPROVED\\n' > "$out") & wait`), cut = wrapped.sh(`${fill(run).replace(' 900 ', ' 1 ')}\necho $?`, env)
+    assert.equal(cut.stdout, '142\n', cut.stderr)
+    await new Promise(done => setTimeout(done, 3000))
+    assert.ok(!fs.existsSync(path.join(folder, '1.answer.md')), 'the wrapped one went on')
+
+    const bare = makeFakeCodex(), other = script => script.replaceAll('TASK', 'no-brief').replace('WORKTREE', bare.work)
+    bare.sh(other(check), env)
+    assert.notEqual(bare.sh(other(run), env).status, 0)
+    assert.ok(fs.existsSync(path.join(path.dirname(folder), 'no-brief', '1.error.txt')), 'a missing brief is not "off"')
 
     const lost = makeFakeCodex()
     assert.notEqual(lost.sh(fill(run)).status, 0, 'no session id')
@@ -729,7 +749,7 @@ test('a model that could break out of the command is refused, and odd paths stay
 
 // One task folder of a chat; files get the given age in minutes
 async function makeReview(id, task, files) {
-  const { REVIEWS } = await load('review.ts'), dir = path.join(REVIEWS, id, task)
+  const { REVIEWS } = await load('paths.ts'), dir = path.join(REVIEWS, id, task)
   fs.mkdirSync(dir, { recursive: true })
   for (const [name, text, age = 5] of files) {
     const file = path.join(dir, name), when = new Date(Date.now() - age * MINUTE)
@@ -758,6 +778,8 @@ test('the review folder reads as asked, approved, changes, unclear or skipped, a
   assert.deepEqual(shown(await readFiles(brief(), answer('CHANGES 1'), brief(2, 4))), ['asked', 2, 0, ''])
   assert.deepEqual(shown(await readFiles(['skipped.txt', 'not-installed\n'])), ['skipped', 1, 0, 'not-installed'])
   assert.deepEqual(shown(await readFiles(brief(), answer('CHANGES 1'), brief(2, 4), ['skipped.txt', 'no-tokens\n', 3])), ['skipped', 2, 0, 'no-tokens'])
+  assert.deepEqual(shown(await readFiles(brief(), ['skipped.txt', 'too-long\n', 5], answer('APPROVED', 1, 2))), ['skipped', 1, 0, 'too-long'])
+  assert.deepEqual(shown(await readFiles(brief(), answer('CHANGES 1'), ['skipped.txt', 'failed\n', 8], brief(2, 4), answer('APPROVED', 2, 3))), ['approved', 2, 0, ''])
   assert.deepEqual(shown(await readFiles(brief(), ['skipped.txt', 'SECRETREASON'])), ['skipped', 1, 0, 'failed'])
   const all = JSON.stringify([await readFiles(brief(), answer('SECRETPROSE')), await readFiles(['skipped.txt', 'SECRETREASON'])])
   assert.doesNotMatch(all, /SECRET|task/)
@@ -779,7 +801,7 @@ test('the review folder reads as asked, approved, changes, unclear or skipped, a
 })
 
 test('a link in the review folder is not followed', { skip: process.platform === 'win32' && 'links need rights on Windows' }, async () => {
-  const { REVIEWS, readReview } = await load('review.ts')
+  const { REVIEWS } = await load('paths.ts'), { readReview } = await load('review.ts')
   const outside = path.join(HOME, 'outside-' + ++made)
   write(path.join(outside, 'answer'), 'APPROVED\n')
   write(path.join(outside, 'task', '1.brief.md'), 'brief')
@@ -805,14 +827,24 @@ test('a change by the lead or a teammate after the brief marks the review as edi
   assert.deepEqual(await review(30, 25, 20), ['approved', false])
   assert.deepEqual(await review(30, 10, 20), ['approved', true])
   assert.equal((await leadOf(makeSession([asked('Start')]))).review, null)
+  // Codex read documents too, and a write the log cannot confirm may have changed what it read
+  const later = async rows => {
+    const s = makeSession([asked('Start'), ...edited('l1', '/repo/demo/a.go', 30), ...rows], { cwd: '/repo/demo' })
+    await makeReview(s.id, 'task', [['1.brief.md', 'brief', 20], ['1.answer.md', 'APPROVED', 15]])
+    return (await leadOf(s)).review.isEdited
+  }
+  assert.equal(await later(edited('d1', '/repo/demo/RULES.md', 10)), true)
+  assert.equal(await later(shell('d2', "sed -i '' s/a/b/ a.go", undefined, 10)), true)
+  assert.equal(await later(shell('d3', 'go test ./...', undefined, 10)), false)
+  assert.equal(await later(edited('d4', '/tmp/notes.md', 10)), false)
 })
 
 test('the review files are not changed files, and a passed check stays passed after the commands ran', async () => {
-  const { addWorkflow } = await load('workflow.ts')
+  const { addWorkflow } = await load('workflow.ts'), { REVIEWS } = await load('paths.ts')
   try {
     configure(reviewing)
     const blocks = listBlocks(addWorkflow(CLAUDE_CHAT).systemPrompt).map(b => b.replaceAll('TASK', 'task-a').replace('WORKTREE', '/repo/demo'))
-    const folder = '/home/demo/.cache/agent-office/reviews/abc/task-a'
+    const folder = path.join(REVIEWS, 'abc', 'task-a')
     const inRepo = (id, command, minutes) => shell(id, command, undefined, minutes)
     const s = makeSession([asked('Start'),
       ...edited('r1', '/repo/demo/a.go', 20), ...inRepo('r2', 'go test ./...', 15),

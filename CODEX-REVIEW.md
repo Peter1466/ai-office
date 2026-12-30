@@ -5,11 +5,11 @@ The user agreed that Codex may review their code, which sends it to OpenAI. This
 **Codex is a help, never a gate.** At most two rounds, one try each. If it cannot run, note why and go on. Never retry, wait for tokens, change its settings, sign in for the user, or loosen a sandbox or an approval to make it run.
 
 ## 1. Can it run?
-Pick a short name for the task (letters, digits, dashes). Use a new one for each task.
+Pick a short name for the task (letters, digits, dashes). Use a new one for each task. `WORKTREE` is the folder that holds the change.
 ```sh
 umask 077; D={{REVIEWS}}/"${CLAUDE_CODE_SESSION_ID:?}"/TASK; mkdir -p "$D"; echo "$D"
-grep -Eq '"codexReview"[[:space:]]*:[[:space:]]*true' {{SETTINGS}} || echo off
-git rev-parse --git-dir >/dev/null 2>&1 || echo no-git
+perl -MJSON::PP -e 'local $/; open F, "<", shift or exit 1; my $v = eval { decode_json(<F>)->{codexReview} }; exit !(JSON::PP::is_bool($v) && $v)' {{SETTINGS}} || echo off
+git -C "WORKTREE" rev-parse --git-dir >/dev/null 2>&1 || echo no-git
 command -v codex >/dev/null || echo not-installed
 codex login status >/dev/null 2>&1 || echo not-signed-in
 ```
@@ -28,8 +28,8 @@ Save it as `1.brief.md` in that folder. No secrets, no customer data, no chat te
 In the background. Change no file of the project until it ends; it wakes you.
 ```sh
 umask 077; D={{REVIEWS}}/"${CLAUDE_CODE_SESSION_ID:?}"/TASK; N=1
-grep -Eq '"codexReview"[[:space:]]*:[[:space:]]*true' {{SETTINGS}} &&
-perl -e 'alarm shift; exec @ARGV' 900 codex exec -s read-only --ignore-user-config --ignore-rules{{MODEL}} -c 'model_reasoning_effort="high"' -C "WORKTREE" -o "$D/$N.answer.md" - < "$D/$N.brief.md" > /dev/null 2> "$D/$N.error.txt"
+perl -MJSON::PP -e 'local $/; open F, "<", shift or exit 1; my $v = eval { decode_json(<F>)->{codexReview} }; exit !(JSON::PP::is_bool($v) && $v)' {{SETTINGS}} &&
+perl -e '$t = shift; $p = fork // exit 1; if (!$p) { setpgrp; exec @ARGV; exit 127 } sub stop { kill "TERM", -$p; sleep 2; kill "KILL", -$p; exit shift } $SIG{ALRM} = sub { stop(142) }; $SIG{$_} = sub { stop(143) } for qw(TERM INT HUP); alarm $t; waitpid $p, 0; exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' 900 codex exec -s read-only --ignore-user-config --ignore-rules{{MODEL}} -c 'model_reasoning_effort="high"' -C "WORKTREE" -o "$D/$N.answer.md" - 2> "$D/$N.error.txt" < "$D/$N.brief.md" > /dev/null
 ```
 It worked only if it ended with 0 and the first line of `$N.answer.md` is a verdict. Never write or edit an answer file yourself.
 

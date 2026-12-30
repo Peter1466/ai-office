@@ -11,7 +11,7 @@ import { blockerOf, isHeld, needsOf, warningsOf, OLD_AFTER } from './attention.t
 import { fixOf, isSettled, isUnreadable, prState, sameFilesOf } from './github.ts'
 import { listOthers, makeOther, OTHER, titleOf } from './others.ts'
 import { readRoster } from './roster.ts'
-import { filesOf, proofOf } from './proof.ts'
+import { filesOf, lastChangeOf, proofOf } from './proof.ts'
 import { readReview } from './review.ts'
 import { view } from './keep.ts'
 import { placeOf } from './place.ts'
@@ -376,7 +376,7 @@ function readOffice(asked, isCounting = false) {
           Object.assign(p, filesOf(tally, s.cwd))
           const team = p.lead ? teamTallies(s, file) : []
           p.proof = proofOf(tally, team)
-          if (p.lead) p.review = readReview(s.sessionId, Math.max(0, ...[tally, ...team].map(t => t.edit?.at || 0)))
+          if (p.lead) p.review = readReview(s.sessionId, Math.max(0, ...[tally, ...team].map(t => lastChangeOf(t, s.cwd))))
           p.context = tally.context.used || tally.context.compactions ? { ...tally.context } : null
         }
         p.canAskCheck = p.lead && s.tool !== 'codex' && !!record && s.status === 'idle' && /^(stale|none|failed|unknown)$/.test(p.proof?.state || '') && !hasAskedCheck(p)
