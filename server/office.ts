@@ -43,7 +43,7 @@ const LOG_SIZE = 40
 // A background command left running this long no longer keeps its lead at a desk
 const SHELL_HOLDS = 24 * 60 * 60_000
 // A turn that is over, running, or waiting for the person; any other word is not known
-const STATUS = /^(busy|idle|shell)$|wait|input|permission/i
+const STATUS = /^(busy|idle|shell|paused)$|wait|input|permission/i
 const readStatus = (word, now) => now?.asks || /wait|input|permission/i.test(word) ? 'waiting' : word === 'busy' ? (now ? 'working' : 'thinking') : now && !STATUS.test(word) ? 'working' : 'idle'
 // Questions that hold a chat come first, then replies, then offers, then the old ones
 const rankOf = n => n.isOld ? 3 : !n.canDismiss ? 0 : n.isOffer ? 2 : 1
@@ -96,8 +96,17 @@ function codexChats() {
     })
   } catch (error) { warnCodex(error); return [] }
 }
+// Paseo closes a chat after an hour without work. One that stopped before it was done is still open to the person
+function pausedChats(records, live) {
+  const running = new Set(live.map(s => s.sessionId)), now = Date.now()
+  return [...records].filter(([id, r]) => r.provider === 'claude' && r.lastStatus === 'closed' && r.lastError && !r.internal && !running.has(id) && now - Date.parse(r.updatedAt) < READY_KEPT)
+    .map(([sessionId, r]) => ({ sessionId, cwd: r.cwd || '', name: r.title || '', startedAt: Date.parse(r.createdAt) || 0, status: 'paused' }))
+}
 // Both tools' open chats, oldest first; a Codex one is busy while its log has an unfinished turn
-const liveSessions = (records = new Map()) => [...claudeSessions(), ...codexChats()].map(s => ({ ...s, title: records.get(s.sessionId)?.title || '' })).sort((a, b) => (a.startedAt || 0) - (b.startedAt || 0))
+const liveSessions = (records = new Map()) => {
+  const live = [...claudeSessions(), ...codexChats()]
+  return [...live, ...pausedChats(records, live)].map(s => ({ ...s, title: records.get(s.sessionId)?.title || '' })).sort((a, b) => (a.startedAt || 0) - (b.startedAt || 0))
+}
 // Every open chat, and whether its log can be read, for Check setup
 export const listChats = () => liveSessions(paseoRecords())
 export function checkChat(s) {
@@ -310,7 +319,7 @@ function jobNeeds(live, asking, now, hideAnswers) {
     const chats = live.filter(s => isJobOf(job, s.sessionId)), since = dismissedAt({ id: needId })
     // A dismissed job hides only what its chat had answered by then
     if (since) { for (const s of chats) hideAnswers(s.sessionId, since); return [] }
-    if (chats.some(s => asking.has(s.sessionId) || !/^(idle|shell)$/.test(s.status))) return []
+    if (chats.some(s => asking.has(s.sessionId) || !/^(idle|shell|paused)$/.test(s.status))) return []
     for (const s of chats) hideAnswers(s.sessionId, Infinity)
     return [{
       id: needId, person: key, agentId: '', who: 'Background job', session: nick(job.name), kind: 'background',
@@ -402,7 +411,7 @@ function readOffice(asked, isCounting = false, agentId = '') {
       const room = { session: s, record, name: nick(s.name, s.title), people: mine }
       const place = record ? null : placeOf(s)
       const requests = readRequests(s, record, mine, roster.fresh)
-      const asked = unanswered(needsOf({ ...room, now, requests, readAt: roster.fresh?.at })).map(n => ({ ...n, place, resume: resumeOf(n, mine[0].t.resetsAt, now) }))
+      const asked = unanswered(needsOf({ ...room, now, requests, readAt: roster.fresh?.at })).map(n => ({ ...n, place, resume: resumeOf(n, s, record, mine[0].t.resetsAt, now) }))
       // An old reply raises no sign and keeps nobody at a desk
       const fresh = asked.filter(n => !n.isOld)
       for (const p of mine) {

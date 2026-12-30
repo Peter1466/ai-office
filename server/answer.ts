@@ -47,6 +47,7 @@ export function rememberAsked(key) {
   pruneOld(asked, Date.now()).set(key, Date.now())
   saveKept('asked', asked)
 }
+export function forgetAsked(key) { asked.delete(key); saveKept('asked', asked) }
 
 export async function findLiveAgent(paseo, id) {
   const agent = paseo.agents.ref(id)

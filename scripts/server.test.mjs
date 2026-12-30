@@ -4968,7 +4968,7 @@ test('nothing is sent to a stopped chat that cannot take it, and the answer says
   configure(BASE)
   const s = makeStopped(), need = stopOf(s.id)
   const cases = [[{ status: 'running' }, 'busy'], [{ status: 'initializing' }, 'busy'], [{ status: 'error', pendingPermissions: [permission()] }, 'asking'],
-    [{ status: 'error', queue: [{ id: 'mine' }] }, 'queued'], [{ status: 'closed' }, 'refused'], [{ status: 'error', archivedAt: ago(1) }, 'refused']]
+    [{ status: 'error', queue: [{ id: 'mine' }] }, 'queued'], [{ status: 'unheard-of' }, 'refused'], [{ status: 'error', archivedAt: ago(1) }, 'refused']]
   for (const [snapshot, status] of cases) {
     const { paseo, sent } = fakePaseo(snapshot)
     assert.deepEqual([(await resume({ needId: need.id }, paseo)).status, sent.length], [status, 0], status)
@@ -4980,17 +4980,38 @@ test('nothing is sent to a stopped chat that cannot take it, and the answer says
   assert.equal(stopOf(s.id).resume.state, 'ready')
   assert.equal((await resume({ needId: need.id }, fakePaseo({ status: 'error' }).paseo)).status, 'sent')
 })
-test('a message Paseo keeps in its queue is not called sent', async t => {
+test('a message Paseo keeps in its queue is taken back, and not called sent', async t => {
   configure(BASE)
-  const s = makeStopped(), { paseo } = fakePaseo({ status: 'error' }), ref = paseo.agents.ref, items = []
-  paseo.agents.ref = id => ({ ...ref(id), send: async (_, { messageId }) => { items.push({ id: messageId, held: true }) }, queue: { list: async () => ({ held: true, items }) } })
-  t.mock.timers.enable({ apis: ['setTimeout'] })
-  let answer
-  const asking = resume({ needId: stopOf(s.id).id }, paseo).then(r => { answer = r })
-  while (!answer) { t.mock.timers.tick(250); await new Promise(setImmediate) }
-  await asking
-  assert.equal(answer.status, 'unsure')
-  assert.equal(stopOf(s.id).resume.state, 'sent')
+  for (const [isLeft, status, state] of [[false, 'failed', 'ready'], [true, 'unsure', 'sent']]) {
+    const s = makeStopped(), { paseo } = fakePaseo({ status: 'error' }), ref = paseo.agents.ref, items = [], back = []
+    const queue = { list: async () => ({ held: true, items }), withdraw: async id => { back.push(id); return { withdrawn: !isLeft } } }
+    paseo.agents.ref = id => ({ ...ref(id), send: async (_, { messageId }) => { items.push({ id: messageId, held: true }) }, queue })
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    let answer
+    const asking = resume({ needId: stopOf(s.id).id }, paseo).then(r => { answer = r })
+    while (!answer) { t.mock.timers.tick(250); await new Promise(setImmediate) }
+    await asking; t.mock.timers.reset()
+    assert.deepEqual([answer.status, stopOf(s.id).resume.state, back], [status, state, [items[0].id]])
+  }
+})
+test('a stopped chat that Paseo closed for being idle stays, and can be told to go on', async () => {
+  configure(BASE)
+  const close = (extra, rows = [failed('server_error', undefined, 3)]) => {
+    const s = makeSession([asked('Start'), ...rows])
+    inPaseo(s, { provider: 'claude', lastStatus: 'closed', lastError: 'x', title: 'demo', cwd: '/tmp/demo', createdAt: ago(90), ...extra })
+    return { ...s, end: () => fs.rmSync(path.join(process.env.CLAUDE_CONFIG_DIR, 'sessions', s.id + '.json')) }
+  }
+  // Still running although Paseo closed it: it is open in a terminal, and nothing may join it there
+  const s = close(), { paseo, sent } = fakePaseo({ status: 'closed' })
+  assert.equal(stopOf(s.id).resume.state, 'terminal')
+  assert.deepEqual([(await resume({ needId: stopOf(s.id).id }, paseo)).status, sent.length], ['refused', 0])
+  s.end()
+  assert.deepEqual([stopOf(s.id).resume.state, officeState(s.id).people[0].doubt, officeState(s.id).people[0].canAskCheck], ['ready', '', false])
+  assert.deepEqual([(await resume({ needId: stopOf(s.id).id }, paseo)).status, sent.length], ['sent', 1])
+  for (const [why, extra] of Object.entries({ finished: { lastError: undefined }, archived: { archivedAt: ago(1) }, internal: { internal: true }, 'long ago': { updatedAt: ago(8 * 24 * 60) }, hidden: { title: 'private chat' } })) {
+    const other = close(extra); other.end()
+    assert.equal(stopOf(other.id), undefined, why)
+  }
 })
 test('a chat outside Paseo offers no Continue', async () => {
   configure(BASE)
@@ -5007,12 +5028,12 @@ test('before a usage limit resets the row says when, and nothing is sent', async
   assert.equal(stopOf(makeStopped('rate_limit', 'You have hit your limit').id).resume.state, 'ready', 'not said')
 })
 test('the reset time is read in the words Claude uses, and only when it is sure', () => {
-  const at = new Date(2026, 0, 30, 14, 10).getTime(), here = Intl.DateTimeFormat().resolvedOptions().timeZone
+  const at = new Date(2026, 0, 30, 14, 5).getTime(), here = Intl.DateTimeFormat().resolvedOptions().timeZone
   const read = text => readReset(`You've hit your limit · resets ${text}`, at), on = (...date) => new Date(2026, ...date).getTime()
   assert.equal(read('3pm'), on(0, 30, 15))
   assert.equal(read(`3:45pm (${here})`), on(0, 30, 15, 45))
   assert.equal(read('12am'), on(0, 31, 0))
-  assert.equal(read('2pm'), on(0, 31, 14), 'past today')
+  assert.equal(read('2pm'), 0, 'it has just reset'); assert.equal(read('1pm'), on(0, 31, 13), 'past today')
   assert.equal(read('Feb 2, 9am'), on(1, 2, 9)); assert.equal(read('Feb 2 at 9:30am'), on(1, 2, 9, 30))
   assert.equal(read('3pm (Mars/Olympus)'), 0); assert.equal(read('Jun 2, 9am'), 0, 'no limit is that long'); assert.equal(read('soon'), 0)
 })

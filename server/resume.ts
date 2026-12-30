@@ -1,7 +1,7 @@
 // @ts-nocheck
 // Tells a chat that stopped on an error or a usage limit to go on: one fixed sentence, on a click, once for each stop.
 import { createHash } from 'node:crypto'
-import { deliver, findLiveAgent, hasAsked, lookUntil, rememberAsked, sendOnce } from './answer.ts'
+import { deliver, findLiveAgent, forgetAsked, hasAsked, lookUntil, rememberAsked, sendOnce } from './answer.ts'
 import { codexAnswers } from './attention.ts'
 import { officeState } from './office.ts'
 
@@ -9,10 +9,12 @@ const GO_ON = 'Continue where you stopped.'
 const keyOf = need => `resume:${need.id}`
 
 // What a stopped chat offers: the button, or why there is none
-export function resumeOf(need, resetsAt, now) {
+export function resumeOf(need, { status }, record, resetsAt, now) {
   if (need.kind !== 'stopped') return null
   const at = resetsAt > now ? resetsAt : 0
-  const state = !need.agentId ? 'terminal' : need.tool === 'codex' && !codexAnswers.isOn ? 'codex' : hasAsked(keyOf(need)) ? 'sent' : at ? 'early' : 'ready'
+  // Closed in Paseo and still running means it was opened somewhere else, where a second one must not join it
+  const isElsewhere = !need.agentId || (record?.lastStatus === 'closed' && status !== 'paused')
+  const state = isElsewhere ? 'terminal' : need.tool === 'codex' && !codexAnswers.isOn ? 'codex' : hasAsked(keyOf(need)) ? 'sent' : at ? 'early' : 'ready'
   return { state, at }
 }
 
@@ -21,9 +23,13 @@ const REFUSALS = { sent: 'again', early: 'early' }
 async function findHindrance(agent) {
   if (/^(running|initializing)$/.test(agent.status)) return 'busy'
   if (agent.pendingPermissions?.length) return 'asking'
-  // Paseo calls a turn that failed "error", and one that was cut short "idle"
-  if (!/^(idle|error)$/.test(agent.status)) return 'refused'
+  // Paseo calls a turn that failed "error" and one that was cut short "idle"; one it closed meanwhile it opens again
+  if (!/^(idle|error|closed)$/.test(agent.status)) return 'refused'
   return (await agent.queue.list()).items.length ? 'queued' : ''
+}
+
+async function isTakenBack(agent, messageId) {
+  try { return (await agent.queue.withdraw(messageId)).withdrawn === true } catch { return false }
 }
 
 export function resume({ needId }, paseo) {
@@ -40,6 +46,10 @@ export function resume({ needId }, paseo) {
     const messageId = `ai-office-${createHash('sha256').update(keyOf(need)).digest('hex').slice(0, 32)}`
     if (await deliver(() => agent.send(GO_ON, { activeTurnBehavior: 'queue', messageId })) !== 'sent') return 'unsure'
     // Paseo answers once the message is in its queue; only one that left the queue has reached the chat
-    return await lookUntil(async () => !(await agent.queue.list()).items.some(m => m.id === messageId)) ? 'sent' : 'unsure'
+    if (await lookUntil(async () => !(await agent.queue.list()).items.some(m => m.id === messageId))) return 'sent'
+    // Left there it would go out with the next thing the person writes; taken back it never arrived, so it can be tried again
+    if (!await isTakenBack(agent, messageId)) return 'unsure'
+    forgetAsked(keyOf(need))
+    return 'failed'
   })
 }

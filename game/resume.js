@@ -2,7 +2,7 @@
 import { $, set, office, SAID, send, sendOnce, statusOf, isTaken, watched, hasModifier, stripControls } from './state.js'
 import { el, press, isSettling } from './inbox.js'
 
-const WHY = { early: 'Continue it after that.', sent: 'Already asked to continue. Open the chat if nothing happens.', codex: "Codex chats can't be continued from here yet. Open the chat.", terminal: 'Continue it in its terminal.' }
+const WHY = { early: 'Continue it after that, or open the chat to go on sooner.', sent: 'Already asked to continue. Open the chat if nothing happens.', codex: "Codex chats can't be continued from here yet. Open the chat.", terminal: 'Continue it in its terminal.' }
 const RESULTS = { ...SAID, gone: 'It already went on', busy: 'It is working again', asking: 'It waits for your OK. Open the chat', queued: 'A message is already waiting in the chat', refused: 'Open the chat to continue it', unsure: 'It may have arrived. Open the chat', again: WHY.sent, early: 'The usage limit has not reset yet' }
 const keyFor = id => 'resume:' + id
 const sendResume = id => sendOnce(keyFor(id), { resume: id })
