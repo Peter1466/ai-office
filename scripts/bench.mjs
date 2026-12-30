@@ -89,7 +89,7 @@ const projects = () => {
   return data
 }
 // What the page asks of the panel; that it is seen or focused is news, not a request
-const recordRequests = () => run(`window.__sent = []; addEventListener('message', e => { if (!['people', 'marker', 'isSeen', 'isFocused', 'worktrees', 'command', 'read'].some(k => k in e.data)) __sent.push(JSON.stringify(e.data)) })`)
+const recordRequests = () => run(`window.__sent = []; addEventListener('message', e => { if (!['people', 'marker', 'isSeen', 'isFocused', 'worktrees', 'command', 'read', 'card'].some(k => k in e.data)) __sent.push(JSON.stringify(e.data)) })`)
 // Messages arrive in the order posted, so once a marker is back everything before it has been handled
 const delivered = (first = '') => run(`new Promise(ok => { ${first}; addEventListener('message', function done(e) { if (e.data?.marker) { removeEventListener('message', done); window.__painted().then(ok) } }); postMessage({ marker: true }, '*') })`)
 const post = data => delivered(`postMessage(${JSON.stringify(data)}, '*')`), feed = (count, isEmpty) => post(office(count, isEmpty))
@@ -110,7 +110,7 @@ async function checkClient(check) {
     'react/jsx-runtime': 'export const jsx = (type, props) => ({ type, props }), jsxs = jsx, Fragment = "Fragment"',
     'react-native': 'export const View = "View", Text = "Text", Platform = { OS: "ios" }',
     '@tanstack/react-query': 'export const useQuery = options => globalThis.__app.query(options)',
-    '@getpaseo/plugin/client': 'export const useRpc = contract => async input => globalThis.__app.call(contract.name, input), useWorkspaceLayout = (_, select) => select(globalThis.__app.layout || { tabs: [], focusedTabId: null }), openExternalUrl = async url => { globalThis.__app.opened?.push(url) }',
+    '@getpaseo/plugin/client': 'export const useRpc = contract => async input => globalThis.__app.call(contract.name, input), usePaseo = () => globalThis.__app.paseo, useComposers = ({ agentId }) => globalThis.__app.composers[agentId] || [], useWorkspaceLayout = (_, select) => select(globalThis.__app.layout || { tabs: [], focusedTabId: null }), openExternalUrl = async url => { globalThis.__app.opened?.push(url) }',
     '@getpaseo/plugin/client/ui': 'export const ComposerPill = "ComposerPill", HtmlFrame = "HtmlFrame", SidebarRow = "SidebarRow"',
   }
   const standIn = { name: 'app', setup: b => { b.onResolve({ filter: /^(react|react\/jsx-runtime|react-native|@tanstack\/react-query|@getpaseo\/plugin\/client(\/ui)?)$/ }, a => ({ path: a.path, namespace: 'app' })); b.onLoad({ filter: /.*/, namespace: 'app' }, a => ({ contents: stubs[a.path] })) } }
@@ -155,7 +155,7 @@ async function checkClient(check) {
   app.layout.focusedTabId = 't3'; check('and the focus on the office itself changes nothing', await reads(full.addAgentPanel) === asRemembered('agent-1')); app.layout = undefined
   // The page only asks; these are the checks the panel makes before anything is sent
   const url = 'https://github.com/demo/demo/pull/103', reading = office(12); Object.assign(reading.prs[2], { fix: 'checks' }); app.reading = reading
-  const posted = [], find = node => node?.type === 'HtmlFrame' ? node.props : node?.props && find(node.props.children)
+  const posted = [], find = node => Array.isArray(node) ? node.map(find).find(Boolean) : node?.type === 'HtmlFrame' ? node.props : node?.props && find(node.props.children)
   let node = { type: full.addAgentPanel.Component, props }; while (typeof node.type === 'function') node = node.type(node.props)
   const frame = find(node); frame.props = null; if (frame.ref) frame.ref.current = { postMessage: m => posted.push(m) }
   const ask = async message => { posted.length = 0; calls.length = 0; frame.onMessage(message); await new Promise(r => setImmediate(r)); return JSON.stringify([calls, posted.map(m => m.answered)]) }
@@ -216,6 +216,7 @@ async function checkClient(check) {
   app.call = (name, input) => (calls.push([name, input]), Promise.reject(new Error('no git')))
   check('a failed reading says why', (await say({ readWorktrees: false })).includes('{"worktrees":{"error":"no git"}}'))
   app.call = (name, input) => (calls.push([name, input]), { status: 'sent' })
+  await checkTuner(check, { app, full, props, reading, posted })
   check('switching the view alone keeps nothing', await ask({ session: 'all' }) === JSON.stringify([[], []]))
   reading.choices = { canChange: true, on: { notify: false } }
   check('a switch is passed on, with its name and state only', await ask({ choose: { name: 'notify', isOn: true, more: 1 } }) === JSON.stringify([[['office.choose', { name: 'notify', isOn: true }]], [answer('choice:notify', 'sent')]]))
@@ -319,6 +320,97 @@ async function checkRecall(check) {
 }
 
 // What a whole chat used, and what a chat that rested long reads again: on the card, the row and nowhere louder
+// The lists Paseo gives, made up; "old" is a model it folds away
+const MODELS = [
+  { id: 'big', label: 'Big 5', thinkingOptions: [{ id: 'low', label: 'Low' }, { id: 'xhigh', label: 'XHigh' }] },
+  { id: 'small', label: 'Small 5', aliases: ['tiny'], thinkingOptions: [{ id: 'low', label: 'Low' }, { id: 'mid_way' }] },
+  { id: 'plain', label: 'Plain 1', legacy: true }, { id: 'hidden', label: 'Hidden', isSelectable: false },
+]
+// What the panel tells the page about the open card, and what it lets through to the chat
+async function checkTuner(check, { app, full, props, reading, posted }) {
+  const was = { ...app }, told = [], agent = { provider: 'claude', model: 'big', thinking: 'xhigh' }, asked = []
+  let settle = async () => {}
+  const composer = { agent, setModel: id => (told.push(['model', id]), settle(id)), setThinking: id => (told.push(['effort', id]), settle(id)) }
+  Object.assign(app, { card: '', listed: MODELS, composers: { 'agent-1': [composer] }, paseo: { providers: { listModels: async provider => (asked.push(provider), { models: MODELS }) } } })
+  app.query = options => String(options.queryKey[0]) === 'office-models' ? { data: options.enabled ? (app.models = options, app.listed) : undefined } : { data: reading, error: app.error, isFetchedAfterMount: false, refetch: () => {} }
+  const lead = reading.people[0], before = { lead: lead.lead, agentId: lead.agentId }; Object.assign(lead, { lead: true, agentId: 'agent-1' })
+  const walk = node => Array.isArray(node) ? node.forEach(walk) : typeof node?.type === 'function' ? walk(node.type(node.props)) : node?.props && (node.type === 'HtmlFrame' && (app.frame = node.props), walk(node.props.children))
+  const mount = card => {
+    const effects = []; posted.length = 0
+    Object.assign(app, { state: v => [v === '' ? card : typeof v === 'function' ? v() : v, now => { if (v === '') app.card = now }], effect: run => effects.push(run) })
+    walk({ type: full.addAgentPanel.Component, props }); app.frame.ref.current = { postMessage: m => posted.push(m) }
+    for (const run of effects) run()
+    return posted.find(m => m.tuning)?.tuning
+  }
+  const wait = () => new Promise(r => setImmediate(r)), tune = async (person, kind, id) => { posted.length = 0; told.length = 0; app.frame.onMessage({ tune: { person, kind, id } }); await wait(); return JSON.stringify([told, posted.map(m => m.tuned)]) }
+  const result = (kind, status, reason = '') => ({ person: lead.id, kind, status, reason })
+  const { offer } = mount(lead.id) || {}
+  check('the panel offers what Paseo lists, in its names', JSON.stringify(offer) === JSON.stringify({ model: 'big', models: [{ id: 'big', label: 'Big 5', isOld: false }, { id: 'small', label: 'Small 5', isOld: false }, { id: 'plain', label: 'Plain 1', isOld: true }], effort: 'xhigh', efforts: [{ id: 'low', label: 'Low' }, { id: 'xhigh', label: 'Extra high' }], isUnfit: false }))
+  await app.models.queryFn(); check("the list is asked for that chat's provider", asked.join() === 'claude' && app.models.queryKey.join() === 'office-models,claude')
+  check('a listed model is set on that chat, and then said to be', await tune(lead.id, 'model', 'small') === JSON.stringify([[['model', 'small']], [result('model', 'done')]]))
+  check('and so is an effort', await tune(lead.id, 'effort', 'low') === JSON.stringify([[['effort', 'low']], [result('effort', 'done')]]))
+  check('nothing outside the list is', await tune(lead.id, 'model', 'hidden') === JSON.stringify([[], [result('model', 'refused')]]) && await tune(lead.id, 'effort', 'mid_way') === JSON.stringify([[], [result('effort', 'refused')]]))
+  check('nor another kind of setting, or half a wish', await tune(lead.id, 'mode', 'low') === '[[],[]]' && await tune(lead.id, 'model') === '[[],[]]')
+  const lost = (person, kind = 'model') => JSON.stringify([[], [{ person, kind, status: 'failed' }]])
+  check('nor for somebody whose card is not open', await tune('p1', 'model', 'small') === lost('p1'))
+  settle = async () => { throw new Error('No\u202e access\n' + 'x'.repeat(300)) }
+  const [, [refusal]] = JSON.parse(await tune(lead.id, 'model', 'small')); check("a refusal passes on the provider's words, short and on one line", refusal.status === 'failed' && refusal.reason.startsWith('No access xx') && refusal.reason.length === 200)
+  // The first of two quick clicks ends last, and fails
+  const ends = {}; settle = id => new Promise((ok, no) => { ends[id] = { ok, no } }); posted.length = 0; told.length = 0
+  for (const id of ['small', 'plain']) app.frame.onMessage({ tune: { person: lead.id, kind: 'model', id } })
+  ends.plain.ok(); await wait(); ends.small.no(new Error('late')); await wait()
+  check('of two quick clicks only the last is reported', told.length === 2 && JSON.stringify(posted.map(m => m.tuned)) === JSON.stringify([result('model', 'done')]))
+  settle = async () => {}
+  app.error = new Error('gone'); mount(lead.id); check('nothing is set on a reading that failed', await tune(lead.id, 'model', 'small') === lost(lead.id)); app.error = undefined
+  agent.thinking = 'xhigh'; agent.model = 'tiny'; const kept = mount(lead.id).offer
+  check('an effort the model does not offer is kept in sight and marked, and an alias is its model', kept.model === 'small' && kept.isUnfit && kept.efforts.map(e => e.label).join() === 'Low,Mid way,Extra high')
+  agent.model = 'gone-1'; const stray = mount(lead.id).offer; check('a model no longer listed is still shown, without efforts', stray.models[0].id === 'gone-1' && stray.model === 'gone-1' && !stray.efforts.length)
+  agent.model = 'big'; app.listed = []; check('an empty list offers nothing', mount(lead.id).offer === null); app.listed = undefined; check('nor does a failed one', mount(lead.id).offer === null); app.listed = MODELS
+  check('no card, no question', !mount('') && !app.composers.none)
+  lead.lead = false; check("a helper is offered nothing, though it carries its lead's chat", !mount(lead.id) && await tune(lead.id, 'model', 'small') === lost(lead.id)); lead.lead = true
+  lead.agentId = ''; check('nor is a chat outside Paseo', !mount(lead.id) && await tune(lead.id, 'model', 'small') === lost(lead.id))
+  app.frame.onMessage({ card: 'p3' }); check('the page says whose card is open', app.card === 'p3'); app.frame.onMessage({ card: 4 }); check('and only by name', app.card === 'p3')
+  Object.assign(lead, before); for (const key of Object.keys(app)) if (!(key in was)) delete app[key]
+  Object.assign(app, was)
+}
+// The model and effort on the card
+async function checkTuning(check) {
+  const text = sel => run(`document.querySelector('#card ${sel}').textContent`), isOff = (sel, key = 'hidden') => run(`document.querySelector('#card ${sel}').${key}`), box = '.tuning', model = '[data-kind=model]', effort = '[data-kind=effort]'
+  const shot = async name => (await sleep(300), fs.writeFileSync(path.join(out, name + '.png'), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64')))
+  const size = (width, height) => send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: false })
+  const chat = (patch = {}) => { const d = office(12); Object.assign(d.people[0], { lead: true, agentId: 'agent-1', role: 'Team lead', model: 'claude-big-5', status: 'idle', context: null, cold: null, ...patch }); return d }
+  const offer = { model: 'big', models: [{ id: 'big', label: 'Big 5' }, { id: 'small', label: 'Small 5' }, { id: 'old', label: 'Old 4', isOld: true }], effort: 'low', efforts: [{ id: 'low', label: 'Low' }, { id: 'xhigh', label: 'Extra high' }], isUnfit: false }
+  const tell = async (patch = {}, person = 'p0') => { await post({ tuning: { person, offer: patch && { ...offer, ...patch } } }); await run('__step(5)') }, end = async more => { await post({ tuned: { person: 'p0', kind: 'model', status: 'done', reason: '', ...more } }); await run('__step(5)') }
+  const pick = (sel, id) => run(`{ const s = document.querySelector('#card ${sel}'); s.value = ${JSON.stringify(id)}; s.dispatchEvent(new Event('change')) }`), value = sel => run(`document.querySelector('#card ${sel}').value`)
+  const start = async () => { await open('#virtual'); await run('__step(2)'); await run(`window.__asked = []; addEventListener('message', e => { if ('card' in e.data || 'tune' in e.data) __asked.push(JSON.stringify(e.data)) })`) }
+  const asked = async () => { await delivered(); return run(`__asked.splice(0).join(' ')`) }
+  const openCard = async () => { await run(`{ const t = document.querySelector('#tabs [data-tab=team]'); if (t.getAttribute('aria-selected') !== 'true') t.click(); __step(10) }`); await run(`document.querySelector('#list [data-id=p0]').click(); __step(10)`) }
+  await size(1400, 900); await start(); await post(chat()); await run('__step(10)'); await openCard()
+  check('the panel is told whose card is open, once', await asked() === '{"card":"p0"}'); await post(chat()); await run('__step(5)'); check('and not with every reading', await asked() === '')
+  check('without a list the model is text and there is no control', await isOff(box) && (await text('.role')).includes('big-5'))
+  await tell({}, 'p1'); check('a list for somebody else changes nothing', await isOff(box))
+  await tell(); check('with one, both controls show what is set', !await isOff(box) && await value(model) === 'big' && await value(effort) === 'low' && !(await text('.role')).includes('big-5'))
+  check('they are named, and older models are apart', await run(`[...document.querySelectorAll('#card .tuning label')].map(l => l.firstChild.textContent.trim()).join() + '|' + [...document.querySelectorAll('#card .tuning optgroup')].map(g => g.label + ':' + g.textContent).join()`) === 'Model,Effort|Older models:Old 4')
+  await run(`window.__option = document.querySelector('#card ${model} option')`); await post(chat()); await tell(); check('a redraw leaves the list alone', await run(`__option.isConnected`))
+  await pick(model, 'small'); check('a pick asks the panel for that chat only', await asked() === '{"tune":{"person":"p0","kind":"model","id":"small"}}')
+  check('until it is answered the card says Changing, and the effort waits', await text('.said') === 'Changing…' && await isOff(effort, 'disabled') && await value(model) === 'small')
+  await post(chat()); await run('__step(5)'); check('and a reading does not put the old one back', await value(model) === 'small')
+  await tell({ model: 'old' }); await end(); check('then it shows what Paseo set, not what was picked', await value(model) === 'old' && await text('.said') === 'Model is now Old 4.' && !await isOff(effort, 'disabled'))
+  await tell(); await pick(effort, 'xhigh'); await end({ kind: 'effort', status: 'failed', reason: 'No <b>access</b>' }); check("a refusal keeps the old one and gives the provider's words as text", await value(effort) === 'low' && await text('.said') === 'Not changed: No <b>access</b>' && await run(`!document.querySelector('#card .said b')`))
+  await pick(effort, 'xhigh'); await end({ kind: 'effort', status: 'refused' }); check('without words it says to try again', await text('.said') === 'Could not change it. Try again')
+  await post(chat({ status: 'working' })); await tell({ effort: 'xhigh' }); await pick(effort, 'xhigh'); await end({ kind: 'effort' }); check('in the middle of a turn it says so', await text('.said') === 'Effort is now Extra high. A turn that is running may finish on the old one.')
+  await tell({ effort: 'off', efforts: [...offer.efforts, { id: 'off', label: 'Off' }], isUnfit: true }); check('an effort the model lacks is said', await text('.unfit') === "Big 5 doesn't offer Off. Pick another effort.")
+  await tell({ efforts: [] }); check('a model without efforts has no effort control', await run(`document.querySelector('#card ${effort}').parentElement.hidden`) && !await isOff(box))
+  await tell()
+  const cost = async patch => { await post(chat(patch)); await run('__step(5)'); return await isOff('#tuning-cost') ? '' : text('#tuning-cost') }
+  check('a large chat says what a change can cost', await cost({ context: { used: 320000, compactions: 0 } }) === 'Changing the model or effort can make the next message read about 320k tokens again.'); await shot('tuning-wide')
+  await size(400, 800); await run('__step(10)'); await shot('tuning-narrow'); check('it fits a narrow panel', await run(`[...document.querySelectorAll('#card .tuning *')].filter(e => e.offsetWidth).every(e => { const a = e.getBoundingClientRect(), b = document.querySelector('#card').getBoundingClientRect(); return a.left >= b.left && a.right <= b.right })`)); await size(1400, 900)
+  check('a small one says nothing', await cost({ context: { used: 149000, compactions: 0 } }) === '' && await cost() === '')
+  check('nor does a cold one, which has its own line', await cost({ context: { used: 320000, compactions: 0 }, cold: { since: 1, tokens: 320000 } }) === '')
+  await asked(); await run(`document.querySelector('#card .close').click(); __step(5)`); check('closing the card says so', await asked() === '{"card":""}')
+  await post(chat({ agentId: '' })); await openCard(); check('another card starts without the lists of the last', await isOff(box))
+  await tell(); await post({ error: 'lost' }); await run('__step(5)'); check('an office out of date changes nothing', await isOff(model, 'disabled') && await isOff(effort, 'disabled'))
+}
 async function checkSpend(check) {
   const text = sel => run(`document.querySelector(${JSON.stringify(sel)})?.textContent || ''`), isHidden = sel => run(`document.querySelector(${JSON.stringify(sel)}).hidden`), click = sel => run(`document.querySelector(${JSON.stringify(sel)}).click(); __step(10)`)
   const shot = async name => (await sleep(300), fs.writeFileSync(path.join(out, name + '.png'), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64')))
@@ -1529,7 +1621,7 @@ if (mode === 'smoke') {
   await open('#virtual'); await run('__step(2)'); await feed(12); await run('__n.draws = 0; __step(90)'); check('reduced motion draws, but seldom', await run('__n.draws') > 0)
 } else if (mode === 'panel') {
   const check = (label, ok) => { console.log((ok ? 'ok    ' : 'FAIL  ') + label); if (!ok) errors.push(label) }
-  if (process.env.ONLY) for (const one of process.env.ONLY.split(',')) await { client: checkClient, decide: checkDecide, stopped: checkStopped, away: checkAway, blind: checkBlind, reader: checkReader, progress: checkProgress, choices: checkChoices, recall: checkRecall, spend: checkSpend, list: checkList, review: checkReview, proof: checkProofReasons, resume: checkResume }[one](check)
+  if (process.env.ONLY) for (const one of process.env.ONLY.split(',')) await { client: checkClient, decide: checkDecide, stopped: checkStopped, away: checkAway, blind: checkBlind, reader: checkReader, progress: checkProgress, choices: checkChoices, recall: checkRecall, spend: checkSpend, list: checkList, review: checkReview, proof: checkProofReasons, resume: checkResume, tuning: checkTuning }[one](check)
   else {
   checkIcon(check); await checkClient(check)
   const press = async key => { await send('Input.dispatchKeyEvent', { type: 'keyDown', key }); await run('__step(3)'); await send('Input.dispatchKeyEvent', { type: 'keyUp', key }) }
@@ -1545,7 +1637,7 @@ if (mode === 'smoke') {
   await click('#items .item:nth-child(1) .go'); check('a need with no chat shows the desk instead', (await sent()) === '' && !(await run(`document.querySelector('#card').hidden`)) && await run(`document.querySelector('#card .chat').hidden`))
   await press('Escape'); check('Esc closes the card first', await run(`document.querySelector('#card').hidden`) && await on() === 'needs')
   await press('Escape'); check('Esc then closes the panel', await on() === 'closed')
-  await checkWork(check); await checkProgress(check); await checkChoices(check); await checkRecall(check); await checkSpend(check); await checkFold(check, { click, sent, press }); await open('#virtual'); await run('__step(2)'); await recordRequests(); await feed(12); await run('__step(300)'); await press('Escape')
+  await checkWork(check); await checkProgress(check); await checkChoices(check); await checkRecall(check); await checkSpend(check); await checkTuning(check); await checkFold(check, { click, sent, press }); await open('#virtual'); await run('__step(2)'); await recordRequests(); await feed(12); await run('__step(300)'); await press('Escape')
   await press('p'); check('P opens pull requests', await on() === 'prs')
   await click('#items button.item'); check('a pull request asks for its GitHub page', (await sent()) === '{"url":"https://github.com/demo/demo/pull/102"}')
   await press('t'); check('T opens the team', await on() === 'team' && await run(`document.querySelectorAll('#list > button').length`) === 12)
