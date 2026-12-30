@@ -108,8 +108,8 @@ function viewPr(url, done) {
 function keepPr(view, pr) {
   view.isStale = !pr
   if (!pr) return
-  view.readAt = Date.now()
   if (isMergeUnsettled(pr) && view.pr?.isConflicting) return
+  view.readAt = Date.now()
   if (JSON.stringify(pr) !== JSON.stringify(view.pr)) { view.pr = pr; save() }
 }
 // Asks GitHub now about one already listed, for a click; nothing when it could not be read

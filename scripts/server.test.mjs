@@ -2517,8 +2517,11 @@ test('a look in the background forgets a conflict only when GitHub says it is go
     const real = Date.now
     t.mock.method(Date, 'now', () => real() + ahead)
     const later = async mergeable => { change(1, { ...GREEN, title: mergeable, mergeable }); ahead += 3_600_000; pulls(); await sleep(400); return pulls()[0].fix }
+    const { readAt } = pulls()[0]
     assert.equal(await later('UNKNOWN'), 'conflicts')
+    assert.equal(pulls()[0].readAt, readAt, 'a reading that was not kept does not count as one')
     assert.equal(await later('MERGEABLE'), null)
+    assert.ok(pulls()[0].readAt > readAt)
   })
 })
 
