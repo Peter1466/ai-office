@@ -7,19 +7,31 @@ const box = $('#reader'), text = $('#reader .text'), LINE = 48
 // The answer asked for, and what to give the focus back to
 let shown = null, opener = null
 const isShown = (person, id) => shown?.person === person && shown.id === id
-// The latest word on somebody: at a desk, gone home, or only on a Ready row because their chat is out of view
-const findLatest = person => { const { people, home = [], ready = [] } = office.data; return people.find(p => p.id === person) || home.find(h => h.id === person) || ready.find(r => r.person === person) }
+// The last long answer of somebody's chat, as long as the office shows that chat
+const findLatest = person => office.data.answers?.find(a => a.person === person)
 
 // The button on a row of the panel
 export function readButton({ person, who, agentId, answer }) {
   const b = press('peruse', 'Read', () => openReader({ person, name: who, agentId, answer }, b)); b.disabled = office.isStale; b.dataset.role = 'read'; return b
 }
 export function openReader({ person, name, agentId, answer: { id, at } }, from) {
-  shown = { person, id, at, agentId }; opener = { button: from, row: from.closest('[data-id]')?.dataset.id }
+  opened.add(id); offerLast(); shown = { person, id, at, agentId }; opener = { button: from, row: from.closest('[data-id]')?.dataset.id }
   set(box.querySelector('h2'), name); say('Getting the answer…')
   box.hidden = false; document.body.classList.add('reading'); drawReader(); $('#reader .close').focus({ preventScroll: true })
   if (office.isDemo) takeRead({ person, id, status: 'ready', at, ...showcaseAnswer })
   else send({ readAnswer: { person, id } })
+}
+// Asked for with the pill over a chat
+export function openAnswer({ person, id }) {
+  const found = findLatest(person); if (found?.answer.id === id) openReader(found, $('#last'))
+}
+// A new long answer in view is offered at the top until it was opened, for an hour at most
+const opened = new Set(), HOUR = 3600000
+export function offerLast() {
+  const { answers = [], selected, now } = office.data, b = $('#last')
+  const found = answers.find(({ person, answer }) => (selected === 'all' || person === selected) && now - answer.at < HOUR && !opened.has(answer.id))
+  b.hidden = !found; if (!found) return
+  set(b, `Read the answer from ${found.name}`); b.disabled = office.isStale; b.onclick = () => openReader(found, b)
 }
 export function closeReader() {
   if (!shown) return
@@ -30,7 +42,7 @@ export function closeReader() {
 // The rows may have been drawn again meanwhile, or the row may be gone
 function giveFocusBack() {
   const row = opener.row && `#items [data-id="${CSS.escape(opener.row)}"]`
-  const ways = [opener.button, ...row ? [$(row + ' [data-role=read]'), $(row)] : [], $('#card .close'), $('#fold')]
+  const ways = [opener.button, ...row ? [$(row + ' [data-role=read]'), $(row)] : [], $('#card .close'), $('#fold'), $('#switch')]
   for (const way of ways) { way?.focus({ preventScroll: true }); if (way && document.activeElement === way) return }
 }
 const say = words => text.replaceChildren(el('p', 'says', words))
@@ -42,17 +54,19 @@ export function takeRead({ person, id, status, at, isCut, intro, sections }) {
   if (shown.isEmpty) { drawReader(); return say(status === 'gone' ? 'The chat has moved on, so this answer is no longer here.' : 'Could not get this answer. Close this and try again.') }
   shown.at = at
   const lead = el('div', 'intro'), parts = sections.map(drawSection); lead.append(...intro.flatMap(drawBlock))
-  text.replaceChildren(...[intro.length > 0 && lead, sections.length > 1 && drawAll(), ...parts, isCut && drawCut()].filter(Boolean))
-  if (parts.length) fold(parts[0], true)
+  text.replaceChildren(...[intro.length > 0 && lead, sections.filter(s => s.blocks.length).length > 1 && drawAll(), ...parts, isCut && drawCut()].filter(Boolean))
+  // A title with nothing of its own under it, as at the very top, only leads to the next
+  const first = listParts()[0]; if (first) fold(first, true)
   text.scrollTop = 0; reachWide(); drawReader()
 }
 const REST = 'Open the chat for the rest'
 const drawCut = () => canChat(shown.agentId) ? press('go cut', REST, () => openChat(shown.agentId)) : el('p', 'cut', REST)
 
 const headOf = part => part.querySelector('button'), isOpen = part => headOf(part).getAttribute('aria-expanded') === 'true'
-const listParts = () => [...text.querySelectorAll('section')]
+const listParts = () => [...text.querySelectorAll('section:has(h3 > button)')]
 function fold(part, isOn) { headOf(part).setAttribute('aria-expanded', isOn); part.lastChild.hidden = !isOn }
 function drawSection({ title, blocks }, i) {
+  if (!blocks.length) { const part = el('section'), head = el('h3', 'bare', title); head.dir = 'auto'; part.append(head); return part }
   const part = el('section'), head = el('h3'), body = el('div'), b = press('', title, () => { fold(part, !isOpen(part)); sayAll(); reachWide() })
   b.dir = 'auto'; body.id = 'part-' + i; b.setAttribute('aria-controls', body.id); head.append(b); body.append(...blocks.flatMap(drawBlock)); part.append(head, body); fold(part, false)
   return part
@@ -123,9 +137,8 @@ export function drawReader() {
   const latest = findLatest(shown.person), chat = $('#reader .chat'), time = $('#reader time')
   if (time.dataset.since !== String(shown.at)) time.dataset.since = shown.at
   fillAge(time, office.data.now)
-  chat.hidden = !canChat(shown.agentId)
-  // Somebody no longer listed says nothing about their chat
-  const isMoved = !shown.isEmpty && !!latest && latest.answer?.id !== shown.id, line = $('#reader .moved'); if (line.hidden === isMoved) line.hidden = !isMoved
+  chat.hidden = !latest || !canChat(shown.agentId)
+  const isMoved = !shown.isEmpty && !!latest && latest.answer.id !== shown.id, line = $('#reader .moved'); if (line.hidden === isMoved) line.hidden = !isMoved
 }
 const SCROLL = { arrowdown: () => LINE, arrowup: () => -LINE, pagedown: () => page(), pageup: () => -page(), home: () => -text.scrollHeight, end: () => text.scrollHeight }
 const page = () => text.clientHeight - LINE
@@ -139,5 +152,6 @@ export function takeReaderKey(e, k) {
   return k !== 'v'
 }
 $('#reader .close').onclick = closeReader
+$('#reader .moved button').onclick = () => { const latest = findLatest(shown.person); if (latest) openReader(latest, opener.button) }
 $('#reader .chat').onclick = () => openChat(shown.agentId)
 addEventListener('resize', () => shown && reachWide())

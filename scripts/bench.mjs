@@ -106,7 +106,7 @@ function checkIcon(check) {
 // The Paseo side runs in Node against stand-ins for the app, so what it registers and sends can be read back
 async function checkClient(check) {
   const stubs = {
-    react: 'export const useState = v => globalThis.__app.state(v), useRef = v => ({ current: v }), useEffect = run => globalThis.__app.effect(run)',
+    react: 'export const useState = v => globalThis.__app.state(v), useRef = v => ({ current: v }), useEffect = run => globalThis.__app.effect(run), useSyncExternalStore = (_, read) => read()',
     'react/jsx-runtime': 'export const jsx = (type, props) => ({ type, props }), jsxs = jsx, Fragment = "Fragment"',
     'react-native': 'export const View = "View", Text = "Text", Platform = { OS: "ios" }',
     '@tanstack/react-query': 'export const useQuery = options => globalThis.__app.query(options)',
@@ -117,8 +117,8 @@ async function checkClient(check) {
   const file = path.join(out, 'client.mjs')
   await build({ entryPoints: [path.join(root, 'index.client.tsx')], bundle: true, format: 'esm', platform: 'node', jsx: 'automatic', outfile: file, plugins: [standIn], nodePaths: [path.join(here, 'node_modules')] })
   const contribute = (await import(file + '?' + Date.now())).default
-  const calls = [], queries = [], app = globalThis.__app = { reading: { needs: 3 }, state: v => [typeof v === 'function' ? v() : v, () => {}], effect: () => {}, call: (name, input) => (calls.push([name, input]), { status: 'sent' }), query: options => (queries.push(options), { data: app.reading, error: app.error, refetch: () => {} }) }
-  const register = names => { const seen = {}; contribute(Object.fromEntries(names.map(n => [n, item => { seen[n] = item }]))); return seen }
+  const calls = [], queries = [], opens = [], app = globalThis.__app = { reading: { needs: 3 }, state: v => [typeof v === 'function' ? v() : v, () => {}], effect: () => {}, call: (name, input) => (calls.push([name, input]), { status: 'sent' }), query: options => (queries.push(options), { data: app.reading, error: app.error, refetch: () => {} }) }
+  const register = names => { const seen = {}; contribute({ ...Object.fromEntries(names.map(n => [n, item => { seen[item.id === 'read' ? 'readPill' : n] = item }])), workspaceLayout: () => ({ open: (...to) => opens.push(to) }) }); return seen }
   const every = ['addAgentPanel', 'addComposerPillItem', 'addScreen', 'addSidebarHeaderItem', 'addCommandCenterItem'], full = register(every)
   check('a screen, a sidebar row and a command are added', every.every(n => full[n]) && full.addCommandCenterItem.context === 'global' && full.addCommandCenterItem.title === 'Open AI Office')
   const bare = register(every.slice(0, 2))
@@ -126,12 +126,16 @@ async function checkClient(check) {
   let opened; full.addCommandCenterItem?.onSelect({ openScreen: to => { opened = to.screenId } })
   check('the command opens the screen', !!opened && opened === full.addScreen?.id)
   const props = { theme: { colors: {} }, host: { id: 'h' }, layout: {}, currentScreen: null, openScreen: () => {}, agentId: 'agent-1', workspaceId: 'w', params: { agentId: 'agent-1' } }
-  const render = item => { let node = { type: item?.Component, props }; while (typeof node.type === 'function') node = node.type(node.props); return node.props || {} }
+  const render = item => { let node = { type: item?.Component, props }; while (typeof node?.type === 'function') node = node.type(node.props); return node?.props || {} }
   queries.length = 0
   const row = render(full.addSidebarHeaderItem), pill = render(full.addComposerPillItem)
   check('the sidebar row and the pill say how many need you', row.trailing?.props.children === 3 && pill.label === 'Office · 3 need you')
   check('and share one query, every 10 s', queries.length === 2 && queries.every(q => q.refetchInterval === 10000 && String(q.queryKey) === String(queries[0].queryKey)))
   app.reading = { needs: 0 }; check('nothing trails the row at zero', !!full.addSidebarHeaderItem && !render(full.addSidebarHeaderItem).trailing)
+  check('no Read over a chat without a long answer', !render(full.readPill).label)
+  app.reading = { needs: 0, answers: [{ agentId: 'agent-2', person: 'p2', id: 'long' }] }; check('nor for the answer of another chat', !render(full.readPill).label)
+  app.reading.answers[0].agentId = 'agent-1'; const readPill = render(full.readPill); readPill.onPress?.()
+  check('one with a long answer has Read, which opens the office beside it', readPill.label === 'Read' && JSON.stringify(opens) === '[[{"panelId":"office","params":{"agentId":"agent-1"}},{"placement":{"type":"beside"}}]]')
   // Before the first answer there is nothing to say; a count that fails is never shown as nothing
   const unread = "The office can't be read", both = () => [render(full.addSidebarHeaderItem), render(full.addComposerPillItem)]
   app.reading = undefined; const [early, earlyPill] = both()
@@ -170,8 +174,12 @@ async function checkClient(check) {
     for (const run of effects) run()
     Object.assign(app, plain); return posted.filter(m => m.people).length
   }
-  check('a cached reading of an earlier panel is not passed on', mounted(false) === 0)
+  const asked = () => JSON.stringify(posted.filter(m => m.openAnswer)), wish = '[{"openAnswer":{"person":"p2","id":"long"}}]'
+  check('a cached reading of an earlier panel is not passed on', mounted(false) === 0 && asked() === '[]')
   check('and a fresh one is', mounted(true) === 1)
+  check('what the pill asked for waits until a reading has it', asked() === '[]')
+  reading.answers = [{ person: 'p2', name: 'Demo', agentId: 'agent-1', answer: { id: 'long', at: 1 } }]; mounted(true); const first = asked(); mounted(true)
+  check('and then reaches the page once', first === wish && asked() === '[]')
   check('a chosen view is kept', await ask({ remember: { session: 's' } }) === JSON.stringify([[['office.remember', { session: 's' }]], []]))
   check('and so is the list switch', await ask({ remember: { isList: true } }) === JSON.stringify([[['office.remember', { isList: true }]], []]))
   check('and so is a minimized panel', await ask({ remember: { isFolded: true } }) === JSON.stringify([[['office.remember', { isFolded: true }]], []]))
@@ -208,13 +216,14 @@ async function checkClient(check) {
   check('switching the view alone keeps nothing', await ask({ session: 'all' }) === JSON.stringify([[], []]))
   check('the alerts switch is passed on', await ask({ alerts: true }) === JSON.stringify([[['office.set_alerts', { isOn: true }]], [answer('alerts', 'sent')]]))
   // An answer to read: only one the latest reading lists for that person, and its text comes back as it is
-  reading.people[0].answer = { id: 'long', at: 1 }; const page = { status: 'ready', at: 1, isCut: false, intro: [], sections: [] }, none = { at: 0, isCut: false, intro: [], sections: [] }
+  const listed = person => ({ person, name: 'Demo', agentId: '', answer: { id: 'long', at: 1 } })
+  reading.answers = [listed('p0')]; const page = { status: 'ready', at: 1, isCut: false, intro: [], sections: [] }, none = { at: 0, isCut: false, intro: [], sections: [] }
   app.call = (name, input) => (calls.push([name, input]), page)
   const wanted = async readAnswer => { await ask({ readAnswer }); return JSON.stringify([calls, posted]) }, asked = [['office.read_answer', { person: 'p0', id: 'long' }]]
   const back = (person, id, status, rest = none) => ({ read: { ...rest, status, person, id } })
   check('a listed answer is read, and only its two ids go on', await wanted({ person: 'p0', id: 'long', more: 1 }) === JSON.stringify([asked, [{ read: { ...none, at: 1, status: 'ready', person: 'p0', id: 'long' } }]]))
   for (const [person, id] of [['p0', 'older'], ['p1', 'long'], ['zz', 'long']]) check(`the answer ${id} of ${person} is not`, await wanted({ person, id }) === JSON.stringify([[], [back(person, id, 'gone')]]))
-  Object.assign(reading, { home: [{ id: 'h1', agentId: '', answer: { id: 'long', at: 1 } }], ready: [{ ...done, person: 'far', answer: { id: 'long', at: 1 } }] })
+  reading.answers.push(listed('h1'), listed('far'))
   for (const person of ['h1', 'far']) check(`one of ${person === 'h1' ? 'somebody at home' : 'a Ready row out of view'} is read too`, JSON.parse(await wanted({ person, id: 'long' }))[0].length === 1 && await wanted({ person, id: 'other' }) === JSON.stringify([[], [back(person, 'other', 'gone')]]))
   check('nor one without both ids', await wanted({ person: 'p0' }) === '[[],[]]' && await wanted({ person: 0, id: 'long' }) === '[[],[]]')
   app.call = (name, input) => (calls.push([name, input]), Promise.reject(new Error('lost'))); check('a failed one says only that', await wanted({ person: 'p0', id: 'long' }) === JSON.stringify([asked, [back('p0', 'long', 'failed')]]))
@@ -679,8 +688,9 @@ async function checkReader(check) {
   const KEYS = { ' ': ['Space', 32, ' '], Enter: ['Enter', 13, '\r'], ArrowDown: ['ArrowDown', 40], ArrowUp: ['ArrowUp', 38], ArrowLeft: ['ArrowLeft', 37], Escape: ['Escape', 27] }
   const press = async key => { const [code, windowsVirtualKeyCode, text] = KEYS[key] || [key]; await send('Input.dispatchKeyEvent', { type: 'keyDown', key, code, windowsVirtualKeyCode, text }); await run('__step(3)'); await send('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode }) }
   const at = office(12).now - 6 * 60000, row = '#items [data-id="s:0"]', heads = '#reader h3 button'
+  const listed = (person = 'p0', id = 'long', name = 'Demo') => ({ person, name, agentId: 'agent-0', answer: { id, at } })
   const reading = (patch = {}) => {
-    const d = office(12); d.people[0].answer = { id: 'long', at }
+    const d = office(12); d.people[0].answer = { id: 'long', at }; d.answers = [listed()]
     d.ready = [0, 8].map(i => ({ id: 's:' + i, person: 'p' + i, agentId: 'agent-' + i, who: 'Worker ' + i, session: 'Demo', text: 'Here is how it works.', at, tool: 'claude', provider: '', isOld: false, place: null, answer: i ? null : { id: 'long', at } }))
     return { ...d, ...patch }
   }
@@ -717,6 +727,19 @@ async function checkReader(check) {
   await run(`document.querySelector('#reader .close').focus()`); await press('Escape')
   check('Escape closes it and gives the focus back to the row drawn again', !(await isReading()) && await focused() === 's:0 read' && await run(`document.querySelector('#body').scrollTop`) === scrolled && await run(`getComputedStyle(document.querySelector('#side')).visibility`) === 'visible')
 
+  // At the top of the office, and asked for with the pill over a chat
+  await start(); check('a new long answer is offered at the top', await text('#last') === 'Read the answer from Demo'); await shot('reader-offer')
+  await click('#last'); check('and opens from there', (await sent()) === '{"readAnswer":{"person":"p0","id":"long"}}' && await isReading()); await give(); await press('Escape')
+  await post(reading()); check('then it is no longer offered, and the focus stays in the page', !(await has('#last')) && await run('document.activeElement !== document.body'))
+  await post(reading({ answers: [listed('p0', 'older')].map(a => ({ ...a, answer: { ...a.answer, at: at - 3600000 } })) })); check('nor one from an hour ago', !(await has('#last')))
+  await post(reading({ answers: [listed('p1', 'second')] })); check('but the next one is', await has('#last'))
+  await start(); await post({ openAnswer: { person: 'p0', id: 'gone' } }); check('the pill opens only an answer that is there', !(await isReading()))
+  await run(`document.querySelector('#switch').click(); __step(5)`); await sent(); await post({ openAnswer: { person: 'p0', id: 'long' } }); check('and does so in the list view too', await isReading() && (await sent()).includes('{"readAnswer":{"person":"p0","id":"long"}}'))
+  await press('Escape'); await run(`document.querySelector('#switch').click(); __step(5)`)
+  // Nothing under the first title
+  await start(); await openRow({ intro: [], sections: [{ title: 'All of it', blocks: [] }, ...showcaseAnswer.sections] }); check('a title with nothing under it is only a title, and the next section is open', await listOpen() === '1000' && await text('#reader h3.bare') === 'All of it')
+  await start()
+
   // From the card, and with the panel minimized
   await click('#fold'); await sent(); await run(`document.querySelector('#list [data-id=p0]').click(); __step(120)`); check('the card offers Read too', await has('#card .peruse'))
   await run(`document.querySelector('#card').scrollTop = 40; document.querySelector('#card .peruse').focus({ preventScroll: true })`); const rolled = await run(`document.querySelector('#card').scrollTop`); await click('#card .peruse'); await give(); check('and it opens over the card', await isReading() && (await sent()).startsWith('{"readAnswer"'))
@@ -725,9 +748,9 @@ async function checkReader(check) {
   await run(`document.querySelector('#list [data-id=p1]').click(); __step(5)`); check('somebody without a long answer has no Read', !(await has('#card .peruse')))
 
   // What can be wrong with it
-  const newer = reading(); newer.people[0].answer = null; newer.ready = []
+  const newer = reading({ answers: [listed('p0', 'newer')] }); newer.people[0].answer = newer.answers[0].answer; newer.ready = []
   await start(); await openRow(); const before = await text('#reader .text'); await post(newer); await run('__step(3)')
-  check('a newer message leaves the text and says so', await has('#reader .moved') && await text('#reader .moved') === 'The chat has moved on' && await text('#reader .text') === before)
+  check('a newer answer leaves the text and says so', await has('#reader .moved') && await text('#reader .moved') === 'There is a newer answer. Read it' && await text('#reader .text') === before)
   await shot('reader-moved'); await press('Escape'); check('with its row gone the focus still lands in the panel', await run(`!!document.activeElement.closest('#side')`))
   for (const [status, words] of [['gone', 'The chat has moved on, so this answer is no longer here.'], ['failed', 'Could not get this answer. Close this and try again.']]) {
     await start(); await openRow({ status, intro: [], sections: [] }); await post(newer); check(`${status} is one plain line`, await text('#reader .text') === words && !(await has('#reader .moved'))); await shot('reader-' + status)
@@ -739,8 +762,9 @@ async function checkReader(check) {
   await give({ intro: [{ kind: 'list', isOrdered: true, start: 4, items: [[{ text: 'Go on', style: 'plain' }]] }], sections: [] }); check('a list that goes on keeps its number', await run(`document.querySelector('#reader ol').start`) === 4); await shot('reader-goes-on')
   // Somebody out of view is only on a Ready row, and somebody at home on a card
   const out1 = reading(); out1.people.shift(); await start(out1); await openRow(); check('a row reads by its own answer, also for a chat out of view', await text('#reader h2') === 'Worker 0' && await listOpen() === '1000' && !(await has('#reader .moved')))
-  out1.ready[0].answer = { id: 'newer', at }; await post(out1); check('and says when that chat has moved on', await has('#reader .moved'))
-  const home = reading(); home.home = [{ id: 'gone', name: 'Lead at home', task: 'Explain the cart', agentId: 'agent-home', at, last: 'Explained it', place: null, answer: { id: 'long', at } }]
+  out1.answers = [listed('p0', 'newer')]; await post(out1); await sent(); await click('#reader .moved button'); check('and leads to its newer answer', (await sent()) === '{"readAnswer":{"person":"p0","id":"newer"}}' && !(await has('#reader .moved')))
+  out1.answers = []; await post(out1); check('a chat no longer shown cannot be opened from it', !(await has('#reader .chat')) && await isReading())
+  const home = reading(); home.answers.push({ ...listed('gone'), agentId: 'agent-home' }); home.home = [{ id: 'gone', name: 'Lead at home', task: 'Explain the cart', agentId: 'agent-home', at, last: 'Explained it', place: null, answer: { id: 'long', at } }]
   await start(home); await run(`document.querySelector('#list [data-id=gone]').click(); __step(5)`); check('the team row of somebody at home leads to a card with Read', (await sent()) === '' && await has('#card .peruse') && await has('#card .chat'))
   await click('#card .peruse'); check('which reads their answer', (await sent()) === '{"readAnswer":{"person":"gone","id":"long"}}' && await text('#reader h2') === 'Lead at home'); await click('#reader .close')
   // Line breaks, and steps joined by arrows

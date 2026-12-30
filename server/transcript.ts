@@ -46,6 +46,9 @@ function findContext(fd, end) {
   }
 }
 
+// Shorter answers are read where they are
+export const WORTH_READING = 600
+
 export class Transcript {
   constructor(file) {
     this.file = file; this.reset()
@@ -61,6 +64,8 @@ export class Transcript {
     this.said = null; this.ask = null; this.isEnded = false; this.lastAt = 0
     // The last finished answer, which only the person's next message ends
     this.final = null
+    // The last finished one worth opening in the reader; it stays until a newer long one, also while the person writes
+    this.long = null
     // Why the last turn did not finish: "error" or "limit", and since when
     this.stopped = ''; this.stoppedAt = 0
     // The last thing done since the person wrote, which is what a turn without a written answer leaves
@@ -172,7 +177,7 @@ export class Transcript {
           this.note({ kind: 'say', text: clip(mask(plainWords(b.text)), 400), at })
           if (!isOwn) continue
           this.said = { text: b.text, at }; this.isEnded = row.message.stop_reason === 'end_turn'
-          if (this.isEnded) this.final = this.said
+          if (this.isEnded) { this.final = this.said; if (b.text.trim().length >= WORTH_READING) this.long = this.said }
         }
       }
       if (row.isApiErrorMessage || CUT_OFF.has(row.message.stop_reason)) this.stop(readFailure(row), at)

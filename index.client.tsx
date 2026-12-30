@@ -3,6 +3,7 @@ import { ComposerPill, SidebarRow } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import { Text } from "react-native";
 import { OfficePanel, OfficeScreen } from "./client/panel";
+import { setWanted } from "./client/reading";
 import { countRpc } from "./shared/office";
 
 const needsLabel = (needs: number) => `${needs} ${needs > 1 ? "need" : "needs"} you`;
@@ -14,7 +15,7 @@ function useNeeds() {
   const readCount = useRpc(countRpc);
   const { data, error } = useQuery({ queryKey: ["office-count"], queryFn: () => readCount({}), refetchInterval: 10000, retry: false });
   // No answer yet is not a failure, and a failure is never shown as nothing
-  return { needs: data?.needs ?? 0, isUnread: !!error };
+  return { needs: data?.needs ?? 0, answers: data?.answers ?? [], isUnread: !!error };
 }
 
 function OfficeRow({ theme, currentScreen, openScreen }: PluginSidebarItemProps) {
@@ -47,6 +48,23 @@ export default function contribute(client: PluginClientContext) {
     );
   }
 
+  // Only over a chat with a long answer, right where it was asked for
+  function ReadPill({ workspaceId, agentId }: PluginComposerPillItemProps) {
+    const found = useNeeds().answers.find((a) => a.agentId === agentId);
+    if (!found) return null;
+    return (
+      <ComposerPill
+        icon="BookOpen"
+        label="Read"
+        title="Read the last long answer in the office"
+        onPress={() => {
+          setWanted({ person: found.person, id: found.id });
+          client.workspaceLayout(workspaceId).open({ panelId: "office", params: { agentId } }, { placement: { type: "beside" } });
+        }}
+      />
+    );
+  }
+
   client.addAgentPanel({
     id: "office",
     title: "AI Office",
@@ -55,6 +73,7 @@ export default function contribute(client: PluginClientContext) {
     Component: OfficePanel,
   });
   client.addComposerPillItem({ id: "office", title: "AI Office", Component: OfficePill });
+  client.addComposerPillItem({ id: "read", title: "Read the last long answer", Component: ReadPill });
   // An app without screens keeps the panel and the pill
   if (typeof client.addScreen === "function") {
     client.addScreen({ id: "office", title: "AI Office", Component: OfficeScreen });

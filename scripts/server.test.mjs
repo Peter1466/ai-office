@@ -4584,9 +4584,9 @@ test('a secret named in Markdown is hidden, in the answer and in every short tex
     plain: ['password: Zq9xVb', 'API key: Zq9xVb', 'passphrase = Zq9xVb'],
     bold: ['**password**: Zq9xVb', '**password:** Zq9xVb', '__Password__: Zq9xVb', '**`password`**: Zq9xVb', '**API key**: `Zq9xVb`', '<b>password</b>: Zq9xVb', '**DB_SECRET**: Zq9xVb', '**Authorization:** Zq9xVb'],
     code: ['`password`: Zq9xVb', '`password`: `two Zq9xVb`', 'password:\n```\nZq9xVb\n```', '**Password:**\n\n```sh\nZq9xVb\n```'],
-    row: ['| password | Zq9xVb |', '| **DB password** | `Zq9xVb` |', '| prod | `API_KEY` | Zq9xVb |', '> | password | Zq9xVb |', '| Name | Value |\n|---|---|\n| [password](https://x.dev) | Zq9xVb |', '| password | a Zq9xVb|Zq9xVb |', '| Authorization | Bearer Zq9xVb |', '| Password | Zq9xVb |\n|---|---|\n| User | bob |', '| password (prod) | Zq9xVb |'],
+    row: ['| password | Zq9xVb |', '| **DB password** | `Zq9xVb` |', '| prod | `API_KEY` | Zq9xVb |', '> | password | Zq9xVb |', '| Name | Value |\n|---|---|\n| [password](https://x.dev) | Zq9xVb |', '| password | a Zq9xVb|Zq9xVb |', '| Authorization | Bearer Zq9xVb |', '| Password | Zq9xVb |\n|---|---|\n| User | bob |', '| password (prod) | Zq9xVb |', '| 🔑 Password | Zq9xVb |', '| Password / token | Zq9xVb |', `| password | ${'Zq9xVb'.repeat(40)} |`, '| password | [yes](https://x.dev/Zq9xVb) |', '| password | !Zq9 |'],
     column: ['| User | Password |\n|---|---|\n| bob | Zq9xVb |\n| eve | Zq9xVb |', '| `Token` | Where |\n|---|---|\n| Zq9xVb | prod |', 'user | password\n--- | ---\nbob | Zq9xVb', '| user | password |\n|---|---|\nbob | Zq9xVb', '+-----+-----+\n| user | password |\n+-----+-----+\n| bob | Zq9xVb |\n+-----+-----+', '| user | pass |\n|---|---|\n| bob | Zq9xVb |'],
-    lines: ['password:\n  Zq9xVb', 'password: |\n  Zq9xVb\n\n  Zq9xVb', 'private_key: >-\n  one Zq9xVb\n  two Zq9xVb', '- password:\n  - Zq9xVb', '### API key\n\nZq9xVb', '**Access token**\n```\nZq9xVb\n```'],
+    lines: ['password:\n  Zq9xVb', 'password: |\n  Zq9xVb\n\n  Zq9xVb', 'private_key: >-\n  one Zq9xVb\n  two Zq9xVb', '- password:\n  - Zq9xVb', '**Password:**\n> Zq9xVb', 'Password:\n> Zq9xVb', '> **Password:**\n> Zq9xVb', '> password:\n> > - Zq9xVb', '## Password\n\n- Zq9xVb', 'Password (prod): Zq9xVb', 'Passwords: Zq9xVb', '### API key\n\nZq9xVb', '**Access token**\n```\nZq9xVb\n```'],
   }
   for (const [kind, texts] of Object.entries(named)) for (const text of texts) {
     assert.doesNotMatch(mask(text), /Zq9/, `${kind}: ${text}`)
@@ -4594,7 +4594,7 @@ test('a secret named in Markdown is hidden, in the answer and in every short tex
     assert.doesNotMatch(JSON.stringify(layOut(text)), /Zq9/, `${kind}, laid out: ${text}`)
     assert.equal(mask(mask(text)), mask(text), text)
   }
-  const plain = ['| Suite | Pass | Fail |\n|---|---|---|\n| server | 262 | 0 |', '| User | Password |\n|---|---|', 'cat a.txt | grep password | sort', '| Tokens | 1200 |', 'token:\n## Next', 'password:\n\n| a | b |\n|---|---|\n| c | d |', '### Reset password\n\nOpen the login page.', '| compass | north |']
+  const plain = ['| Suite | Pass | Fail |\n|---|---|---|\n| server | 262 | 0 |', '| User | Password |\n|---|---|', 'cat a.txt | grep password | sort', '| Tokens | 1200 |', 'tokens: 1200', '| Check | Pass |\n|---|---|\n| lint | yes |', '| password | string | yes |', '| API key | ✅ | **No** |', 'token:\n## Next', 'password:\n\n| a | b |\n|---|---|\n| c | d |', '### Reset password\n\nOpen the login page.', '| compass | north |']
   for (const text of plain) assert.equal(mask(text), text)
   for (const word of ['|', '| password ', 'password: ', 'password\n', '**password** ', 'password: |\n ', '-|', '## token\n', 'password ', '**', '`']) assertLinear(40_000, n => mask(word.repeat(n / word.length)), word)
 })
@@ -4609,7 +4609,7 @@ test('no secret of a table or bold name reaches the page in the activity, a need
   for (const one of [s, ask, plan]) assert.doesNotMatch(JSON.stringify(officeState(one.id)), /Zq9/)
 })
 
-test('a long finished answer can be read until you write again, dismissed or not', async () => {
+test('a long finished answer can be read until a newer long one, dismissed or not, also while you write', async () => {
   configure(BASE)
   const s = makeSession([asked('Start'), said(LONG, { ago: 5 })]), [ready] = await untilRead(s)
   assert.deepEqual(answerOf(s), { id: ready.id, at: ready.at })
@@ -4622,10 +4622,12 @@ test('a long finished answer can be read until you write again, dismissed or not
   s.add(notification())
   assert.equal(openAnswer(s.id, ready.id).status, 'ready', 'a notification is not you')
   s.add(asked('And now?', { ago: 1 }))
-  assert.equal(answerOf(s), null)
-  assert.deepEqual(openAnswer(s.id, ready.id), { status: 'gone', at: 0, isCut: false, intro: [], sections: [] })
+  assert.equal(openAnswer(s.id, ready.id).status, 'ready', 'you wrote again')
+  s.add(said('Done.', { ago: 1 }))
+  assert.equal(answerOf(s).id, ready.id, 'a short one does not take its place')
+  assert.deepEqual(officeRpc.output.parse(officeState('all')).answers.find(a => a.person === s.id)?.answer, answerOf(s))
   s.add(said(`${LONG} Again.`, { ago: 0 }))
-  assert.equal(openAnswer(s.id, ready.id).status, 'gone', 'a newer answer took its place')
+  assert.deepEqual(openAnswer(s.id, ready.id), { status: 'gone', at: 0, isCut: false, intro: [], sections: [] }, 'a newer answer took its place')
   assert.equal(openAnswer(s.id, answerOf(s).id).status, 'ready')
 })
 
@@ -4635,7 +4637,6 @@ test('a short, unfinished or stopped answer is not offered, and a question at th
   unended.message.stop_reason = null; cut.message.stop_reason = 'max_tokens'
   const none = {
     short: [said('a'.repeat(599))], unfinished: [unended], stopped: [cut], 'gone on': [unended, called('ra1', 'Read', { file_path: '/tmp/demo/a' })],
-    interrupted: [said(LONG), { type: 'user', timestamp: ago(1), message: { role: 'user', content: [{ type: 'text', text: '[Request interrupted by user]' }] } }],
   }
   for (const [why, rows] of Object.entries(none)) assert.equal(answerOf(makeSession([asked('Start'), ...rows], { status: why === 'stopped' ? 'idle' : 'busy' })), null, why)
   assert.ok(answerOf(makeSession([asked('Start'), said('a'.repeat(600))])))
@@ -4678,7 +4679,7 @@ test('a long Codex answer can be read, not one of a stopped turn or a hidden cha
   configure({ ...BASE, show: ['something else'] })
   try { assert.equal(read().status, 'gone') } finally { configure(BASE) }
   done.add(event('task_started', {}, 0), ended({ type: 'UserMessage', id: 'u2', content: [{ type: 'text', text: 'Go on' }] }, 0))
-  assert.equal(read().status, 'gone')
+  assert.equal(read().status, 'ready')
 }))
 
 test('an answer is laid out as an intro and sections of text, steps, code and tables', () => {

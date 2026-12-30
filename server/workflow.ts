@@ -25,7 +25,7 @@ export const EXPLAIN = `When the user asks you to explain something, make it sho
 - Simple words and short sentences. Explain a technical term the first time, or leave it out.
 - Never drop a warning, a risk or something the user must decide to make it shorter.
 - End by offering more detail on one part, only if there is more worth saying.
-This is for explanations only. Code, plans, reviews and reports keep the form they need.`
+If the user or the project's own instructions ask for another form, follow that. This is for explanations only. Code, plans, reviews and reports keep the form they need.`
 export function addWorkflow(config) {
   const isClaude = config.provider === 'claude', { workflow: isTeam, codexReview: isReviewed, explain } = settings()
   const added = [isTeam && isClaude && readWorkflow(), isTeam && isClaude && isReviewed && fillReview(), explain && (isClaude || config.provider === 'codex') && EXPLAIN].filter(Boolean)

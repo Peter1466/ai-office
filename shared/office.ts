@@ -87,6 +87,8 @@ export const officeRpc = defineRpc({
     isFolded: z.boolean().default(false),
     // Both cover every chat shown, also those outside the view
     ready: z.array(ready).default([]),
+    // The last long answer of every chat shown, newest first
+    answers: z.array(z.object({ person: z.string(), name: z.string(), agentId: z.string(), answer: z.object({ id: z.string(), at: z.number() }) })).default([]),
     needs: z.array(need).default([]), warnings: z.array(warning).default([]),
     prs: z.array(z.object({
       number: z.number(), title: z.string(), url: z.string(),
@@ -169,7 +171,8 @@ export const dismissRpc = defineRpc({
 export const countRpc = defineRpc({
   name: "office.count",
   input: z.object({}),
-  output: z.object({ needs: z.number() }),
+  // answers: the chats in Paseo with a long answer to read, for the pill over their message box
+  output: z.object({ needs: z.number(), answers: z.array(z.object({ agentId: z.string(), person: z.string(), id: z.string() })).default([]) }),
 });
 
 // Asks the chat that opened a pull request to fix it, on the user's click; the words are fixed on the server

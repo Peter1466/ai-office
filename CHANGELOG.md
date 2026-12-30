@@ -6,7 +6,7 @@ To update: `paseo plugin update ai-office`
 
 ## 1.3.0
 
-- **Read:** a long finished answer opens as a calm page beside the office. The opening words come first, each part is folded under its heading, and steps, tables and code have room. A line like "Request → Check → Reply" is drawn as boxes. It uses no tokens and works for Claude Code and Codex, also outside Paseo.
+- **Read:** a long finished answer opens as a calm page beside the office. The opening words come first, each part is folded under its heading, and steps, tables and code have room. A line like "Request → Check → Reply" is drawn as boxes. Open it with **Read** above the message box of the chat, or at the top of the office. It stays when you write again, uses no tokens and works for Claude Code and Codex, also outside Paseo.
 - **Short, visual explanations:** turn on `explain` and new Claude and Codex chats in Paseo answer an explanation with one short sentence first, then small steps, tables and arrow lines. It is off unless you turn it on.
 - **Secrets in tables and Markdown are hidden too:** a password in a table row, or under a bold or code name, could show in the office before. Update if you use an older version.
 - **Went home, still readable:** clicking somebody in the Team tab who went home with a long answer opens their card, with **Read** and **Open chat**.

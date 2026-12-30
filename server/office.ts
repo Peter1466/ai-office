@@ -22,7 +22,7 @@ import { isAwaiting, opened, openedBy, rememberChats, tallies } from './scan.ts'
 import { canSetNotify, fingerprintShow, isShownName, isStandingTeam, nicknameOf, settings } from './settings.ts'
 import { writeSummary } from './summary.ts'
 import { newVersion } from './update.ts'
-import { follow, isLogGone, Transcript } from './transcript.ts'
+import { follow, isLogGone, Transcript, WORTH_READING } from './transcript.ts'
 import { base, clip, mask, plainWords } from './text.ts'
 
 export { describeTool } from './describe.ts'
@@ -204,12 +204,10 @@ function teamOf(s, file, isWaiting) {
   return { here, logs: crew.map(c => c.jsonl) }
 }
 
-// Shorter ones are read where they are
-const WORTH_READING = 600
-// The last finished answer when it is long, until the person writes again; dismissing its row or a need changes nothing
+// The last long answer that was finished; writing in the chat, a shorter one or dismissing its row changes nothing
 function findAnswer(p) {
-  const isOver = p.status === 'idle' && !p.t.current(), final = p.t.final || (isOver ? p.t.outcome : null)
-  return p.lead && !p.isUnreadable && final?.text.trim().length >= WORTH_READING ? { id: `${p.id}:${final.at}`, at: final.at, text: final.text } : null
+  const isOver = p.status === 'idle' && !p.t.current(), last = isOver ? p.t.outcome : null, final = last?.text.trim().length >= WORTH_READING ? last : p.t.long
+  return p.lead && !p.isUnreadable && final ? { id: `${p.id}:${final.at}`, at: final.at, text: final.text } : null
 }
 const offerAnswer = p => { const found = findAnswer(p); return found && { id: found.id, at: found.at } }
 
@@ -481,6 +479,7 @@ function readOffice(asked, isCounting = false) {
   const isOwn = n => n.person === want || n.person.startsWith(want + ':')
   const state = {
     now, selected: want, isList: !!view.get('isList'), isFolded: !!view.get('isFolded'), left: home.length, home, ready,
+    answers: everyone.filter(p => p.answer).map(p => ({ person: p.id, name: p.task, agentId: p.agentId, answer: p.answer })).sort((a, b) => b.answer.at - a.answer.at),
     // Alive but left out by the "show" setting, which must not read as ended
     isHidden: want === 'all' ? !sessions.length && !listed.length && live.length + others.length > 0
       : !chosen.length && (live.some(s => s.sessionId === want) || others.some(o => !o.isListed && OTHER + o.agent.id === want)), prs, update: isCounting ? null : newVersion(), alerts: { isOn: settings().notify, canChange: canSetNotify() },
@@ -539,7 +538,10 @@ export function readAnswer({ person, id }): { status: "ready" | "gone", at: numb
 
 export const officeState = want => readOffice(want).state
 // What the panel's badge shows, over every chat
-export const countNeeds = () => ({ needs: readOffice('all', true).state.needs.filter(n => !n.isOther && !n.isOld).length })
+export function countNeeds() {
+  const { needs, answers } = readOffice('all', true).state
+  return { needs: needs.filter(n => !n.isOther && !n.isOld).length, answers: answers.filter(a => a.agentId).map(a => ({ agentId: a.agentId, person: a.person, id: a.answer.id })) }
+}
 
 export const officeSummary = session => {
   const { state, isReading, isUnread } = readOffice(session || 'all')

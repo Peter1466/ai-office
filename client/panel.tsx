@@ -1,7 +1,8 @@
 import { openExternalUrl, type PluginAgentPanelProps, type PluginScreenProps, useRpc } from "@getpaseo/plugin/client";
 import { HtmlFrame, type HtmlFrameHandle } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { getWanted, setWanted, watchWanted } from "./reading";
 import { View } from "react-native";
 import { answerRpc, askCheckRpc, askFixRpc, decideRpc, dismissRpc, officeRpc, readAnswerRpc, rememberRpc, removeCommandRpc, setAlertsRpc, setupRpc, summaryRpc, worktreesRpc } from "../shared/office";
 import { page } from "./page";
@@ -60,6 +61,15 @@ function OfficeView({ theme, navigation }: Pick<PluginScreenProps, "theme" | "na
     else if (data && isFetchedAfterMount) frame.current?.postMessage({ ...data, canOpen: !!navigation?.openAgent });
   }, [data, error, isFetchedAfterMount, isReady, navigation]);
 
+  // Opened from the pill of a chat: the page is told which answer, once a reading lists it
+  const wanted = useSyncExternalStore(watchWanted, getWanted);
+  useEffect(() => {
+    if (!wanted || !isReady || !isSeen || !data || !isFetchedAfterMount) return;
+    if (!data.answers.some((a) => a.person === wanted.person && a.answer.id === wanted.id)) return;
+    frame.current?.postMessage({ openAnswer: wanted });
+    setWanted(null);
+  }, [wanted, data, isReady, isSeen, isFetchedAfterMount]);
+
   // The page is sandboxed and only asks; everything it asks for is checked here
   const openPr = (url: string) => {
     const isListed = !!data && [...data.prs, ...data.warnings, ...worktrees.current.map((row) => row.pr)].some((item) => item?.url === url);
@@ -88,7 +98,7 @@ function OfficeView({ theme, navigation }: Pick<PluginScreenProps, "theme" | "na
       .finally(() => sending.current.delete(key));
   };
   const openChat = (agentId: string) => {
-    const isListed = !!agentId && !!data && [...data.people, ...data.needs, ...data.home, ...data.ready, ...worktrees.current.flatMap((row) => row.chats)].some((p) => p.agentId === agentId);
+    const isListed = !!agentId && !!data && [...data.people, ...data.needs, ...data.home, ...data.ready, ...data.answers, ...worktrees.current.flatMap((row) => row.chats)].some((p) => p.agentId === agentId);
     if (!isListed || !navigation?.openAgent) return;
     navigation.openAgent({ agentId });
     // Opening a chat is looking at what it finished
@@ -170,7 +180,7 @@ function OfficeView({ theme, navigation }: Pick<PluginScreenProps, "theme" | "na
     if (typeof person !== "string" || typeof id !== "string") return;
     const empty = { at: 0, isCut: false, intro: [], sections: [] };
     const reply = (read: { status: "ready" | "gone" | "failed" }) => frame.current?.postMessage({ read: { ...empty, ...read, person, id } });
-    const isListed = !!data && ([...data.people, ...data.home].some((p) => p.id === person && p.answer?.id === id) || data.ready.some((r) => r.person === person && r.answer?.id === id));
+    const isListed = !!data?.answers.some((a) => a.person === person && a.answer.id === id);
     if (!isListed) return reply({ status: data ? "gone" : "failed" });
     const key = `read:${person}:${id}`;
     if (sending.current.has(key)) return;

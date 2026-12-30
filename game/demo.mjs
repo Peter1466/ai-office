@@ -34,7 +34,7 @@ export const office = (count, isEmpty, at = Date.parse('2026-01-15T12:00:00Z')) 
     p.fileCount = i % 5 === 4 ? 0 : i ? 3 : 24
     p.files = Array.from({ length: Math.min(p.fileCount, 20) }, (_, k) => ({ path: `/demo/shop/src/cart/${['total', 'items', 'tax', 'coupon', 'order'][k % 5]}${k > 4 ? k : ''}.js`, at: now - k * 60000, via: k % 4 === 2 ? 'shell' : 'edit' }))
   }
-  return { now, selected: 'all', left: 0, ready: [], alerts: { isOn: false, canChange: true }, home: [], prs, needs, warnings, canOpen: true, sessions: count ? [{ id: 's', name: 'Demo', project: 'demo' }] : [], people }
+  return { now, selected: 'all', left: 0, ready: [], answers: [], alerts: { isOn: false, canChange: true }, home: [], prs, needs, warnings, canOpen: true, sessions: count ? [{ id: 's', name: 'Demo', project: 'demo' }] : [], people }
 }
 // The same office with names a visitor can read
 export function showcase(at) {
@@ -82,6 +82,7 @@ export function showcase(at) {
   demo.ready = [[6, 'The docs now explain how the total is worked out.', 6 * 60000, false], [11, 'The release checks all pass.', 30 * 3600000, true]].map(([i, text, ago, isOld]) => ({ id: 'r' + i, person: 'p' + i, agentId: 'agent-' + i, who: demo.people[i].name, session: 'Demo shop', text, at: demo.now - ago, isOld, tool: demo.people[i].tool || 'claude', provider: '', place: null }))
   // One of them ends in a long explanation, for the reader
   demo.people[6].answer = demo.ready[0].answer = { id: 'long6', at: demo.ready[0].at }
+  demo.answers = [{ person: 'p6', name: 'Demo shop', agentId: 'agent-6', answer: demo.people[6].answer }]
   for (const p of demo.people) p.checkout = { branch: 'main', folder: 'shop', isLinked: false }
   demo.people[1].checkout = { branch: 'feat/cart-api', folder: 'shop-cart', isLinked: true }
   demo.people[4].checkout = { branch: 'test/checkout', folder: 'shop-tests', isLinked: true }
