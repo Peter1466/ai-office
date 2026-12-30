@@ -75,7 +75,7 @@ The office opens from a Claude or Codex chat inside Paseo. Tell the user:
 
 Paseo may first ask **Allow plugin in this app?** for AI Office. The office only shows after the user chooses **Allow**; that choice is theirs.
 
-You cannot click it for them. Ask whether they see the office, and use the table at the end of README.md if they don't.
+You cannot click it for them. Ask whether they see the office, and use the table at the end of README.md if they don't. If they see it and Claude Code or Codex chats or pull requests are missing, ask them to open **Check setup** in the office and tell you what it says.
 
 ## 7. Offer the team workflow
 
