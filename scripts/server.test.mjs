@@ -3772,6 +3772,65 @@ test('an archive is answered within five seconds, whatever hangs', needsShell, a
   }))
 })
 
+// The row Claude writes when its retries are over
+const failed = (error, text = 'API Error: invented', minutes = 1) => ({ type: 'assistant', timestamp: ago(minutes), error, isApiErrorMessage: true, message: { id: 'err-' + Math.random(), model: '<synthetic>', role: 'assistant', stop_reason: 'stop_sequence', content: [{ type: 'text', text }] } })
+const retried = () => ({ type: 'system', subtype: 'api_error', level: 'error', timestamp: ago(1), error: { status: 529 }, retryInMs: 500, retryAttempt: 1, maxRetries: 10 })
+
+test('a Claude turn that ended on an error or a limit says so, and the answer before it is not ready', async () => {
+  configure(BASE)
+  const s = makeSession([asked('Start'), said('Took the first.', { ago: 5 })]), lead = () => s.read().people[0]
+  assert.equal((await untilRead(s)).length, 1)
+  s.add(notification(), failed('server_error'))
+  await sleep(50)
+  assert.deepEqual([lead().stopped, lead().model, readReady(s)], ['error', 'claude-opus-5-6', []])
+  // A new try is not stopped, and one that went through is a new answer
+  s.add(asked('Again', { ago: 1 }), retried())
+  assert.equal(lead().stopped, '')
+  s.add(said('Took the second.', { ago: 0 }), { type: 'system', subtype: 'turn_duration', timestamp: ago(0) })
+  assert.equal(lead().stopped, '')
+  assert.equal((await untilReady(s))[0]?.text, 'Took the second.')
+  const ends = { rate_limit: 'limit', billing_error: 'limit', unknown: 'error', undefined: 'error' }
+  for (const [error, stopped] of Object.entries(ends)) assert.equal(makeSession([asked('Start'), failed(error, 'You have hit your limit')]).read().people[0].stopped, stopped, error)
+  assert.equal(makeSession([asked('Start'), failed('rate_limit', 'API Error: Request rejected (429)')]).read().people[0].stopped, 'error', 'too many at once is not the plan being used up')
+  assert.equal(makeSession([asked('Start'), failed('server_error')], { status: 'busy' }).read().people[0].stopped, '', 'still at it')
+  assert.equal(makeSession([asked('Start'), failed('server_error'), said('It went on.')]).read().people[0].stopped, '', 'another try in the same turn')
+  const mate = makeSession([asked('Start')], { status: 'busy', team: { one: { rows: [asked('Help'), failed('rate_limit', 'You have hit your limit')] } } }).read().people.find(p => !p.lead)
+  assert.equal(mate.stopped, 'limit')
+})
+
+test('a chat that stopped early stays a day, to be seen', async () => {
+  configure(BASE)
+  const s = makeSession([asked('Start'), failed('server_error', undefined, 10)]), old = makeSession([asked('Start'), said(QUESTIONLESS, { ago: 10 })])
+  await Promise.all([s, old].map(x => until(x, r => r.people[0].tokens)))
+  for (const [x, minutes] of [[s, 10], [old, 10]]) fs.utimesSync(x.file, new Date(ago(minutes)), new Date(ago(minutes)))
+  const here = () => { const { people } = officeState('all'); return [s, old].map(x => people.some(p => p.id === x.id)) }
+  assert.deepEqual(here(), [true, false])
+  fs.utimesSync(s.file, new Date(ago(25 * 60)), new Date(ago(25 * 60)))
+  assert.deepEqual(here(), [false, false])
+})
+
+test('a Codex turn that ended on an error or a limit says so, and a stopped or finished one does not', needsCodex, () => withCodex(async () => {
+  configure(BASE)
+  const answered = ended({ type: 'AgentMessage', id: 'm', phase: 'final_answer', content: [{ type: 'Text', text: 'Took the first.' }] }, 4)
+  const open = last => makeThread([...prompted('Start demo'), answered, event('task_complete', { last_agent_message: 'Took the first.' }, 4), event('task_started', {}, 3), event(last.type, last, 2)])
+  const ends = [
+    [{ type: 'task_complete', last_agent_message: null, error: { message: 'x', codex_error_info: 'usage_limit_exceeded' } }, 'limit'],
+    [{ type: 'task_complete', last_agent_message: null, error: { message: 'x', codex_error_info: 'organization_spend_limit_exceeded' } }, 'limit'],
+    [{ type: 'task_complete', last_agent_message: null, error: { message: 'usage_limit', codex_error_info: { response_too_many_failed_attempts: { http_status_code: 503 } } } }, 'error'],
+    [{ type: 'task_complete', last_agent_message: null, error: { message: 'x' } }, 'error'],
+    [{ type: 'turn_aborted', reason: 'budget_limited' }, 'limit'], [{ type: 'turn_aborted', reason: 'interrupted' }, ''], [{ type: 'task_complete', last_agent_message: 'Took it.' }, ''],
+  ].map(([last, stopped]) => [open(last), stopped])
+  const stoppedOf = (r, s) => r.people.find(p => p.id === s.id)?.stopped
+  const r = await untilCodex(r => ends.every(([s]) => r.people.some(p => p.id === s.id && p.tokens)))
+  for (const [s, stopped] of ends) assert.equal(stoppedOf(r, s), stopped)
+  for (const [s, stopped] of ends) if (stopped) assert.ok(!r.ready.some(x => x.person === s.id))
+  const [first] = ends[0]
+  first.add(event('task_started', {}, 0))
+  assert.equal(stoppedOf(codexRead(), first), '')
+  first.add(event('turn_aborted', { reason: 'interrupted' }, 0))
+  assert.equal(stoppedOf(codexRead(), first), '')
+}))
+
 test('a review reads approved only once every teammate was read, and as edited when one never can be', async () => {
   configure(BASE)
   const { opened, tallies } = await load('scan.ts')

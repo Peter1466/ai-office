@@ -127,7 +127,8 @@ function isResting(p, { want, people, flagged, tally, now }) {
   // Until its log is read, whether its last check failed is not known
   // A failed check, like a production write, is a warning and so is flagged
   if (!tally?.isRead || p.blocker || flagged.has(p.id)) return false
-  return now - p.t.mtime > STAYS_AFTER_DONE && !hasBusyMate(p.session, people)
+  // One that failed stays a day, to be seen
+  return now - p.t.mtime > (p.stopped ? OLD_AFTER : STAYS_AFTER_DONE) && !hasBusyMate(p.session, people)
 }
 
 const listLeadFields = (s, number, model) => ({
@@ -379,6 +380,8 @@ function readOffice(asked, isCounting = false) {
         p.isMaybeWaiting = p.tool === 'codex' && (!record || !requests) && !asked.some(n => n.person === p.id) && isEscalated(p)
         p.isUnreadable = p.t.isUnreadable || /^(missing|failed)$/.test(p.doubt || '')
         p.doubt ||= p.isUnreadable ? 'format' : ''
+        // While a lead is still at it, the next try may go through
+        p.stopped = p.t.current() || (p.lead && p.status !== 'idle') ? '' : p.t.stopped
         p.place = place
         p.checkout = isCounting ? null : checkoutOf(p, s)
         p.blocker = blockerOf(p, room, fresh, now)

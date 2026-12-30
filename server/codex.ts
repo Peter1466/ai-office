@@ -193,6 +193,12 @@ function readEscalation(text) {
   const quoted = /"?\b(?:cmd|command)"?\s*:\s*("(?:\\.|[^"\\])*")/.exec(text)?.[1]
   try { return { command: JSON.parse(quoted) } } catch { return { command: '' } }
 }
+// Why a turn failed, from the error on its last line; errors on the way are not logged, and one the person stopped has none
+function readFailure({ error, reason }) {
+  if (!error) return reason === 'budget_limited' ? 'limit' : ''
+  return /usage_limit|spend_limit|session_budget/.test(JSON.stringify(error.codex_error_info ?? '')) ? 'limit' : 'error'
+}
+const endTurn = ({ payload, timestamp }) => ({ type: 'system', subtype: 'turn_duration', timestamp, stopped: readFailure(payload) })
 const parse = text => { try { return JSON.parse(text) } catch { return {} } }
 // Waiting on a teammate and briefing one are not commands
 const STEPS = { spawn_agent: { name: 'Agent', kind: 'team', text: 'Briefing a teammate' }, wait_agent: { name: 'TaskOutput', kind: 'team', text: 'Waiting for the team' } }
@@ -213,7 +219,7 @@ export function createReader() {
       const wasUnseen = isTurnUnseen
       isTurnUnseen = false
       // Its items were not seen, so this end says nothing about the format
-      if (wasUnseen && row.payload.type !== 'task_started') return [{ type: 'system', subtype: 'turn_duration', timestamp: row.timestamp }]
+      if (wasUnseen && row.payload.type !== 'task_started') return [endTurn(row)]
     }
     if (!isTurnUnseen || !isItem) return toEvents(row)
     isTurnUnseen = false
@@ -252,7 +258,7 @@ export function createReader() {
     if (row.type !== 'event_msg') return []
     if (p.type === 'task_started') return [{ type: 'system', subtype: 'turn_start', timestamp }]
     isStrange ||= p.type === 'task_complete' && !hasItem
-    if (p.type === 'task_complete' || p.type === 'turn_aborted') return [{ type: 'system', subtype: 'turn_duration', timestamp }]
+    if (p.type === 'task_complete' || p.type === 'turn_aborted') return [endTurn(row)]
     if (p.type === 'token_count') {
       const last = p.info?.last_token_usage, total = p.info?.total_token_usage
       if (!last) return []
