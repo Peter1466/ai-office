@@ -110,7 +110,7 @@ function drawCodex(p) {
   ask.onclick = e => {
     // The second click of a double click is not a yes
     if (!isAsking) { if (e.detail < 2) codexAsked = key } else if (e.detail < 2 && sendOnce(key, { askCodex: p.id }, stamp)) codexAsked = ''
-    detail()
+    detail(); line.scrollIntoView({ block: 'nearest' })
   }
   // A held key repeats its click, and that is not a second yes
   ask.onkeydown = e => { if (e.repeat || hasModifier(e)) e.preventDefault() }
