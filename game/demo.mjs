@@ -83,6 +83,9 @@ export function showcase(at) {
   // One of them ends in a long explanation, for the reader
   demo.people[6].answer = demo.ready[0].answer = { id: 'long6', at: demo.ready[0].at }
   demo.answers = [{ person: 'p6', name: 'Demo shop', agentId: 'agent-6', answer: demo.people[6].answer }]
+  // Steps they announced: two under way with enough behind them for a guess, one waiting for you, one through
+  const minutes = (min, max) => ({ min: min * 60000, max: max * 60000 })
+  for (const [i, done, total, text, left] of [[0, 2, 5, 'Put the parts together', minutes(8, 20)], [1, 3, 4, 'Test the cart API', minutes(2, 5)], [4, 1, 3, 'Write the plan', null], [6, 4, 4, '', null]]) demo.people[i].steps = { done, total, text, left }
   for (const p of demo.people) p.checkout = { branch: 'main', folder: 'shop', isLinked: false }
   demo.people[1].checkout = { branch: 'feat/cart-api', folder: 'shop-cart', isLinked: true }
   demo.people[4].checkout = { branch: 'test/checkout', folder: 'shop-tests', isLinked: true }

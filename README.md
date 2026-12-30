@@ -21,6 +21,7 @@ Every working agent is a person with a desk. Idle ones go home after 3 minutes a
 - **PRs:** the next step for each pull request your agents opened, its size, and which others change the same files. They stay after the chat closed: open ones for 14 days, merged ones for the rest of the day.
 - **Worktrees:** the worktrees of every project with a live chat or an open Paseo workspace, up to 100, with its branch, who works in it, its pull request, and what deleting it would lose: "3 changed files, 2 commits on no remote". It says "Nothing to lose" only when it could read everything, and otherwise "Can't tell" and why. It copies the command that removes one, and never deletes anything itself.
 - **Before you archive** a workspace in Paseo, it warns about what Paseo does not name: a changed `.env` file, another worktree inside, or a rebase or merge that is not finished.
+- **Progress:** a small bar with one part for each step, over a head, on the card and in the list: "Step 3 of 5, about 8–20 min left". It comes from steps the agent announces (turn on `progress`) or from its own task list or plan. The time is a rough range from the pace of that same task, once two steps are done and none took much longer than another. Without steps there is no bar: the office never makes up a percentage.
 - **Codex review:** if you turn it on, Codex reviews what Claude built, and the lead's card says what it answered.
 - **Ask it to fix:** for failing checks or merge conflicts, one click asks the idle Claude chat in Paseo that opened the pull request.
 - **Warnings:** two agents editing the same file, also in two worktrees of one repository, a step that has hung, what looks like a write on a production database. They are hints, not a safety net: no warning does not mean nothing happened.
@@ -87,6 +88,7 @@ Without settings, every running Claude Code and Codex session shows. To change t
   "cannotMerge": ["my-company/app"],
   "workflow": true,
   "explain": true,
+  "progress": true,
   "codexReview": false,
   "decide": false,
   "notify": true
@@ -97,6 +99,7 @@ Without settings, every running Claude Code and Codex session shows. To change t
 - `nicknames`: a shorter name for a session. Without one, a chat has the name you gave it in Paseo. `show` and `nicknames` match that name or the one Claude Code or Codex gave it.
 - `cannotMerge`: repos where someone else merges, so an approved PR there isn't shown as your move.
 - `workflow`: give every new Claude chat you start in Paseo the team workflow below. Off unless you turn it on.
+- `progress`: ask every new Claude or Codex chat you start in Paseo to split longer work into 2 to 8 steps and say "Step 2/5: Write the tests" as it goes, and to ask the same of its teammates. The office draws it as a bar. Off unless you turn it on.
 - `explain`: ask every new Claude or Codex chat you start in Paseo to explain things short and visual: the answer first, then small steps, tables and arrow lines, which **Read** draws as boxes. Off unless you turn it on.
 - `codexReview`: after Claude's own review, let Codex review medium and large tasks, at most twice. Needs `workflow` and a signed-in Codex. **It sends your code to OpenAI.** Off unless you turn it on.
 - `codexModel`: the model Codex reviews with. Empty means Codex's own default.

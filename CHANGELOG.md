@@ -4,6 +4,11 @@ To update: `paseo plugin update ai-office`
 
 **From 0.1.0:** run `paseo plugin update agent-office`. Your copy keeps the id `agent-office`, shows the new name, and keeps your settings. Only if you want the new id too: `paseo plugin remove agent-office`, then `paseo plugin install git:Peter1466/ai-office`.
 
+## 1.5.0
+
+- **Progress bars:** see how far each agent is, over its head, on its card and in the list: "Step 3 of 5, about 8–20 min left". Turn on `progress`, and new Claude and Codex chats and their teammates announce their steps. Task lists and Codex plans count without it.
+- **No invented numbers:** the bar moves only when a step is done, and the time is a range from the pace of that same task. With nothing to go on, there is no bar and no time.
+
 ## 1.4.0
 
 - **The office follows you from chat to chat:** if it shows one chat, it now switches to the chat you open in Paseo. Before, it stayed on the last one picked in the office. **Everyone** stays everyone.

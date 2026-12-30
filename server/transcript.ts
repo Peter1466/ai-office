@@ -3,6 +3,7 @@
 import fs from 'node:fs'
 import { createReader, isCodexLog } from './codex.ts'
 import { describeTool, peekAt } from './describe.ts'
+import { Steps } from './steps.ts'
 import { clip, findQuestion, isUserQueued, isUserRow, mask, resultText, screenLines, plainWords } from './text.ts'
 
 const FIRST_READ = 1024 * 1024
@@ -68,6 +69,7 @@ export class Transcript {
     this.final = null
     // The last one worth opening in the reader, also from the middle of the work; it stays until a newer long one
     this.long = null; this.searchFrom = 0
+    this.steps = new Steps()
     // Why the last turn did not finish: "error" or "limit", and since when
     this.stopped = ''; this.stoppedAt = 0
     // The last thing done since the person wrote, which is what a turn without a written answer leaves
@@ -153,12 +155,14 @@ export class Transcript {
   startTool(id, name, input, at) {
     if (!id || this.seen.has(id)) return
     this.seen.add(id); this.tools++
+    if (name === 'TodoWrite') this.steps.take(input?.todos, at); else if (name === 'TaskUpdate') this.steps.changeTask(input, at)
     this.said = null; this.isEnded = false; this.isDone = false
     const doing = { ...describeTool(name, input), at, id, state: 'running', peek: peekAt(name, input), name, input, limit: limitOf(name, input) }
     this.pending.set(id, doing); this.last = doing; this.note(doing)
   }
   // A new prompt ends the turn before it: what was asked there stays open until the person writes
   startTurn(isFromUser) {
+    if (isFromUser) { if (this.isEnded || this.isDone) this.steps.startOver(); else this.steps.pause() }
     // A command such as /usage, or a notification, goes on with nothing, so a stop stays
     if (isFromUser) { this.ask = this.final = null; this.workedAt = 0; this.stopped = '' }
     else if (this.said && findQuestion(this.said.text)) this.ask = this.said
@@ -178,6 +182,7 @@ export class Transcript {
       const { id, kind, text, name, isEscalated, isWidened, command } = row, peek = command ? peekAt('Bash', { command }) : undefined
       return this.pending.set(id, { kind, text, at, id, state: 'running', peek, name, input: {}, limit: OPEN_ENDED.has(name) ? Infinity : SHELL_LIMIT, isEscalated, isWidened })
     }
+    if (row.type === 'plan') return this.steps.take(row.items, at)
     if (row.type === 'step-ended') return this.pending.delete(row.id)
     if (row.type === 'system' && row.subtype === 'turn_start') { this.isBusy = true; this.isDone = false; this.stopped = ''; return this.pending.clear() }
     if (row.type === 'call-started') return this.startTool(row.toolUseId, row.name, row.input, at)
@@ -194,6 +199,7 @@ export class Transcript {
         else if (b.type === 'text' && b.text.trim()) {
           this.note({ kind: 'say', text: clip(mask(plainWords(b.text)), 400), at })
           if (!isOwn) continue
+          this.steps.announce(b.text, at)
           this.said = { text: b.text, at }; this.isEnded = row.message.stop_reason === 'end_turn'
           if (this.isEnded) this.final = this.said
           if (b === findLong(row)) this.long = this.said
@@ -207,6 +213,9 @@ export class Transcript {
         const doing = this.pending.get(b.tool_use_id)
         if (doing) {
           doing.state = b.is_error ? 'failed' : 'ok'; doing.took = at - doing.at
+          if (/^(AskUserQuestion|ExitPlanMode)$/.test(doing.name)) this.steps.pause()
+          const made = doing.name === 'TaskCreate' && !b.is_error && (row.toolUseResult?.task?.id ?? /#(\d+)/.exec(resultText(b.content))?.[1])
+          if (made) this.steps.addTask(made, doing.input, at)
           if (doing.peek) doing.peek.out = screenLines(resultText(b.content), 9, doing.peek.isShell)
         }
         this.pending.delete(b.tool_use_id)

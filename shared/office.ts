@@ -55,6 +55,9 @@ const file = z.object({ path: z.string(), at: z.number(), via: z.enum(["edit", "
 // Tokens held in the conversation now, and at the last time it was compacted
 const context = z.object({ used: z.number(), compactions: z.number(), tokensBeforeCompaction: z.number().optional() });
 
+// How far somebody is, from the steps they announced or listed; left is a range from the pace of this task, in milliseconds
+const steps = z.object({ done: z.number(), total: z.number(), text: z.string(), left: z.object({ min: z.number(), max: z.number() }).nullable() });
+
 // The last finished answer of a lead, when it is long enough to be worth opening in the reader
 const longAnswer = z.object({ id: z.string(), at: z.number() }).nullable().default(null);
 
@@ -125,7 +128,7 @@ export const officeRpc = defineRpc({
       tokens: z.object({ input: z.number(), cached: z.number(), output: z.number() }).optional(),
       cost: z.string().optional(), busyMs: z.number().optional(),
       proof: proof.nullable().default(null), canAskCheck: z.boolean().default(false), context: context.nullable().default(null),
-      review: review.nullable().default(null), checkout: checkout.nullable().default(null),
+      review: review.nullable().default(null), checkout: checkout.nullable().default(null), steps: steps.nullable().default(null),
       files: z.array(file).default([]), fileCount: z.number().default(0),
       // The turn is over, but a command it started in the background still runs
       isShellRunning: z.boolean().default(false),

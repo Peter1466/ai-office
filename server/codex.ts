@@ -246,6 +246,7 @@ export function createReader() {
         questions.add(p.call_id)
         return [said([{ type: 'tool_use', id: p.call_id, name: 'AskUserQuestion', input: parse(p.arguments) }])]
       }
+      if (p.type === 'function_call' && p.name === 'update_plan') return [{ type: 'plan', timestamp, items: parse(p.arguments)?.plan }]
       if (p.type === 'custom_tool_call' || p.type === 'function_call') {
         const escalation = isAskingPerson && p.name !== 'apply_patch' && readEscalation(String(p.input ?? p.arguments ?? ''))
         const step = STEPS[p.name] || { name: 'Bash', kind: 'terminal', text: p.name === 'exec' ? 'Running a script' : 'Running a command' }

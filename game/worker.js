@@ -17,7 +17,7 @@ export class Worker {
   constructor(p, chair, isNew) {
     this.id = p.id; this.chair = chair; this.p = p; this.body = new Person(p.id, { isShortHair: p.lead, agent: p.tool || 'claude' }); scene.add(this.body.g)
     this.place = 'desk'; this.trips = []; this.until = 0; this.seen = new Set(p.log.map(e => e.id)); this.drawn = 0
-    this.tag = document.createElement('button'); this.tag.className = 'tag'; this.tag.innerHTML = '<b></b><small hidden></small>'; this.tag.onclick = () => meet(this); $('#tags').append(this.tag)
+    this.tag = document.createElement('button'); this.tag.className = 'tag'; this.tag.innerHTML = '<b></b><small hidden></small><i class="steps" hidden></i>'; this.tag.onclick = () => meet(this); $('#tags').append(this.tag)
     if (isNew) { this.body.pos.copy(office.room.door); this.go('desk') } else this.sitNow()
   }
   get slot() { return office.plan.indexOf(this.chair.row) * COLS + this.chair.col }
