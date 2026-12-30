@@ -3,6 +3,7 @@ import { $, set, office, names, canChat, openChat, openUrl, isGithub, byTurn, TU
 import { show, closeCard } from './hud.js'
 import { drawDecision, drawUnsure, isOffered, watchDecisions } from './decide.js'
 import { focusOn, reframe } from './view.js'
+import { readButton, closeReader } from './reader.js'
 import { readTrees, drawTreeRows, readTreesState, resetTrees, hasTrees } from './worktrees.js'
 
 const ASKS = { question: 'Question', plan: 'Plan to approve', permission: 'Permission', reply: 'Reply', background: 'Background agent', stopped: 'Stopped' }
@@ -55,6 +56,7 @@ export function row(onClick, meta, ...parts) {
 }
 // The time is filled in on every reading, so the rows are only rebuilt when their words change
 export const age = (since, lead = '', tail = '') => { const t = el('time'); t.dataset.since = since; t.dataset.lead = lead; t.dataset.tail = tail; return t }
+export function fillAge(t, now) { const w = waited(now - t.dataset.since); set(t, t.dataset.lead + (t.dataset.tail && w === 'now' ? 'just now' : w + t.dataset.tail)) }
 const isNew = since => seenAt > 0 && since > seenAt
 const go = text => el('span', 'go', text)
 
@@ -128,7 +130,7 @@ function otherRow(n) {
 function readyRow(r) {
   const isChat = canChat(r.agentId), open = () => isChat ? openChat(r.agentId) : show(r.person)
   const meta = [el('em', 'quiet', 'Ready'), tool(r), el('b', '', r.who), el('i', '', r.session), isNew(r.at) && el('mark', '', 'New'), age(r.at)]
-  const b = linkedRow(meta, [el('span', 'what', r.text), where(r)], open, isChat ? 'Open chat' : showLabel(r.person), dismissal({ ...r, canDismiss: true }, 'Looked at', LOOKED))
+  const b = linkedRow(meta, [el('span', 'what', r.text), where(r)], open, isChat ? 'Open chat' : showLabel(r.person), [r.answer && readButton(r), ...dismissal({ ...r, canDismiss: true }, 'Looked at', LOOKED)])
   b.classList.add('other'); b.dataset.id = r.id; return b
 }
 const rowFor = n => n.isReady ? readyRow(n) : n.isOther ? otherRow(n) : needRow(n)
@@ -257,12 +259,13 @@ function draw() {
     const again = held && box.querySelector(`[data-id="${CSS.escape(held.dataset.id)}"]`), target = again && (active.dataset.role && again.querySelector(`[data-role="${active.dataset.role}"]:not(:disabled)`) || again)
     target?.focus(); if (caret && target?.tagName === 'INPUT') target.setSelectionRange(...caret)
   }
-  for (const t of box.querySelectorAll('time')) { const w = waited(d.now - t.dataset.since); set(t, t.dataset.lead + (t.dataset.tail && w === 'now' ? 'just now' : w + t.dataset.tail)) }
+  for (const t of box.querySelectorAll('time')) fillAge(t, d.now)
   watchDecisions()
   if (isToggled) reframe()
 }
 export const drawPanel = draw
 export function showTab(name) {
+  closeReader()
   if (name === 'today' && (tab !== 'today' || !report)) ask(); if (name === 'setup') askSetup()
   // Read when the tab comes into view, not when it is already there
   if (name === 'worktrees' && (tab !== name || $('#body').hidden || !hasTrees())) readTrees(false)
@@ -274,7 +277,7 @@ export function startFolded() { isOpen ??= false }
 // Only the button is kept for next time, and a demo keeps nothing
 $('#fold').onclick = () => { const isFolded = !$('#body').hidden; if (isFolded) hidePanel(); else showTab(tab); if (!office.isDemo) send({ remember: { isFolded } }) }
 // Nothing typed, sent or summarized crosses between a demo and the real office
-export function resetPanel() { sent.clear(); drafts.clear(); resetTrees(); report = setup = null; if (tab === 'today') ask(); if (tab === 'setup') askSetup(); if (tab === 'worktrees' && !$('#body').hidden) readTrees(false) }
+export function resetPanel() { closeReader(); sent.clear(); drafts.clear(); resetTrees(); report = setup = null; if (tab === 'today') ask(); if (tab === 'setup') askSetup(); if (tab === 'worktrees' && !$('#body').hidden) readTrees(false) }
 export function takeReport(r) { report = r; draw() }
 export function takeSetup(r) { setup = r; draw() }
 $('#open-setup').onclick = () => showTab('setup')
