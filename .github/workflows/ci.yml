@@ -2,8 +2,8 @@ name: CI
 
 on:
   pull_request:
-    # labeled and unlabeled, so that adding "no-release" runs the check again
-    types: [opened, synchronize, reopened, labeled, unlabeled]
+    # Not labeled: a label added at opening cancelled the first run, which left a failed "ok". The rules job reads labels live
+    types: [opened, synchronize, reopened, unlabeled]
   push:
     branches: [main]
 
@@ -174,12 +174,25 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           PRIVATE_NAMES: ${{ secrets.PRIVATE_NAMES }}
+      # The event holds the labels of when it happened, so one added since, or before a re-run, would be missed
+      - name: Read the labels as they are now
+        id: labels
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LABELS: repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}/labels
+        run: |
+          if names=$(gh api "$LABELS" --jq '.[].name'); then
+            if grep -qxF no-release <<< "$names"; then echo "skip=true" >> "$GITHUB_OUTPUT"; fi
+          else
+            echo "::warning::The labels could not be read, so those of when the run started count."
+          fi
       - name: Shipped changes raise the version
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}
         run: node scripts/release.mjs
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
-          SKIP_RELEASE: ${{ contains(github.event.pull_request.labels.*.name, 'no-release') }}
+          SKIP_RELEASE: ${{ contains(github.event.pull_request.labels.*.name, 'no-release') || steps.labels.outputs.skip == 'true' }}
 
   ok:
     if: ${{ always() }}
