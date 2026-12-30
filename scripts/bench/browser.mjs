@@ -48,27 +48,35 @@ export const hooked = async () => {
   const page = path.join(out, 'hooked.html'); fs.writeFileSync(page, html.replace(game.replace(/<\/script/gi, '<\\/script'), () => code.replace(/<\/script/gi, '<\\/script'))); return page
 }
 
-export const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'ao-chrome-'))
-const chrome = spawn(CHROME, ['--headless=new', ...process.platform === 'darwin' ? ['--use-angle=metal'] : [], '--enable-gpu', '--hide-scrollbars', '--window-size=1400,900', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', 'about:blank'], { stdio: 'ignore' })
+// A tab of a panel run joins the Chrome its parent started
+const joined = process.env.BENCH_CHROME_PORT
+export const profile = joined ? '' : fs.mkdtempSync(path.join(os.tmpdir(), 'ao-chrome-'))
+const chrome = joined ? null : spawn(CHROME, ['--headless=new', ...process.platform === 'darwin' ? ['--use-angle=metal'] : [], '--enable-gpu', '--hide-scrollbars', '--window-size=1400,900', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', 'about:blank'], { stdio: 'ignore' })
 // A crash must not leave the browser running
 process.on('exit', () => {
-  chrome.kill('SIGKILL')
-  try { fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }) } catch {}
+  chrome?.kill('SIGKILL')
+  if (profile) try { fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }) } catch {}
 })
 // A bench cut short would leave its browser running
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => process.exit(1))
 export const sleep = ms => new Promise(r => setTimeout(r, ms))
-let port; for (let i = 0; i < 100 && !port; i++) { await sleep(100); try { port = fs.readFileSync(path.join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0] } catch { /* starting */ } }
-const tab = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find(t => t.type === 'page')
+export let port = joined; for (let i = 0; i < 100 && !port; i++) { await sleep(100); try { port = fs.readFileSync(path.join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0] } catch { /* starting */ } }
+const tab = joined ? await (await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: 'PUT' })).json() : (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find(t => t.type === 'page')
 export const ws = new WebSocket(tab.webSocketDebuggerUrl); await new Promise(r => ws.onopen = r)
+// A browser or tab that goes away would leave a command waiting for ever
+const fail = why => { console.log('FAIL  ' + why); process.exit(1) }
+ws.onclose = () => fail('the browser went away')
 export const errors = []
 let id = 0; const waiting = new Map()
 let loaded = () => {}
-ws.onmessage = e => { const m = JSON.parse(e.data); if (m.id) { waiting.get(m.id)?.(m); waiting.delete(m.id) } else if (m.method === 'Page.loadEventFired') loaded(); else if (m.method === 'Runtime.exceptionThrown') errors.push(m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text) }
+ws.onmessage = e => { const m = JSON.parse(e.data); if (m.method === 'Inspector.targetCrashed') fail('the tab crashed'); else if (m.id) { waiting.get(m.id)?.(m); waiting.delete(m.id) } else if (m.method === 'Page.loadEventFired') loaded(); else if (m.method === 'Runtime.exceptionThrown') errors.push(m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text) }
 const command = (method, params = {}) => new Promise((ok, no) => { waiting.set(++id, m => m.error ? no(new Error(method + ': ' + m.error.message)) : ok(m.result)); ws.send(JSON.stringify({ id, method, params })) })
 // Chrome applies a new size, and says what is on screen, only as it renders, so that is waited for
 export const send = async (method, params) => { const result = await command(method, params); if (method === 'Emulation.setDeviceMetricsOverride') await run('window.__painted?.()'); return result }
 export const run = async expression => (await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })).result.value
+await send('Inspector.enable')
+// A tab behind another must still take focus and keys
+if (joined) await send('Emulation.setFocusEmulationEnabled', { enabled: true })
 
 // Several sessions at once: each entry is a lead's id and how many teammates it has
 export const sessions = (spec, away = []) => {
@@ -102,3 +110,7 @@ export const sizedAt = scale => (width, height) => size(width, height, scale)
 export const sent = async () => { await delivered(); return run(`__sent.splice(0).join(' ')`) }
 export const text = sel => run(`document.querySelector(${JSON.stringify(sel)})?.textContent || ''`)
 export const clicking = steps => sel => run(`document.querySelector(${JSON.stringify(sel)}).click()${steps ? `; __step(${steps})` : ''}`)
+export const quit = async () => {
+  ws.onclose = null; ws.close()
+  if (joined) await fetch(`http://127.0.0.1:${port}/json/close/${tab.id}`)
+}

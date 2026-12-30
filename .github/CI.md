@@ -28,7 +28,7 @@ node scripts/bench.mjs panel
 
 Also look at the screenshots (`node scripts/bench.mjs shots`).
 
-`panel` runs every file in `scripts/panel`; `ONLY=name,name` runs only those. A new check goes there, in a file of its own that exports `default async function (check)` and opens its own page. What several parts share is in `scripts/bench`.
+`panel` runs every file in `scripts/panel`; `ONLY=name,name` runs only those. Parts run side by side in four tabs of one Chrome; `TABS=1` runs them one after another. A new check goes there, in a file of its own that exports `default async function (check)` and opens its own page. What several parts share is in `scripts/bench`.
 
 ## Private names
 

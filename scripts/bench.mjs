@@ -1,12 +1,14 @@
 // Runs the real page in headless Chrome: draw calls, frame rate and CPU, or repeatable screenshots.
 // node scripts/bench.mjs [perf|shots|list|smoke|panel|readme|video] [project root] [output folder]
-// Each file in scripts/panel is one part of panel; ONLY=client,decide runs only those
+// Each file in scripts/panel is one part of panel; ONLY=client,decide runs only those, TABS=1 runs them one by one
 import fs from 'node:fs'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 import { office, showcase } from '../game/demo.mjs'
 import { seatPeople } from '../game/seats.mjs'
-import { mode, profile, here, root, out, game, html, hooked, send, run, errors, ws, sleep, sessions, projects, post, feed, visit, open, shot, size, sizedAt, clicking } from './bench/browser.mjs'
+import { mode, profile, here, root, out, game, html, hooked, send, run, errors, port, quit, sleep, sessions, projects, post, feed, visit, open, shot, size, sizedAt, clicking } from './bench/browser.mjs'
+import { runInTabs } from './bench/tabs.mjs'
 import { makeFilm } from './video.mjs'
 
 await send('Runtime.enable'); await send('Page.enable'); await send('Performance.enable')
@@ -138,13 +140,21 @@ if (mode === 'smoke') {
   await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
   await open('#virtual'); await run('__step(2)'); await feed(12); await run('__n.draws = 0; __step(90)'); check('reduced motion draws, but seldom', await run('__n.draws') > 0)
 } else if (mode === 'panel') {
-  const check = (label, ok) => { console.log((ok ? 'ok    ' : 'FAIL  ') + label); if (!ok) errors.push(label) }
+  let passed = 0, failed = 0
+  const check = (label, ok) => { console.log((ok ? 'ok    ' : 'FAIL  ') + label); if (ok) passed++; else { failed++; errors.push(label) } }
   const every = fs.readdirSync(path.join(here, 'scripts/panel')).filter(f => f.endsWith('.mjs')).map(f => f.slice(0, -4)).sort()
-  for (const name of process.env.ONLY?.split(',') || every) {
+  const names = process.env.ONLY?.split(',') || every, tabs = Number(process.env.TABS || 4)
+  if (!(Number.isInteger(tabs) && tabs >= 1)) throw new Error('TABS must be 1 or more')
+  if (tabs > 1 && names.length > 1) {
+    const total = await runInTabs(names, { tabs, port, args: [fileURLToPath(import.meta.url), mode, root, out] })
+    passed = total.ok; failed = total.failed
+    errors.push(...total.broken.map(part => 'part ' + part))
+  } else for (const name of names) {
     // Each part starts from the same window, whatever the one before it left
     await size(1400, 900, 2); await send('Emulation.setEmulatedMedia', { features: [] })
     await (await import(`./panel/${name}.mjs`)).default(check)
   }
+  console.log(`${passed + failed} checks, ${failed} failed, in ${names.length} parts`)
 } else if (mode === 'readme') {
   // The pictures for the README and Paseo's plugin list, from made-up data only
   await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false })
@@ -265,4 +275,4 @@ if (mode === 'smoke') {
   console.log(`page script: ${Math.round(game.length / 1024)} KB`)
 }
 console.log(errors.length ? 'PAGE ERRORS: ' + [...new Set(errors)].slice(0, 3).join('\n') : 'no page errors')
-ws.close(); process.exit(errors.length ? 1 : 0)
+await quit(); process.exit(errors.length ? 1 : 0)
