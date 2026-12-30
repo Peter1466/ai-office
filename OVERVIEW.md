@@ -35,6 +35,8 @@ Off until you turn them on:
 
 - See how far each agent is: a progress bar with one part for each step, and a rough time left from the pace of that same task. Without steps there is no bar.
 - See where you left a chat: what you asked last and what it answered, without asking it again. It uses no tokens.
+- See what a whole chat used, with its helpers and their share, for Claude Code and Codex. It is what the logs say, so side calls such as compacting are not in it.
+- See when your next message to a resting Claude Code chat would read a large conversation again. Codex logs name no cache time, so it has no such line.
 - Find a chat by a file it changed or by words of your last request, in the list view.
 - Read a long answer as a calm page, with each part folded under its heading, using the Read button above the message box.
 - See finished answers you haven't looked at yet, under Ready to look at.

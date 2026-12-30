@@ -54,6 +54,10 @@ const checkout = z.object({ branch: z.string(), folder: z.string(), isLinked: z.
 const file = z.object({ path: z.string(), at: z.number(), via: z.enum(["edit", "shell"]) });
 // Tokens held in the conversation now, and at the last time it was compacted
 const context = z.object({ used: z.number(), compactions: z.number(), tokensBeforeCompaction: z.number().optional() });
+// Tokens a whole chat used, as its logs say; helpers counts everyone who used any, also those who left. isAtLeast: a log could not be read
+const usage = z.object({ tokens: z.number(), byHelpers: z.number(), helpers: z.number(), isAtLeast: z.boolean() });
+// A chat at rest past its cache time, whose next message reads about this many tokens again
+const cold = z.object({ since: z.number(), tokens: z.number() });
 
 // How far somebody is, from the steps they announced or listed; left is a range from the pace of this task, in milliseconds
 const steps = z.object({ done: z.number(), total: z.number(), text: z.string(), left: z.object({ min: z.number(), max: z.number() }).nullable() });
@@ -84,7 +88,7 @@ export const officeRpc = defineRpc({
   output: z.object({
     now: z.number(), selected: z.string(), left: z.number(),
     // Leads who went home: no desk, still listed with their chat
-    home: z.array(z.object({ id: z.string(), name: z.string(), task: z.string(), agentId: z.string(), at: z.number(), last: z.string(), place: place.nullable().default(null), review: review.nullable().default(null), checkout: checkout.nullable().default(null), answer: longAnswer, recall, files: z.array(file).default([]) })).default([]),
+    home: z.array(z.object({ id: z.string(), name: z.string(), task: z.string(), agentId: z.string(), at: z.number(), last: z.string(), place: place.nullable().default(null), review: review.nullable().default(null), checkout: checkout.nullable().default(null), answer: longAnswer, recall, files: z.array(file).default([]), usage: usage.nullable().default(null), cold: cold.nullable().default(null), context: context.nullable().default(null) })).default([]),
     // Set when a newer version is published
     update: z.object({ current: z.string(), latest: z.string() }).nullable().default(null),
     // The view chosen last: the plain list, or the office
@@ -131,6 +135,8 @@ export const officeRpc = defineRpc({
       tokens: z.object({ input: z.number(), cached: z.number(), output: z.number() }).optional(),
       cost: z.string().optional(), busyMs: z.number().optional(),
       proof: proof.nullable().default(null), canAskCheck: z.boolean().default(false), canAskCodex: z.boolean().default(false), changedAt: z.number().default(0), context: context.nullable().default(null),
+      // Both only for a lead
+      usage: usage.nullable().default(null), cold: cold.nullable().default(null),
       review: review.nullable().default(null), checkout: checkout.nullable().default(null), steps: steps.nullable().default(null),
       files: z.array(file).default([]), fileCount: z.number().default(0),
       // The turn is over, but a command it started in the background still runs

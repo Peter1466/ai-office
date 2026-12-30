@@ -18,10 +18,11 @@ import { filesOf, lastChangeOf, proofOf } from './proof.ts'
 import { readReview } from './review.ts'
 import { view } from './keep.ts'
 import { placeOf } from './place.ts'
-import { isAwaiting, opened, openedBy, rememberChats, tallies } from './scan.ts'
+import { isAwaiting, listMates, opened, openedBy, rememberChats, tallies } from './scan.ts'
 import { fingerprintShow, isShownName, isStandingTeam, listChoices, nicknameOf } from './settings.ts'
 import { writeSummary } from './summary.ts'
 import { newVersion } from './update.ts'
+import { readCold } from './usage.ts'
 import { follow, isLogGone, Transcript } from './transcript.ts'
 import { base, clip, mask, plainWords } from './text.ts'
 
@@ -331,10 +332,7 @@ const isEscalated = p => [...p.t.pending.values()].some(d => d.isEscalated)
 
 const fileOf = p => tallies.get(p.t.file)
 // Every teammate the session has had, at a desk or not
-const teamTallies = (s, file) => {
-  const dir = path.join(file.slice(0, -6), 'subagents') + path.sep, crew = new Set(crewFiles(s))
-  return [...tallies].filter(([f, t]) => t.isRead && (f.startsWith(dir) || crew.has(f))).map(([, t]) => t)
-}
+const teamTallies = (s, file) => listMates(file, crewFiles(s))
 
 // The last review. Until every teammate's log was read once, nothing says it holds for their changes too
 function readTeamReview(s, read, people, logs) {
@@ -436,6 +434,9 @@ function readOffice(asked, isCounting = false, agentId = '') {
         p.canAskCheck = p.lead && s.tool !== 'codex' && !!record && s.status === 'idle' && /^(stale|none|failed|unknown)$/.test(p.proof?.state || '') && !hasAskedCheck(p)
         // Something to read, and nobody of the team at work who could change it meanwhile
         const isAtRest = p.lead && s.status === 'idle' && !p.isShellRunning && !team.here.some(m => /^(working|thinking)$/.test(m.status))
+        // Until the log is read to its end, a reply just written would look like an old one
+        p.cold = isAtRest && s.tool !== 'codex' && !p.doubt && tally?.isRead && tally.offset >= p.t.offset ? readCold(tally, now) : null
+        p.usage = p.lead && !isCounting && !p.isUnreadable && opened.get(s.sessionId)?.use || null
         p.canAskCodex = isAtRest && s.tool !== 'codex' && !!record && p.changedAt > 0 && !(p.review?.state === 'approved' && !p.review.isEdited) && !hasAskedCodex(p)
       }
       const cost = record?.sessionMetrics?.find(m => m.label === 'Cost')?.value
@@ -487,7 +488,7 @@ function readOffice(asked, isCounting = false, agentId = '') {
   const warnings = isCounting ? [] : warningsOf(everyone, fileOf, now)
   const flagged = new Set([...needs.filter(n => !n.isOld), ...warnings].flatMap(x => x.people || x.person))
   const gone = new Set(people.filter(p => isResting(p, { want, people, flagged, tally: fileOf(p), now })))
-  const homeOf = (p, at) => ({ id: p.id, name: p.name, task: p.task, agentId: p.agentId, at, last: p.lastAction?.text || '', place: p.place, review: p.review || null, checkout: p.checkout, answer: p.answer || null, recall: p.recall || null, files: p.files || [] })
+  const homeOf = (p, at) => ({ id: p.id, name: p.name, task: p.task, agentId: p.agentId, at, last: p.lastAction?.text || '', place: p.place, review: p.review || null, checkout: p.checkout, answer: p.answer || null, recall: p.recall || null, files: p.files || [], usage: p.usage || null, cold: p.cold || null, context: p.context || null })
   const home = [...[...gone].map(p => homeOf(p, p.t.mtime)), ...wentHome.map(o => homeOf(o.person, o.at))]
   const listed = others.filter(o => o.isListed)
   const isOwn = n => n.person === want || n.person.startsWith(want + ':')

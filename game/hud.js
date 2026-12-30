@@ -1,11 +1,12 @@
 // The text around the 3D view: name tags, the side card, the team list and the header.
 import * as THREE from 'three'
 import { fit, screenHeight } from './screen.js'
-import { $, set, office, workers, LABEL, ago, canChat, openChat, watched, send, sendOnce, sent, statusOf, isTaken, sayAsk, placeLine, isShellBusy, labelOf, toolName, doubtLine, unreadLabel, maybeLine, orderChildren, findShown, hasModifier, stripControls, sayCheckout, sayStopped, isHalted, lookOf } from './state.js'
+import { $, set, office, workers, LABEL, ago, canChat, openChat, watched, send, sendOnce, sent, statusOf, isTaken, sayAsk, placeLine, isShellBusy, labelOf, toolName, doubtLine, unreadLabel, maybeLine, orderChildren, findShown, hasModifier, stripControls, sayCheckout, sayStopped, isHalted, lookOf, count } from './state.js'
 import { camera, renderer, frameAll, focusOn } from './view.js'
 import { openReader, closeReader } from './reader.js'
 import { flipChoice, sayChoice } from './choices.js'
 import { drawProgress, drawSteps, shortStep } from './progress.js'
+import { sayHeld, sayCold } from './spend.js'
 
 // The side card gets its own drawing at the sharpness of the display, not a stretched copy of the small one
 export const cardScreen = { ctx: $('#screen').getContext('2d'), w: 640, h: 384, t: {} }
@@ -63,10 +64,8 @@ function drawReview(p, now) {
 }
 // A failed check is only worth a sign once the agent has stopped
 const hasStoppedOnFailure = p => p.proof?.state === 'failed' && p.status !== 'working' && p.status !== 'thinking'
-function chatLine(c) {
-  if (!c) return ''
-  const times = c.compactions === 1 ? 'once' : `${c.compactions} times`
-  return `${count(c.used)} tokens in this chat${c.compactions ? `, compacted ${times}` : ''}`
+function drawSpend(p, now) {
+  for (const [sel, text] of [['.context', sayHeld(p)], ['.cold', sayCold(p.cold, now)]]) { const line = $('#card ' + sel); line.hidden = !text; set(line, text) }
 }
 const short = path => path.split('/').slice(-3).join('/')
 function fileRow(f) {
@@ -154,7 +153,6 @@ function signFor(p, d) {
   const on = (b.on || []).map(id => d.people.find(q => q.id === id)).filter(Boolean)
   return on.length ? `Waiting for ${jobOf(on[0].role)}${on.length > 1 ? ' +' + (on.length - 1) : ''}` : 'Waiting'
 }
-const count = n => n < 1000 ? String(n) : n < 1e6 ? Math.round(n / 1000) + 'k' : (n / 1e6).toFixed(1) + 'M'
 const spent = p => p.cost || p.tokens && `${count(p.tokens.input + p.tokens.cached)} tokens in, ${count(p.tokens.output)} out`
 export function drawAlerts() {
   const { choices } = office.data, isOn = choices?.on.notify, box = $('#alerts'); box.hidden = isOn === undefined
@@ -287,8 +285,8 @@ export function closeCard() {
 // Somebody who went home has a task, a last step, a place and maybe a review, and nothing that is happening now
 function drawAway(p, data) {
   $('#card .progress').hidden = true; set($('#card h2'), p.name); set($('#card em'), 'Went home'); set($('#card .role'), placeLine(p.place)); set($('#card .task'), p.task); set($('#card .doing'), p.last); set($('#card .facts'), `went home ${ago(data.now - p.at)} ago`)
-  for (const sel of ['.blocked', '.proof', '.second', '.context']) $('#card ' + sel).hidden = true
-  drawCheckout($('#card .branch'), p.checkout, p.place)
+  for (const sel of ['.blocked', '.proof', '.second']) $('#card ' + sel).hidden = true
+  drawCheckout($('#card .branch'), p.checkout, p.place); drawSpend(p, data.now)
   drawRecall(p, data.now); drawReview(p, data.now); drawFiles({ id: p.id }); $('#card ol').replaceChildren()
 }
 export function detail() {
@@ -300,10 +298,10 @@ export function detail() {
   // The monitor would say the work is finished
   $('#card').classList.toggle('halted', !!p.stopped); $('#card').dataset.status = lookOf(p); set($('#card h2'), p.name); set($('#card em'), labelOf(p)); set($('#card .role'), [toolName(p), p.role, p.model.replace(/^claude-/, ''), placeLine(p.place)].filter(Boolean).join(' · ')); set($('#card .task'), p.task); drawCheckout($('#card .branch'), p.checkout, p.place)
   const isOver = drawRecall(p, data.now), saying = says(p)
-  drawProgress($('#card .progress'), p); set($('#card .doing'), isOver && saying === RESTING ? '' : saying); set($('#card .facts'), [spent(p), p.busyMs && `${ago(p.busyMs)} working`, p.tool !== 'other' && `${p.tools} actions`, `here for ${ago(data.now - p.startedAt)}`, p.now && `this step ${ago(data.now - p.now.at)}`].filter(Boolean).join(' · '))
+  drawProgress($('#card .progress'), p); set($('#card .doing'), isOver && saying === RESTING ? '' : saying); set($('#card .facts'), [p.lead ? p.cost : spent(p), p.busyMs && `${ago(p.busyMs)} working`, p.tool !== 'other' && `${p.tools} actions`, `here for ${ago(data.now - p.startedAt)}`, p.now && `this step ${ago(data.now - p.now.at)}`].filter(Boolean).join(' · '))
   const blocked = $('#card .blocked'); blocked.hidden = !p.blocker; if (p.blocker) set(blocked, /\d/.test(p.blocker.text) ? p.blocker.text : `${p.blocker.text} · ${since(data.now - p.blocker.since)}`)
   drawProof(p, data); drawReview(p, data.now); drawCodex(p); drawFiles(p)
-  const chat = $('#card .context'); chat.hidden = !p.context; set(chat, chatLine(p.context))
+  drawSpend(p, data.now)
   $('#card ol').replaceChildren(...p.log.slice().reverse().map(e => {
     const li = document.createElement('li'), s = document.createElement('span'), m = document.createElement('small')
     li.dataset.kind = e.kind; li.className = e.state || ''; s.textContent = e.text; li.title = new Date(e.at).toLocaleTimeString([], { hour12: false })

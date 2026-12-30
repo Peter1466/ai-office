@@ -1058,6 +1058,94 @@ test('context is what the latest reply held, and what was held before the last c
   assert.equal((await leadOf(s, p => p.context.used === 25005)).context.used, 25005)
 })
 
+const HOUR = 60 * MINUTE, tokensOf = (input, read, made, output) => ({ input_tokens: input, cache_read_input_tokens: read, cache_creation_input_tokens: made, output_tokens: output })
+// Everybody of one chat at a desk or gone home, the lead first
+const leadIn = (r, id) => r.people.find(p => p.id === id) || r.home.find(h => h.id === id)
+const untilUsed = async (s, check = () => true) => leadIn(await until(s, r => leadIn(r, s.id)?.usage && check(leadIn(r, s.id))), s.id)
+
+test('a lead shows what the whole chat used: everyone who left, and a message copied into a helper once', async () => {
+  const call = usage => { const row = called('fork-1', 'Agent', { description: 'Look too' }, 30); return { ...row, message: { ...row.message, usage } } }
+  const usage = tokensOf(10, 100, 5, 5), old = text => said(text, { id: text, usage: tokensOf(1, 2, 3, 4), ago: 25 })
+  const s = makeSession([asked('Start'), call(usage)], { team: {
+    fork: { rows: [call(usage), result('fork-1', 'Go', false, 29), old('fork-own')] }, second: { rows: [old('second-own')] },
+  } })
+  // A team inside a workflow has a folder of its own
+  write(path.join(s.file.slice(0, -6), 'subagents', 'workflows', 'one', 'agent-deep.jsonl'), lines([old('deep-own')]))
+  // Nobody wrote for a while, so they have gone
+  for (const f of ['agent-fork', 'agent-second', 'workflows/one/agent-deep']) fs.utimesSync(path.join(s.file.slice(0, -6), 'subagents', f + '.jsonl'), new Date(ago(25)), new Date(ago(25)))
+  const lead = await untilUsed(s), { people } = s.read()
+  assert.deepEqual(lead.usage, { tokens: 150, byHelpers: 30, helpers: 3, isAtLeast: false })
+  assert.equal(people.filter(p => !p.lead).length, 0, 'all of them left')
+  // Its log is deleted, and what it used stays
+  fs.rmSync(path.join(s.file.slice(0, -6), 'subagents', 'agent-second.jsonl')); fs.rmSync(path.join(s.file.slice(0, -6), 'subagents', 'agent-second.meta.json'))
+  await sleep(5100)
+  s.add(said('more', { id: 'more', usage: tokensOf(0, 0, 0, 7), ago: 1 }))
+  assert.deepEqual((await untilUsed(s, p => p.usage.tokens !== 150)).usage, { tokens: 157, byHelpers: 30, helpers: 3, isAtLeast: false })
+})
+
+test('what a chat used is not said before every log was read, and is a least when one fails or has no counts', async () => {
+  const usage = tokensOf(1, 2, 3, 4), helper = { rows: [said('one', { id: 'h1', usage, ago: 20 })] }
+  const whole = makeSession([asked('Start'), said('a', { id: 'l1', usage })], { team: { a: helper } })
+  assert.equal(leadIn(whole.read(), whole.id).usage, null, 'nothing was read yet')
+  assert.equal((await untilUsed(whole)).usage.isAtLeast, false)
+  const gone = makeSession([asked('Start'), said('a', { id: 'l2', usage })], { team: { a: helper } })
+  fs.rmSync(path.join(gone.file.slice(0, -6), 'subagents', 'agent-a.jsonl'))
+  assert.deepEqual((await untilUsed(gone)).usage, { tokens: 10, byHelpers: 0, helpers: 0, isAtLeast: true })
+  const uncounted = makeSession([asked('Start'), said('a', { id: 'l3', usage })], { team: { a: { rows: [said('b', { ago: 20 })] } } })
+  assert.deepEqual((await untilUsed(uncounted)).usage, { tokens: 10, byHelpers: 0, helpers: 0, isAtLeast: true })
+  const none = makeSession([asked('Start'), said('a')])
+  assert.equal((await leadOf(none)).usage, null, 'a chat without counts says nothing')
+})
+
+test('a total is summed once for each pass over the logs, not at every reading', async () => {
+  const { opened } = await load('scan.ts'), s = makeSession([asked('Start'), said('a', { id: 'once', usage: tokensOf(1, 2, 3, 4) })])
+  await untilUsed(s)
+  const kept = opened.get(s.id).use
+  for (let i = 0; i < 5; i++) assert.equal(leadIn(officeState(s.id), s.id).usage, kept)
+})
+
+test('a Claude chat at rest past its own cache time says what the next message reads again', async () => {
+  const made = (kept, read = 200_000) => ({ ...tokensOf(10, read, 1000, 50), cache_creation: { ephemeral_1h_input_tokens: 0, ephemeral_5m_input_tokens: 0, ...kept } })
+  const hour = { ephemeral_1h_input_tokens: 1000 }, five = { ephemeral_5m_input_tokens: 1000 }
+  const chat = (minutes, usage, more = [], options) => makeSession([asked('Start', { ago: minutes + 1 }), said('Done.', { id: `cold-${++made.count}`, usage, ago: minutes }), ...more], options)
+  made.count = 0
+  const coldOf = async s => (await untilUsed(s, () => true)).cold
+  const cold = await coldOf(chat(61, made(hour)))
+  assert.equal(cold.tokens, 201_010)
+  assert.ok(Math.abs(Date.now() - 61 * MINUTE - cold.since) < 5 * MINUTE)
+  assert.equal(await coldOf(chat(55, made(hour))), null, 'an hour is not over')
+  assert.ok(await coldOf(chat(6, made(five))), 'a cache of five minutes')
+  assert.equal(await coldOf(chat(4, made(five))), null, 'five minutes are not over')
+  assert.equal(await coldOf(chat(600, made(hour, 100_000))), null, 'a small chat')
+  assert.equal(await coldOf(chat(600, tokensOf(10, 200_000, 1000, 50))), null, 'a log that names no cache time')
+  assert.ok(await coldOf(chat(90, made(hour), [said('More.', { id: 'keeps', usage: made({}), ago: 80 })])), 'a reply that kept nothing new keeps the time before')
+  const boundary = { type: 'system', subtype: 'compact_boundary', timestamp: ago(80), compactMetadata: { trigger: 'auto', preTokens: 201_000, postTokens: 20_000 } }
+  assert.equal(await coldOf(chat(90, made(hour), [boundary])), null, 'a compacted chat is small again')
+  assert.equal(await coldOf(chat(90, made(hour), [], { status: 'busy' })), null, 'a busy chat')
+  const helped = chat(90, made(hour), [], { team: { on: { rows: [called('cold-step', 'Read', { file_path: '/tmp/demo/a' })] } } })
+  assert.equal(await coldOf(helped), null, 'a helper is at work')
+  assert.equal(helped.read().people.find(p => !p.lead).cold, null)
+})
+
+test('a cold chat raises no need and no warning, and a reply just written ends it at once', async () => {
+  const usage = { ...tokensOf(10, 200_000, 1000, 50), cache_creation: { ephemeral_1h_input_tokens: 1000 } }
+  const s = makeSession([asked('Start', { ago: 130 }), said('Done.', { id: 'rest', usage, ago: 120 })])
+  const lead = await untilUsed(s), r = s.read()
+  assert.ok(lead.cold)
+  assert.deepEqual([r.needs, r.warnings, countNeeds().answers.filter(a => a.person === s.id)], [[], [], []])
+  // The next pass over the log is seconds away, and until then the old reply is not taken for the last
+  s.add(asked('And now?', { ago: 1 }), said('Yes.', { id: 'again', usage, ago: 0 }))
+  assert.equal(leadIn(s.read(), s.id).cold, null)
+})
+
+test('logs counted by an earlier version are read again, and its pull requests are kept', () => {
+  const file = path.join(HOME, 'cache-eight', 'pulls.json'), url = 'https://github.com/octo/eight/pull/1'
+  write(file, JSON.stringify({ version: 8, scans: [['/tmp/demo/old.jsonl', { offset: 5 }]], views: [], opened: [['chat', [[url, 1]], { seenAt: Date.now(), isShown: true, show: 'x' }]] }))
+  const script = `const { tallies, opened } = await import(${JSON.stringify(pathToFileURL(path.join(SERVER, 'scan.ts')).href)}); console.log(JSON.stringify([tallies.size, [...opened.keys()]])); process.exit(0)`
+  const run = spawnSync(process.execPath, ['--input-type=module', '-e', script], { env: { ...process.env, AGENT_OFFICE_CACHE: file }, encoding: 'utf8' })
+  assert.deepEqual(JSON.parse(run.stdout), [0, ['chat']])
+})
+
 test('a check speaks only for the repository it ran in', async () => {
   for (const repo of ['one', 'two']) fs.mkdirSync(path.join(HOME, 'repos', repo, '.git'), { recursive: true })
   const at = repo => path.join(HOME, 'repos', repo)
@@ -2016,6 +2104,22 @@ test('a Codex team is one room, and a teammate whose turn ended reads as done', 
   assert.equal(codexRead().sessions.filter(x => [lead.id, mate.id].includes(x.id)).length, 1)
   mate.add(event('task_complete', {}, 0))
   assert.equal(team(await untilCodex(r => team(r)[1]?.status === 'done'))[1].status, 'done')
+}))
+
+test('a Codex chat counts teammates who closed too, names a least when a log is packed, and is never cold', needsCodex, () => withCodex(async () => {
+  configure(BASE)
+  const lead = makeThread([...prompted('Start demo'), spent(300_000, 299_000, 100_000, 1000), event('task_complete', {}, 1)])
+  const spawn = { source: { subagent: { thread_spawn: { parent_thread_id: lead.id } } }, thread_source: 'subagent', session_id: lead.id }
+  const open = makeThread([event('task_started', {}), spent(50, 40, 30, 10), event('task_complete', {})], { meta: spawn }), left = makeThread([event('task_started', {}), spent(7, 6, 0, 1), event('task_complete', {})], { meta: spawn })
+  makeThread([...prompted('Start demo'), spent(9, 8, 0, 1)])
+  fs.rmSync(left.lock)
+  const find = r => leadIn(r, lead.id)
+  const seen = find(await untilCodex(r => find(r)?.usage))
+  assert.deepEqual([seen.usage, seen.cold], [{ tokens: 300_057, byHelpers: 57, helpers: 2, isAtLeast: false }, null])
+  assert.equal(codexRead().people.some(p => p.id === left.id), false)
+  write(open.file.replace(/[^/]*$/, 'rollout-2026-01-02T09-00-00-packed.jsonl.zst'), 'packed')
+  await sleep(5100)
+  assert.equal(find(await untilCodex(r => find(r)?.usage?.isAtLeast)).usage.isAtLeast, true)
 }))
 
 test('a Codex question shows its options but takes no answer from the panel yet', needsCodex, () => withCodex(async () => {

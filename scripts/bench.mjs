@@ -311,6 +311,72 @@ async function checkRecall(check) {
   await size(414, 800); await run(`document.querySelector('#find').value = ''; document.querySelector('#find').oninput(); document.querySelector('#groups [data-id=p0]').click(); __step(10)`); check('it fits a narrow panel', await run(`(() => { const r = document.querySelector('#card .recall').getBoundingClientRect(), c = document.querySelector('#card').getBoundingClientRect(); return r.left >= c.left && r.right <= c.right })()`)); await size(1400, 900)
 }
 
+// What a whole chat used, and what a chat that rested long reads again: on the card, the row and nowhere louder
+async function checkSpend(check) {
+  const text = sel => run(`document.querySelector(${JSON.stringify(sel)})?.textContent || ''`), isHidden = sel => run(`document.querySelector(${JSON.stringify(sel)}).hidden`), click = sel => run(`document.querySelector(${JSON.stringify(sel)}).click(); __step(10)`)
+  const shot = async name => (await sleep(300), fs.writeFileSync(path.join(out, name + '.png'), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64')))
+  const size = (width, height) => send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: false })
+  const now = office(12).now, used = { tokens: 9400000, byHelpers: 5828000, helpers: 7, isAtLeast: false }, cold = { since: now - 2 * 3600000, tokens: 320000 }, holds = { used: 310000, compactions: 1 }
+  const chat = (patch = {}) => { const d = office(12); Object.assign(d.people[0], { usage: used, context: holds, cold: null, ...patch }); return d }
+  const context = async patch => { await post(chat(patch)); await run('__step(5)'); return await isHidden('#card .context') ? '' : text('#card .context') }
+  const openTab = async () => { await run(`const t = document.querySelector('#tabs [data-tab=team]'); if (t.getAttribute('aria-selected') !== 'true') t.click(); __step(10)`) }
+  await size(1400, 900); await open('#virtual'); await run('__step(2)'); await recordRequests(); await post(chat()); await run('__step(10)'); await openTab(); await click('#list [data-id=p0]')
+  check('a lead card says what the chat used, its helpers, and what it holds', await context() === '9.4M tokens used, 62% by 7 helpers · holds 310k now, compacted once')
+  check('one helper is one', await context({ usage: { ...used, helpers: 1 } }) === '9.4M tokens used, 62% by 1 helper · holds 310k now, compacted once')
+  check('without helpers there is no share', await context({ usage: { ...used, helpers: 0, byHelpers: 0 } }) === '9.4M tokens used · holds 310k now, compacted once')
+  check('a tiny share is under 1%', (await context({ usage: { ...used, byHelpers: 1000 } })).includes(', under 1% by 7 helpers'))
+  check('a share is never 100%', (await context({ usage: { ...used, byHelpers: used.tokens - 1 } })).includes(', 99% by 7 helpers'))
+  check('a total with a log missing says At least', (await context({ usage: { ...used, isAtLeast: true } })).startsWith('At least 9.4M tokens used'))
+  check('999,600 tokens read as 1.0M', (await context({ usage: { ...used, tokens: 999600 } })).startsWith('1.0M tokens used'))
+  check('a thousand million is a B', (await context({ usage: { ...used, tokens: 6771903888 } })).startsWith('6.8B tokens used'))
+  check('without a total the card says what the chat holds', await context({ usage: null }) === 'Holds 310k tokens now, compacted once')
+  check('a total alone is shown', await context({ context: null }) === '9.4M tokens used, 62% by 7 helpers')
+  check('with neither there is no line', await context({ usage: null, context: null }) === '')
+  await context()
+  check('the facts of a lead keep the cost and leave the tokens to that line', (await text('#card .facts')).startsWith('$4.18 · ') && !(await text('#card .facts')).includes('tokens'))
+  await post(chat({ cost: undefined })); await run('__step(5)')
+  check('and without a cost show no tokens at all', !(await text('#card .facts')).includes('tokens'))
+  await post(chat({ cold })); await run('__step(5)')
+  check('a cold chat says what the next message reads', !await isHidden('#card .cold') && await text('#card .cold') === 'Resting 2h. Your next message reads about 320k tokens again. For a new task, a new chat reads less.')
+  await shot('spend-card-wide')
+  await post(chat()); await run('__step(5)'); check('a chat that is not cold has no such line', await isHidden('#card .cold'))
+  await post(chat({ cold })); await run('__step(5)'); await click('#card .close'); await click('#list [data-id=p1]')
+  check('a helper card says what it holds and keeps its tokens', await text('#card .context') === 'Holds 310k tokens now, compacted once' && (await text('#card .facts')).includes('841k tokens in') && await isHidden('#card .cold'))
+  await click('#card .close')
+  // Nothing about a cold chat asks for you
+  const loud = () => run(`['#tabs', '#chips', '#counts', '#items', '#note'].map(s => document.querySelector(s).innerText).join('|')`)
+  await post(chat()); await run('__step(10)'); const calm = await loud(); await post(chat({ cold })); await run('__step(10)')
+  check('a cold chat adds no need, alert or chip', await loud() === calm)
+  const home = { id: 'gone', name: 'Lead', task: 'Old task', agentId: '', at: now - 3 * 3600000, last: 'Ran the tests', place: null, usage: used, context: holds, cold }
+  const listed = () => ({ ...chat({ cold }), home: [home], isList: true })
+  await post(listed()); await click('#switch')
+  const row = id => `#groups [data-id=${id}]`, line = 'Next message reads about 320k tokens again · 9.4M tokens used, 62% by 7 helpers'
+  const height = id => run(`document.querySelector('${row(id)}').offsetHeight`)
+  check('a lead row has the line, the cold part first, in full as its title', await text(row('p0') + ' .spend') === line && !await isHidden(row('p0') + ' .spend') && await run(`document.querySelector('${row('p0')} .spend').title`) === line)
+  check('and reads it out', (await run(`document.querySelector('${row('p0')}').getAttribute('aria-label')`)).endsWith(', ' + line))
+  check('a lead who went home has it too', await text(row('gone') + ' .spend') === line && !await isHidden(row('gone') + ' .spend'))
+  check('a helper row has no third line and keeps its height', await isHidden(row('p1') + ' .spend') && await height('p1') === 50 && await height('p0') > 60)
+  await shot('spend-list-wide')
+  await post({ ...chat({ usage: null, cold }), isList: true }); await run('__step(5)'); check('a row with only a cold chat says only that', await text(row('p0') + ' .spend') === 'Next message reads about 320k tokens again')
+  await post({ ...chat({ usage: null }), isList: true }); await run('__step(5)'); check('and one with neither is as before', await isHidden(row('p0') + ' .spend') && await height('p0') === 50)
+  // A row must not grow under the pointer, which would move the rows below it
+  const box = await run(`(() => { const b = document.querySelector('${row('p1')}').getBoundingClientRect(); return [b.x + 60, b.y + 20] })()`), point = (x, y) => send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y })
+  await point(...box); await post(listed()); await run('__step(5)'); const isStill = await isHidden(row('p0') + ' .spend')
+  await point(1, 899); await post(listed()); await run('__step(5)')
+  check('the line waits until nobody is on the rows', isStill && !await isHidden(row('p0') + ' .spend'))
+  await post(listed()); await run(`__step(5); document.querySelector('${row('gone')}').click(); __step(10)`)
+  check('the card of a lead who went home shows both lines', !await isHidden('#card .context') && await text('#card .context') === '9.4M tokens used, 62% by 7 helpers · holds 310k now, compacted once' && !await isHidden('#card .cold') && (await text('#card .cold')).startsWith('Resting 2h. '))
+  await click('#card .close')
+  await size(400, 800); await post(listed()); await run('__step(10)')
+  check('at 400 px the row line is cut, not the page', await run(`(() => { const b = document.querySelector('${row('p0')}'), s = b.querySelector('.spend'); return b.scrollWidth <= b.clientWidth && s.scrollWidth > s.clientWidth && s.getBoundingClientRect().right <= 400 && document.documentElement.scrollWidth <= 400 })()`))
+  await shot('spend-list-narrow')
+  await click(row('p0'))
+  check('and the card lines fit', await run(`(() => { const c = document.querySelector('#card'); return ['.context', '.cold'].every(s => { const e = c.querySelector(s); return !e.hidden && e.scrollWidth <= e.clientWidth && e.getBoundingClientRect().right <= c.getBoundingClientRect().right }) })()`))
+  await shot('spend-card-narrow')
+  await size(1400, 900); await visit(`http://127.0.0.1:${server.address().port}/?night#virtual`); await run('__step(2)'); await recordRequests(); await post(listed()); await run(`__step(10); document.querySelector('${row('p0')}').click(); __step(30)`)
+  await shot('spend-night')
+}
+
 // The switches sit above the setup check, and Codex is asked only on a second, separate click
 async function checkChoices(check) {
   const sent = async () => { await delivered(); return run(`__sent.splice(0).join(' ')`) }
@@ -1330,7 +1396,7 @@ if (mode === 'smoke') {
   await open('#virtual'); await run('__step(2)'); await feed(12); await run('__n.draws = 0; __step(90)'); check('reduced motion draws, but seldom', await run('__n.draws') > 0)
 } else if (mode === 'panel') {
   const check = (label, ok) => { console.log((ok ? 'ok    ' : 'FAIL  ') + label); if (!ok) errors.push(label) }
-  if (process.env.ONLY) for (const one of process.env.ONLY.split(',')) await { client: checkClient, decide: checkDecide, stopped: checkStopped, away: checkAway, blind: checkBlind, reader: checkReader, progress: checkProgress, choices: checkChoices, recall: checkRecall, list: checkList, review: checkReview }[one](check)
+  if (process.env.ONLY) for (const one of process.env.ONLY.split(',')) await { client: checkClient, decide: checkDecide, stopped: checkStopped, away: checkAway, blind: checkBlind, reader: checkReader, progress: checkProgress, choices: checkChoices, recall: checkRecall, spend: checkSpend, list: checkList, review: checkReview }[one](check)
   else {
   checkIcon(check); await checkClient(check)
   const press = async key => { await send('Input.dispatchKeyEvent', { type: 'keyDown', key }); await run('__step(3)'); await send('Input.dispatchKeyEvent', { type: 'keyUp', key }) }
@@ -1346,7 +1412,7 @@ if (mode === 'smoke') {
   await click('#items .item:nth-child(1) .go'); check('a need with no chat shows the desk instead', (await sent()) === '' && !(await run(`document.querySelector('#card').hidden`)) && await run(`document.querySelector('#card .chat').hidden`))
   await press('Escape'); check('Esc closes the card first', await run(`document.querySelector('#card').hidden`) && await on() === 'needs')
   await press('Escape'); check('Esc then closes the panel', await on() === 'closed')
-  await checkWork(check); await checkProgress(check); await checkChoices(check); await checkRecall(check); await checkFold(check, { click, sent, press }); await open('#virtual'); await run('__step(2)'); await recordRequests(); await feed(12); await run('__step(300)'); await press('Escape')
+  await checkWork(check); await checkProgress(check); await checkChoices(check); await checkRecall(check); await checkSpend(check); await checkFold(check, { click, sent, press }); await open('#virtual'); await run('__step(2)'); await recordRequests(); await feed(12); await run('__step(300)'); await press('Escape')
   await press('p'); check('P opens pull requests', await on() === 'prs')
   await click('#items button.item'); check('a pull request asks for its GitHub page', (await sent()) === '{"url":"https://github.com/demo/demo/pull/102"}')
   await press('t'); check('T opens the team', await on() === 'team' && await run(`document.querySelectorAll('#list > button').length`) === 12)
@@ -1448,9 +1514,9 @@ if (mode === 'smoke') {
   check('a failed check signs only somebody who stopped', await sign(6) === 'Check failed' && await sign(9) === '' && await sign(1) === '')
   await click('#list [data-id=p0]'); check('the card lists the files and folds the rest', await text('#card .files h3') === '24 files changed' && await run(`document.querySelectorAll('#card .files > ul li').length === 5 && !document.querySelector('#card details').open && document.querySelectorAll('#card details li').length === 15`) && await text('#card details summary') === '19 more')
   await run(`document.querySelector('#card details').open = true`); await post(office(12)); await run('__step(5)'); check('the folded files stay open', await run(`document.querySelector('#card details').open`))
-  check('the card shows proof and chat size', await text('#card .proof span') === 'Checked 3m ago' && await run(`document.querySelector('#card .check').hidden && document.querySelector('#card .context').textContent === '310k tokens in this chat'`))
+  check('the card shows proof and chat size', await text('#card .proof span') === 'Checked 3m ago' && await run(`document.querySelector('#card .check').hidden && document.querySelector('#card .context').textContent === '9.4M tokens used, 62% by 7 helpers · holds 310k now'`))
   await click('#card .close'); await click('#list [data-id=p1]'); await sent()
-  check('compaction is counted', await text('#card .context') === '310k tokens in this chat, compacted once')
+  check('compaction is counted', await text('#card .context') === 'Holds 310k tokens now, compacted once')
   await click('#card .check'); await run(`document.querySelector('#card .check').click()`); check('a check is asked for once', (await sent()) === '{"askCheck":"p1"}' && !(await isOn('#card .check')))
   await answered('check:p1', 'refused'); check('a refused ask says so', await text('#card .check') === 'Open the chat to ask')
   const later = office(12); later.people[1].proof.editedAt += 1000; await post(later); await run('__step(5)'); check('a later edit can be asked about again', await isOn('#card .check'))

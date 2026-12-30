@@ -2,12 +2,13 @@
 // Reads whole transcripts in the background: pull requests opened, tokens, busy time and recent writes.
 import fs from 'node:fs'
 import path from 'node:path'
-import { createReader, isCodexLog } from './codex.ts'
+import { createReader, isCodexLog, listTeamLogs } from './codex.ts'
 import { databaseOf } from './describe.ts'
 import { CACHE } from './paths.ts'
 import { settle, startScript, takeEdit, takeShellEdits } from './proof.ts'
 import { fingerprintShow } from './settings.ts'
 import { resultText } from './text.ts'
+import { isHelperCall, readCacheTime, sumUse } from './usage.ts'
 
 export const RECENT = 30 * 60_000
 // Rows of one message are written together, so only the latest ids need remembering
@@ -25,18 +26,20 @@ export const newTally = () => ({
   ids: new Map(), tokens: { input: 0, cached: 0, output: 0 }, busy: 0, mark: 0,
   asking: new Set(), writing: new Map(), writes: new Map(), risky: new Map(), prod: [],
   files: new Map(), edit: null, checking: new Map(), checks: new Map(), unsure: new Map(), scripts: new Map(), blind: new Map(), monitors: new Map(), background: new Map(), context: { used: 0, compactions: 0 },
+  calls: new Map(), reply: { at: 0, cacheTime: 0 },
 })
-const MAPS = ['asked', 'found', 'ids', 'writing', 'writes', 'risky', 'files', 'checking', 'checks', 'unsure', 'scripts', 'blind', 'monitors', 'background']
+const MAPS = ['asked', 'found', 'ids', 'writing', 'writes', 'risky', 'files', 'checking', 'checks', 'unsure', 'scripts', 'blind', 'monitors', 'background', 'calls']
 
-function takeUsage(tally, message) {
+function takeUsage(tally, message, at) {
   const u = message.usage
   if (!u || !message.id) return
   const held = (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0)
-  if (held) tally.context.used = held
+  if (held) { tally.context.used = held; tally.reply = { at, cacheTime: readCacheTime(u, tally.reply.cacheTime) } }
   const was = tally.ids.get(message.id) || [0, 0, 0]
   const is = [(u.input_tokens || 0) + (u.cache_creation_input_tokens || 0), u.cache_read_input_tokens || 0, u.output_tokens || 0].map((n, i) => Math.max(n, was[i]))
   tally.tokens.input += is[0] - was[0]; tally.tokens.cached += is[1] - was[1]; tally.tokens.output += is[2] - was[2]
   tally.ids.set(message.id, is)
+  if (tally.calls.has(message.id) || message.content.some(b => b.type === 'tool_use' && isHelperCall(b.name))) tally.calls.set(message.id, is)
   if (tally.ids.size > IDS_KEPT) tally.ids.delete(tally.ids.keys().next().value)
 }
 
@@ -73,7 +76,7 @@ export function takeRow(tally, row) {
   // Time between two rows of one turn is time spent working; a new prompt starts the clock again
   const spend = () => { if (tally.mark) tally.busy += Math.max(0, at - tally.mark); tally.mark = Math.max(tally.mark, at) }
   if (row.type === 'assistant' && Array.isArray(content)) {
-    takeUsage(tally, row.message); spend()
+    takeUsage(tally, row.message, at); spend()
     for (const b of content) {
       if (b.type !== 'tool_use') continue
       askPr(b.id, b.name, b.input)
@@ -135,8 +138,9 @@ const readKeptChat = (chat, now) => ({ seenAt: Number(chat?.seenAt) || now, isSh
 function restore() {
   try {
     const kept = JSON.parse(fs.readFileSync(CACHE, 'utf8'))
-    if (kept.version !== 8) return
-    for (const [file, v] of kept.scans) tallies.set(file, { ...newTally(), ...v, ...Object.fromEntries(MAPS.map(k => [k, new Map(v[k])])), asking: new Set(v.asking) })
+    if (kept.version !== 8 && kept.version !== 9) return
+    // Logs counted by an earlier version are read again
+    if (kept.version === 9) for (const [file, v] of kept.scans) tallies.set(file, { ...newTally(), ...v, ...Object.fromEntries(MAPS.map(k => [k, new Map(v[k])])), asking: new Set(v.asking) })
     for (const [id, urls, chat] of kept.opened) opened.set(id, { urls: new Map(urls), chat: readKeptChat(chat, Date.now()), isBusy: false, isRead: false, at: 0 })
     // Written again without what an earlier version kept of a chat
     if (kept.opened.some(([, , chat]) => Object.keys(chat || {}).join() !== CHAT_FIELDS)) save()
@@ -148,7 +152,7 @@ export function save() {
   saving ||= setTimeout(() => {
     saving = null
     const kept = {
-      version: 8,
+      version: 9,
       // A half read line is read again next time, so the offset stops before it
       scans: [...tallies].map(([file, { rest, ...v }]) => [file, { ...v, offset: v.offset - rest.length, ...Object.fromEntries(MAPS.map(k => [k, [...v[k]]])), asking: [...v.asking] }]),
       opened: [...opened].filter(([, v]) => v.urls.size).map(([id, v]) => [id, [...v.urls], v.chat]),
@@ -187,16 +191,26 @@ export async function scanFile(file, isSide) {
   return tally
 }
 
+const folderOfTeam = file => path.join(file.slice(0, -6), 'subagents')
+// Everybody whose log was read, also one deleted since
+export function listMates(file, crew) {
+  const dir = folderOfTeam(file) + path.sep, others = new Set(crew)
+  return [...tallies].filter(([f, t]) => t.isRead && (f.startsWith(dir) || others.has(f))).map(([, t]) => t)
+}
+
 // "crew" holds teammates whose logs are not kept beside the session's own
-async function scanSession(state, file, crew) {
-  const dir = path.join(file.slice(0, -6), 'subagents')
+async function scanSession(state, id, file, crew) {
+  const dir = folderOfTeam(file)
   let subs = [], isUnread = false
   // A teammate may be known by its record alone
   try { subs = [...new Set((await fs.promises.readdir(dir, { recursive: true })).filter(f => /\.(jsonl|meta\.json)$/.test(f)).map(f => path.join(dir, f.replace(/\.meta\.json$/, '.jsonl'))))] } catch (error) { isUnread = error.code !== 'ENOENT' }
-  for (const f of [file, ...subs, ...crew]) {
+  // Those of Codex who left are on no list, only in their logs
+  const team = isCodexLog(file) ? listTeamLogs(id, file) : { files: [], isUnsure: false }, mates = [...new Set([...crew, ...team.files])]
+  for (const f of [file, ...subs, ...mates]) {
     try { for (const [url, at] of (await scanFile(f, f !== file)).found) state.urls.set(url, at) } catch { isUnread = true /* gone or being rewritten */ }
   }
-  Object.assign(state, { isUnread, isRead: true })
+  const lead = tallies.get(file)
+  Object.assign(state, { isUnread, isRead: true, use: lead?.isRead ? sumUse(lead, listMates(file, mates), isUnread || team.isUnsure) : null })
 }
 // Starts the next background reading of a session when the last one is old, and answers from what is known
 export function openedBy(id, file, crew = []) {
@@ -204,7 +218,7 @@ export function openedBy(id, file, crew = []) {
   const state = opened.get(id)
   if (!state.isBusy && Date.now() - state.at > 5000) {
     state.isBusy = true
-    scanSession(state, file, crew).catch(() => {}).finally(() => { state.isBusy = false; state.at = Date.now() })
+    scanSession(state, id, file, crew).catch(() => {}).finally(() => { state.isBusy = false; state.at = Date.now() })
   }
   return state
 }

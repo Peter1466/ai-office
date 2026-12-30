@@ -50,14 +50,16 @@ function askOwners(ids) {
 // Logs sit in folders by date; older ones are compressed and left alone
 const logs = new Map()
 let listed = { at: 0, files: [] }
+function listLogs() {
+  if (Date.now() - listed.at > 1000) {
+    try { listed = { at: Date.now(), files: fs.readdirSync(path.join(CODEX, 'sessions'), { recursive: true }) } } catch { listed = { at: Date.now(), files: [] } }
+  }
+  return listed.files
+}
 function findLog(id) {
   if (logs.has(id) && fs.existsSync(logs.get(id))) return logs.get(id)
-  const root = path.join(CODEX, 'sessions')
-  if (Date.now() - listed.at > 1000) {
-    try { listed = { at: Date.now(), files: fs.readdirSync(root, { recursive: true }) } } catch { listed = { at: Date.now(), files: [] } }
-  }
-  const found = listed.files.find(f => f.endsWith(`-${id}.jsonl`))
-  if (found) logs.set(id, path.join(root, found))
+  const found = listLogs().find(f => f.endsWith(`-${id}.jsonl`))
+  if (found) logs.set(id, path.join(CODEX, 'sessions', found))
   return found && logs.get(id)
 }
 
@@ -89,6 +91,24 @@ function readMeta(file) {
     metas.set(file, meta)
     return meta
   } finally { fs.closeSync(fd) }
+}
+
+// The logs of every teammate a chat ever had, closed ones too; unsure when one that could be a teammate's can't be read
+export function listTeamLogs(id, file) {
+  if (!fs.existsSync(file)) return { files: [], isUnsure: true }
+  const dayOf = f => Date.parse(path.basename(f).slice(8, 18)), files = []
+  // Named after the local day they began, which a journey can set back by one
+  const since = dayOf(file) - 24 * 60 * 60_000, later = listLogs().filter(f => isCodexLog(f) && dayOf(f) >= since)
+  let isUnsure = !later.length
+  for (const f of later) {
+    const full = path.join(CODEX, 'sessions', f)
+    try {
+      const meta = f.endsWith('.jsonl') && readMeta(full)
+      if (!meta) isUnsure = true
+      else if (meta.lead === id) files.push(full)
+    } catch { isUnsure = true }
+  }
+  return { files, isUnsure }
 }
 
 // What the person first typed names a chat nothing else does; injected instructions are not logged as their messages
