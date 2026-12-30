@@ -3324,6 +3324,19 @@ async function readTrees(paseo = holding()) {
 const NO_WORK = { changed: 0, unpushed: 0, stashes: 0, env: 0, ignored: 0 }
 const says = (row, verdict, work = {}, doubts = []) => assert.deepEqual([row?.verdict, row?.work, row && [...row.doubts].sort()], [verdict, { ...NO_WORK, ...work }, [...doubts].sort()], row?.folder)
 
+test('a project whose chats are over is still listed while Paseo has it open, unless "show" leaves it out', async () => {
+  const repo = makeRepo(), tree = repo.add('over'), listed = async workspaces => (await readTrees(holding({ workspaces }))).rows.length
+  await withChats([], async () => {
+    assert.equal(await listed([]), 0)
+    assert.equal(await listed([inWorkspace('w1', tree, false)]), 2)
+    assert.equal(await listed([inWorkspace('w1', tree, false, { archivingAt: 'now' })]), 0)
+    configure({ ...OPEN_BOOK, show: ['something else'] })
+    assert.equal(await listed([inWorkspace('w1', tree, false)]), 0)
+    configure({ ...OPEN_BOOK, show: ['w1'] })
+    assert.equal(await listed([inWorkspace('w1', tree, false)]), 2)
+  })
+})
+
 test('each worktree says what deleting it would lose, and "nothing" only when everything was read', async () => {
   const repo = makeRepo(), gitDirOf = folder => git(folder, 'rev-parse', '--absolute-git-dir')
   // How each one is left, and what is said of it

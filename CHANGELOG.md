@@ -6,7 +6,7 @@ To update: `paseo plugin update ai-office`
 
 ## 0.8.0
 
-- **Worktrees:** a new tab lists every worktree of the projects in view, with its branch, who works in it, its pull request, and what deleting it would lose. It says "Nothing to lose" only when it could read everything.
+- **Worktrees:** a new tab lists the worktrees of every project with a live chat or an open Paseo workspace, up to 100, with its branch, who works in it, its pull request, and what deleting it would lose. It says "Nothing to lose" only when it could read everything.
 - **Copy the remove command** for those. The office never deletes anything itself.
 - **Before you archive** a workspace in Paseo, it warns about a changed `.env` file, another worktree inside, or an unfinished rebase or merge.
 - **Branch and worktree** on every card and row, for Claude Code and Codex.

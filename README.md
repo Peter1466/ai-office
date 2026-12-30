@@ -16,7 +16,7 @@ Every working agent is a person with a desk. Idle ones go home after 3 minutes a
 - **Branch:** the branch and worktree each agent works in, on its card and its row.
 - **Files:** what each agent changed. Edits made through shell commands can be missing.
 - **PRs:** the next step for each pull request your agents opened, its size, and which others change the same files.
-- **Worktrees:** every worktree of the projects in view, with its branch, who works in it, its pull request, and what deleting it would lose: "3 changed files, 2 commits on no remote". It says "Nothing to lose" only when it could read everything, and otherwise "Can't tell" and why. It copies the command that removes one, and never deletes anything itself.
+- **Worktrees:** the worktrees of every project with a live chat or an open Paseo workspace, up to 100, with its branch, who works in it, its pull request, and what deleting it would lose: "3 changed files, 2 commits on no remote". It says "Nothing to lose" only when it could read everything, and otherwise "Can't tell" and why. It copies the command that removes one, and never deletes anything itself.
 - **Before you archive** a workspace in Paseo, it warns about what Paseo does not name: a changed `.env` file, another worktree inside, or a rebase or merge that is not finished.
 - **Codex review:** if you turn it on, Codex reviews what Claude built, and the lead's card says what it answered.
 - **Ask it to fix:** for failing checks or merge conflicts, one click asks the idle Claude chat in Paseo that opened the pull request.

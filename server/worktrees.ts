@@ -9,6 +9,7 @@ import { askGit } from './git.ts'
 import { findPrByHead } from './github.ts'
 import { listWorkplaces, PASEO } from './office.ts'
 import { listAgents, listWorkspaces } from './roster.ts'
+import { isShownName } from './settings.ts'
 import { base, mask } from './text.ts'
 
 const MOST_LISTED = 100, READING_LIMIT = 8000, KEPT_FOR = 30_000, PASEO_LIMIT = 3000, CODEX_LIMIT = 1500
@@ -297,9 +298,11 @@ async function readPlaces(paseo) {
   return { places, workspaces, isUnsure: isUnsure || !agents }
 }
 
-function listRepos(places) {
+// The projects of the chats, and of open Paseo workspaces whose chats are over
+function listRepos({ places, workspaces }) {
+  const open = (workspaces || []).filter(w => !w.archivingAt && w.workspaceDirectory && [w.name, base(w.workspaceDirectory)].some(isShownName)).map(w => w.workspaceDirectory)
   const repos = new Map()
-  for (const folder of places.filter(p => !p.isHidden).flatMap(p => p.folders)) {
+  for (const folder of [...places.filter(p => !p.isHidden).flatMap(p => p.folders), ...open]) {
     try {
       const repo = findRepo(folder), disk = repo && idOf(repo.commonDir)
       if (disk && !repos.has(disk)) repos.set(disk, repo)
@@ -312,7 +315,7 @@ function listRepos(places) {
 let listed = new Map(), kept = null, reading = null
 async function readAll(paseo) {
   const until = performance.now() + READING_LIMIT, found = await readPlaces(paseo)
-  const repos = await Promise.all(listRepos(found.places).map(repo => readRepo(repo, until))), trees = repos.flatMap(repo => repo.trees)
+  const repos = await Promise.all(listRepos(found).map(repo => readRepo(repo, until))), trees = repos.flatMap(repo => repo.trees)
   const all = repos.flatMap(repo => repo.trees.map(tree => ({ repo, tree }))), chosen = all.slice(0, MOST_LISTED)
   const rows = await Promise.all(chosen.map(({ repo, tree }) => readRow(tree, repo, trees, found, until)))
   listed = new Map(chosen.map(({ repo, tree }) => [tree.id, repo]))

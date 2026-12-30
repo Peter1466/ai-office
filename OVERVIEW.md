@@ -33,7 +33,7 @@ Settings are optional and live in `~/.config/agent-office/settings.json`. You ca
 - See whether tests or a build ran after an agent's last edit, and ask an idle Claude agent to check. When the office can't tell, it says so.
 - See the next step for each pull request your agents opened, its size, and which others change the same files.
 - See the branch and worktree each agent works in.
-- Open Worktrees to see every worktree of the projects in view, who works in it, and what deleting it would lose, and copy the command that removes it. When it can't read everything, it says it can't tell.
+- Open Worktrees to see the worktrees of every project with a live chat or an open workspace, up to 100, who works in it, and what deleting it would lose, and copy the command that removes it. When it can't read everything, it says it can't tell.
 - Get a warning in Paseo's archive dialog about a changed `.env` file, another worktree inside, or an unfinished rebase or merge.
 - Ask the idle Claude chat that opened a pull request to fix its failing checks or merge conflicts.
 - Turn notifications on or off with the Alerts switch.
