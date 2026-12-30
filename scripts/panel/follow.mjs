@@ -56,6 +56,18 @@ export default async function checkFollow(check) {
   const click = async sel => run(`document.querySelector(${JSON.stringify(sel)}).click(); __step(150)`)
   await size(1400, 900)
 
+  // A real click on somebody walking: a little beside them, a small slide, and they walk on before the button is let go
+  const opened = []
+  for (const [tries, beside] of [[25, 9], [32, 0], [40, -9]]) {
+    await open(); await post(seated({ p1: { status: 'waiting' } })); await watch(tries)
+    const at = await look(); if (!at.isWalking) continue
+    await mouse('mousePressed', at.x + beside, at.y, { button: 'left', buttons: 1, clickCount: 1 }); await run('__step(3)')
+    await mouse('mouseMoved', at.x + beside + 2, at.y + 1, { button: 'left', buttons: 1 }); await run('__step(2)')
+    await mouse('mouseReleased', at.x + beside + 2, at.y + 1, { button: 'left', clickCount: 1 }); await run('__step(3)')
+    opened.push(await run(`document.querySelector('#card').hidden ? 'none' : __office.office.openId`))
+  }
+  check(`a click on somebody walking opens their card (${opened.join(', ')})`, opened.length === 3 && opened.every(id => id === 'p1'))
+
   // A walk there and back
   await open(); let start = await pick()
   check(`a picked person stands clear of the card (${Math.round(start.x)}px)`, start.x < 600)
