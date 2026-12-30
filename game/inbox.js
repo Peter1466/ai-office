@@ -1,11 +1,11 @@
 // The one panel: what needs you first, then pull requests, warnings, today and the team.
-import { $, set, office, names, canChat, openChat, openUrl, isGithub, byTurn, TURN, isDone, watched, send, sent, sendOnce, statusOf, isTaken, SAID, sayAsk, isSheet, placeLine, toolName, waited, showLabel, hasModifier } from './state.js'
+import { $, set, office, names, canChat, openChat, openUrl, isGithub, byTurn, TURN, isDone, watched, send, sent, sendOnce, statusOf, isTaken, SAID, sayAsk, isSheet, placeLine, toolName, waited, showLabel, hasModifier, findShown, isElsewhere } from './state.js'
 import { show, closeCard } from './hud.js'
 import { drawDecision, drawUnsure, isOffered, watchDecisions } from './decide.js'
 import { focusOn, reframe } from './view.js'
 import { readTrees, drawTreeRows, readTreesState, resetTrees, hasTrees } from './worktrees.js'
 
-const ASKS = { question: 'Question', plan: 'Plan to approve', permission: 'Permission', reply: 'Reply', background: 'Background agent' }
+const ASKS = { question: 'Question', plan: 'Plan to approve', permission: 'Permission', reply: 'Reply', background: 'Background agent', stopped: 'Stopped' }
 // A dismissal reads differently from an answer
 const DISMISSED = { sent: 'Dismissed', gone: 'Already gone', refused: 'This one cannot be dismissed' }
 const LOOKED = { sent: 'Looked at', gone: 'Already gone', refused: 'Open the chat instead' }
@@ -13,7 +13,9 @@ const LOOKED = { sent: 'Looked at', gone: 'Already gone', refused: 'Open the cha
 export const SETTLE = 500
 let movedAt = -Infinity
 export const isSettling = e => e.detail > 0 && performance.now() - movedAt < SETTLE
-const WARNS = { 'same-file': 'Same file', 'prod-write': 'Prod write', stuck: 'Stuck', failing: 'Failing' }
+const WARNS = { 'same-file': 'Same file', 'prod-write': 'Prod write', stuck: 'Stuck', failing: 'Failing', 'other-branch': 'Other branch' }
+// Listed for the record: never counted, never red, and after the rest
+const isQuiet = w => w.kind === 'other-branch'
 const EMPTY = { needs: 'Nothing needs you', prs: 'No pull requests yet. Those your agents open show up here, read with the GitHub CLI (gh auth login).', warnings: 'No warnings', today: 'Reading the day…' }
 const DEMO_DAY = 'Merged today\n- #106 Update the docs\n\nWaiting on you\n- Keep the old value, or take the new one?\n\nStill running\n- Build the cart API'
 const FOUND = { ok: 'OK', problem: 'Problem', off: 'Off', unknown: 'Not known' }
@@ -38,7 +40,7 @@ export const emptyOffice = d => d.isHidden ? HIDDEN[d.selected === 'all' ? 'all'
 
 // Words typed but not sent yet, kept while the rows are rebuilt
 const drafts = new Map()
-let tab = 'needs', isOpen = null, isOthersOpen = null, isOlderOpen = false, isReadyOpen = true, drawn = '', drawnTab = '', report = null, setup = null, at = -1, seenAt = 0
+let tab = 'needs', isOpen = null, isOthersOpen = null, isAwayOpen = null, isOlderOpen = false, isReadyOpen = true, drawn = '', drawnTab = '', report = null, setup = null, at = -1, seenAt = 0
 // A sandboxed frame may refuse storage, then the marker lasts as long as the page
 try { seenAt = Number(localStorage.getItem('seenAt')) || 0 } catch { /* no storage */ }
 function markSeen() { if (!office.data || office.isDemo) return; seenAt = office.data.now; try { localStorage.setItem('seenAt', seenAt) } catch { /* no storage */ } }
@@ -105,10 +107,11 @@ const hint = n => isTerminalQuestion(n) && el('span', 'hint', 'Answer it in its 
 const where = n => !n.agentId && n.place && el('span', 'where', placeLine(n.place))
 // Beside a command shown whole, a shortened wording of it would only mislead
 const wording = (n, context) => n.answer === 'decide' && isOffered(n) ? [el('span', 'what', 'Wants to run this command')] : [el('span', 'what', n.text), context && el('span', 'ctx', context)]
+const tagKind = (n, cls) => el('em', n.kind === 'stopped' ? 'stop' : cls, ASKS[n.kind])
 function needRow(n) {
   // A background job has no desk, so without a chat it is only read
   const isChat = canChat(n.agentId), open = isChat ? () => openChat(n.agentId) : n.kind === 'background' ? null : () => show(n.person), label = isChat ? 'Open chat' : showLabel(n.person)
-  const meta = [el('em', 'ask', ASKS[n.kind]), tool(n), offer(n), el('b', '', n.who), el('i', '', n.session), isNew(n.at) && el('mark', '', 'New'), age(n.at)]
+  const meta = [tagKind(n, 'ask'), tool(n), offer(n), el('b', '', n.who), el('i', '', n.session), isNew(n.at) && el('mark', '', 'New'), age(n.at)]
   const parts = [...wording(n, n.context), where(n), hint(n), drawUnsure(n)]
   const b = isPlain(n) ? row(open, meta, ...parts, choices(n), open && go(label)) : answerRow(n, meta, parts, open, label)
   b.dataset.person = n.person; b.dataset.id = n.id; return b
@@ -116,7 +119,7 @@ function needRow(n) {
 // A chat the office does not show has no desk to go to, so without a chat to open it is only read
 function otherRow(n) {
   const isChat = canChat(n.agentId), open = isChat ? () => openChat(n.agentId) : null
-  const meta = [el('em', 'quiet', ASKS[n.kind]), tool(n), offer(n), el('b', '', n.session), isNew(n.at) && el('mark', '', 'New'), age(n.at, 'waiting ')]
+  const meta = [tagKind(n, 'quiet'), tool(n), offer(n), el('b', '', n.session), isNew(n.at) && el('mark', '', 'New'), age(n.at, 'waiting ')]
   const parts = [...wording(n, n.kind === 'background' && n.context), where(n), hint(n), drawUnsure(n)]
   const b = isPlain(n) ? row(open, meta, ...parts, choices(n), isChat && go('Open chat')) : answerRow(n, meta, parts, open, 'Open chat')
   b.classList.add('other'); b.dataset.id = n.id; return b
@@ -130,11 +133,11 @@ function readyRow(r) {
 }
 const rowFor = n => n.isReady ? readyRow(n) : n.isOther ? otherRow(n) : needRow(n)
 // A heading that folds the rows under it away
-function fold(label, list, isShown, flip) {
+function fold(label, list, isShown, flip, make = rowFor) {
   if (!list.length) return []
   const head = el('button', 'group', label); head.append(el('span', '', String(list.length)))
   head.setAttribute('aria-expanded', isShown); head.dataset.role = 'fold:' + label; head.onclick = () => { flip(); draw() }
-  return [head, ...isShown ? list.map(rowFor) : []]
+  return [head, ...isShown ? list.map(make) : []]
 }
 // Somebody with no sessions can look around first
 export const offerDemo = () => !office.data.sessions.length && !office.data.isHidden && !office.isDemo ? [press('act', 'See a demo', () => startDemo())] : []
@@ -142,10 +145,11 @@ export const offerDemo = () => !office.data.sessions.length && !office.data.isHi
 export const offerHelp = () => emptyOffice(office.data) ? [...offerDemo(), press('act', 'Check setup', () => showTab('setup'))] : []
 function needRows(all) {
   const done = (office.data.ready || []).map(r => ({ ...r, isReady: true })).sort((a, b) => a.at - b.at)
-  const mine = watched(all), others = all.filter(n => n.isOther && !n.isOld), older = [...all.filter(n => n.isOld), ...done.filter(r => r.isOld)], rows = mine.length ? mine.map(needRow) : [el('p', 'empty', emptyOffice(office.data) || EMPTY.needs)]
+  const fresh = done.filter(r => !r.isOld), away = fresh.filter(r => isElsewhere(r.person))
+  const mine = watched(all), others = [...all.filter(n => n.isOther && !n.isOld), ...away], older = [...all.filter(n => n.isOld), ...done.filter(r => r.isOld)], rows = mine.length ? mine.map(needRow) : [el('p', 'empty', emptyOffice(office.data) || EMPTY.needs)]
   rows.push(...offerHelp())
   const isShown = isOthersOpen ?? others.length <= 3
-  return [...rows, ...fold('Ready to look at', done.filter(r => !r.isOld), isReadyOpen, () => { isReadyOpen = !isReadyOpen }), ...fold('Other chats', others, isShown, () => { isOthersOpen = !isShown }), ...fold('Older', older, isOlderOpen, () => { isOlderOpen = !isOlderOpen })]
+  return [...rows, ...fold('Ready to look at', fresh.filter(r => !away.includes(r)), isReadyOpen, () => { isReadyOpen = !isReadyOpen }), ...fold('Other chats', others, isShown, () => { isOthersOpen = !isShown }), ...fold('Older', older, isOlderOpen, () => { isOlderOpen = !isOlderOpen })]
 }
 const sizeOf = p => p.additions !== undefined && `+${p.additions} -${p.deletions || 0}, ${p.changedFiles || 0} ${p.changedFiles === 1 ? 'file' : 'files'}`
 // The other open pull requests that change the same files, with up to three of their names
@@ -176,14 +180,22 @@ function prRow(p) {
   if (who) who.style.background = color
   const next = isDone(p) ? p.state === 'merged' ? 'Merged' : 'Closed' : p.next || (p.state === 'draft' ? 'Draft' : 'Open')
   const open = isGithub(p.url) ? () => openUrl(p.url) : null, meta = [el('b', '', '#' + p.number), who, p.updatedAt && age(p.updatedAt)]
-  const parts = [el('span', 'what', next), el('span', 'ctx', p.title), sizeOf(p) && el('span', 'size', sizeOf(p)), ...isDone(p) ? [] : (p.sameFiles || []).map(s => el('span', 'same', sameLine(s))), p.isStale && unanswered(p)]
-  const b = !isDone(p) && (p.fix || fixAsk(p).status) ? linkedRow(meta, parts, open, 'Open pull request', [fixButton(p)]) : row(open, meta, ...parts)
+  const closed = p.isChatClosed && el('span', 'size', 'Chat closed'), canFix = !isDone(p) && !p.isChatClosed && (p.fix || fixAsk(p).status)
+  const parts = [el('span', 'what', next), el('span', 'ctx', p.title), closed, sizeOf(p) && el('span', 'size', sizeOf(p)), ...isDone(p) ? [] : (p.sameFiles || []).map(s => el('span', 'same', sameLine(s))), p.isStale && unanswered(p)]
+  const b = canFix ? linkedRow(meta, parts, open, 'Open pull request', [fixButton(p)]) : row(open, meta, ...parts)
   if (isDone(p)) b.classList.add('past')
   b.dataset.id = p.url; return b
 }
 function warningRow(w) {
-  const person = w.people[0], act = isGithub(w.url) ? () => openUrl(w.url) : person ? () => show(person) : null
-  return row(act, [el('em', 'warn', WARNS[w.kind]), el('b', '', names(w.people)), isNew(w.at) && el('mark', '', 'New'), age(w.at)], el('span', 'what', w.text), act && go(isGithub(w.url) ? 'Open pull request' : showLabel(person)))
+  // Somebody in view is the better one to show
+  const person = w.people.find(findShown) || w.people[0], act = isGithub(w.url) ? () => openUrl(w.url) : person ? () => show(person) : null, who = names(w.people)
+  const b = row(act, [el('em', isQuiet(w) ? 'quiet' : 'warn', WARNS[w.kind]), who && el('b', '', who), isNew(w.at) && el('mark', '', 'New'), age(w.at)], el('span', 'what', w.text), act && go(isGithub(w.url) ? 'Open pull request' : showLabel(person)))
+  if (isQuiet(w)) b.classList.add('hush')
+  return b
+}
+function warningRows(all) {
+  const ranked = [...all].sort((a, b) => isQuiet(a) - isQuiet(b)), away = ranked.filter(w => w.people.length && w.people.every(isElsewhere)), isShown = isAwayOpen ?? away.length <= 3
+  return [...ranked.filter(w => !away.includes(w)).map(warningRow), ...fold('Other chats', away, isShown, () => { isAwayOpen = !isShown }, warningRow)]
 }
 const ask = () => { report = office.isDemo ? { text: DEMO_DAY } : null; if (!office.isDemo) send({ summary: true }) }
 // Says whether it was copied; when not, the text is left selected
@@ -222,18 +234,18 @@ function draw() {
   // The list view is the team, and on a small screen it takes the room the panel would open into
   const team = $('#tabs [data-tab=team]'); team.hidden = office.isList; if (office.isList && tab === 'team') tab = 'needs'
   const all = items(d), open = isOpen ?? (!isSheet() || !office.isList && (watched(all.needs).length > 0 || !d.people.length))
-  const counts = { needs: watched(all.needs).length, prs: all.prs.filter(p => !isDone(p)).length, warnings: all.warnings.length }
+  const counts = { needs: watched(all.needs).length, prs: all.prs.filter(p => !isDone(p)).length, warnings: all.warnings.filter(w => !isQuiet(w)).length }
   for (const b of $('#tabs').children) { const t = b.dataset.tab, n = b.querySelector('span'); b.setAttribute('aria-selected', open && t === tab); if (n) { n.hidden = !counts[t]; set(n, String(counts[t])) } }
   const isToggled = $('#body').hidden === open; $('#body').hidden = !open
   $('#list').hidden = tab !== 'team'; const box = $('#items'); box.hidden = tab === 'team'
-  const list = all[tab], key = JSON.stringify([tab, list, tab === 'worktrees' && readTreesState(), tab === 'needs' && d.ready, report, setup, seenAt, isOthersOpen, isOlderOpen, isReadyOpen, d.canOpen, office.isDemo, office.isList, office.isStale, (d.home || []).map(h => h.id), [...sent], emptyOffice(d), list && names(all.warnings.flatMap(w => w.people))])
+  const list = all[tab], key = JSON.stringify([tab, list, tab === 'worktrees' && readTreesState(), tab === 'needs' && d.ready, report, setup, seenAt, d.selected, d.people.map(p => p.id), isOthersOpen, isAwayOpen, isOlderOpen, isReadyOpen, d.canOpen, office.isDemo, office.isList, office.isStale, (d.home || []).map(h => h.id), [...sent], emptyOffice(d), list && names(all.warnings.flatMap(w => w.people))])
   if (tab !== 'team' && key !== drawn) {
     // Coming from another tab is not the rows moving under the pointer
     const isGuarded = tab === 'needs' || tab === drawnTab && (tab === 'prs' || tab === 'worktrees')
     drawn = key; drawnTab = tab; const active = box.contains(document.activeElement) ? document.activeElement : null, held = active?.closest('[data-id]'), at = held ? -1 : [...box.children].indexOf(active)
     const caret = active?.tagName === 'INPUT' ? [active.selectionStart, active.selectionEnd] : null
     const tops = () => new Map([...box.querySelectorAll('.item[data-id]')].map(e => [e.dataset.id, e.offsetTop])), before = tops()
-    box.replaceChildren(...tab === 'today' ? todayRows() : tab === 'setup' ? setupRows() : tab === 'worktrees' ? drawTreeRows() : tab === 'needs' ? needRows(list) : list.length ? tab === 'prs' ? prRows(list) : list.map(warningRow) : [el('p', 'empty', EMPTY[tab])])
+    box.replaceChildren(...tab === 'today' ? todayRows() : tab === 'setup' ? setupRows() : tab === 'worktrees' ? drawTreeRows() : tab === 'needs' ? needRows(list) : list.length ? tab === 'prs' ? prRows(list) : warningRows(list) : [el('p', 'empty', EMPTY[tab])])
     if (isGuarded && before.size && [...tops()].some(([id, y]) => before.get(id) !== y)) movedAt = performance.now()
     if (active && !held && active.dataset.role) box.querySelector(`[data-role="${active.dataset.role}"]`)?.focus()
     else if (at >= 0) box.children[at]?.focus()
