@@ -230,11 +230,11 @@ export function closeCard() {
   if (isHeld && opener?.isConnected) opener.focus({ preventScroll: true })
   if (office.room) frameAll()
 }
-// Somebody who went home has a task, a last step and a place, and nothing that is happening now
+// Somebody who went home has a task, a last step, a place and maybe a review, and nothing that is happening now
 function drawAway(p, data) {
   set($('#card h2'), p.name); set($('#card em'), 'Went home'); set($('#card .role'), placeLine(p.place)); set($('#card .task'), p.task); set($('#card .doing'), p.last); set($('#card .facts'), `went home ${ago(data.now - p.at)} ago`)
-  for (const sel of ['.blocked', '.proof', '.review', '.context']) $('#card ' + sel).hidden = true
-  drawFiles({ id: p.id }); $('#card ol').replaceChildren()
+  for (const sel of ['.blocked', '.proof', '.context']) $('#card ' + sel).hidden = true
+  drawReview(p, data.now); drawFiles({ id: p.id }); $('#card ol').replaceChildren()
 }
 export function detail() {
   const data = office.data, p = findShown(office.openId); if (!p) return closeCard()

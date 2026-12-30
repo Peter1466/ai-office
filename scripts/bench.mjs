@@ -652,7 +652,9 @@ if (mode === 'smoke') {
     await send('Emulation.setDeviceMetricsOverride', { width: 1400, height: 900, deviceScaleFactor: 2, mobile: false })
     const gone = reviewed({ state: 'approved' }); gone.home = [{ id: 'gone', name: 'Lead', task: 'Old task', agentId: '', at: now, last: 'Ran the tests', place: null }]
     await post(gone); await run('__step(5)'); await run(`document.querySelector('#list [data-id=gone]').click(); __step(5)`)
-    check('somebody who went home shows no review', await line() === '')
+    check('somebody who went home without a review shows none', await line() === '')
+    gone.home[0].review = { state: 'approved', round: 1, count: 0, reason: '', isEdited: false, at: now - 4 * 60000 }; await post(gone); await run('__step(5)')
+    check('and a lead who went home keeps the last answer', await line() === 'Codex approved in round 1 · 4m ago')
     await click('#card .close'); await post(office(12)); await run('__step(5)')
   }
   // Proof, files and chat size

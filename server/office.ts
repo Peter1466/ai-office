@@ -424,7 +424,7 @@ function readOffice(asked, isCounting = false) {
   const warnings = warningsOf(people, fileOf, now)
   const flagged = new Set([...needs.filter(n => !n.isOld), ...warnings].flatMap(x => x.people || x.person))
   const gone = new Set(people.filter(p => isResting(p, { want, people, flagged, tally: fileOf(p), now })))
-  const homeOf = (p, at) => ({ id: p.id, name: p.name, task: p.task, agentId: p.agentId, at, last: p.lastAction?.text || '', place: p.place })
+  const homeOf = (p, at) => ({ id: p.id, name: p.name, task: p.task, agentId: p.agentId, at, last: p.lastAction?.text || '', place: p.place, review: p.review || null })
   const home = [...[...gone].map(p => homeOf(p, p.t.mtime)), ...wentHome.map(o => homeOf(o.person, o.at))]
   const listed = others.filter(o => o.isListed)
   const isOwn = n => n.person === want || n.person.startsWith(want + ':')

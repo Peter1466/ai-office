@@ -29,7 +29,8 @@ In the background. Change no file of the project until it ends; it wakes you.
 ```sh
 umask 077; D={{REVIEWS}}/"${CLAUDE_CODE_SESSION_ID:?}"/TASK; N=1
 perl -MJSON::PP -e 'local $/; open F, "<", shift or exit 1; my $v = eval { decode_json(<F>)->{codexReview} }; exit !(JSON::PP::is_bool($v) && $v)' {{SETTINGS}} &&
-perl -e '$t = shift; $p = fork // exit 1; if (!$p) { setpgrp; exec @ARGV; exit 127 } sub stop { kill "TERM", -$p; sleep 2; kill "KILL", -$p; exit shift } $SIG{ALRM} = sub { stop(142) }; $SIG{$_} = sub { stop(143) } for qw(TERM INT HUP); alarm $t; waitpid $p, 0; exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' 900 codex exec -s read-only --ignore-user-config --ignore-rules{{MODEL}} -c 'model_reasoning_effort="high"' -C "WORKTREE" -o "$D/$N.answer.md" - 2> "$D/$N.error.txt" < "$D/$N.brief.md" > /dev/null
+perl -e '$t = shift; $p = fork // exit 1; if (!$p) { setpgrp; exec @ARGV; exit 127 } sub stop { kill "TERM", -$p; sleep 2; kill "KILL", -$p; exit shift } $SIG{ALRM} = sub { stop(142) }; $SIG{$_} = sub { stop(143) } for qw(TERM INT HUP); alarm $t; waitpid $p, 0; exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' 900 codex exec -s read-only --ignore-user-config --ignore-rules{{MODEL}} -c 'model_reasoning_effort="high"' -C "WORKTREE" -o "$D/$N.draft.md" - 2> "$D/$N.error.txt" < "$D/$N.brief.md" > /dev/null &&
+mv "$D/$N.draft.md" "$D/$N.answer.md"
 ```
 It worked only if it ended with 0 and the first line of `$N.answer.md` is a verdict. Never write or edit an answer file yourself.
 

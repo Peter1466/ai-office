@@ -705,7 +705,13 @@ test('the real command block reviews read only, obeys the setting and stops a ha
     const wrapped = makeFakeCodex(`(sleep 4; printf 'APPROVED\\n' > "$out") & wait`), cut = wrapped.sh(`${fill(run).replace(' 900 ', ' 1 ')}\necho $?`, env)
     assert.equal(cut.stdout, '142\n', cut.stderr)
     await new Promise(done => setTimeout(done, 3000))
-    assert.ok(!fs.existsSync(path.join(folder, '1.answer.md')), 'the wrapped one went on')
+    assert.ok(!fs.existsSync(path.join(folder, '1.draft.md')), 'the wrapped one went on')
+
+    // One that breaks after it wrote its answer has not approved anything
+    fs.rmSync(path.join(folder, 'skipped.txt'), { force: true })
+    const broken = makeFakeCodex(`printf 'APPROVED\\n' > "$out"; exit 1`)
+    assert.equal(broken.sh(`${fill(run)}\necho $?`, env).stdout, '1\n')
+    assert.equal(readReview(id, 0).state, 'asked')
 
     const bare = makeFakeCodex(), other = script => script.replaceAll('TASK', 'no-brief').replace('WORKTREE', bare.work)
     bare.sh(other(check), env)
@@ -1498,6 +1504,9 @@ test('an idle lead goes home after three minutes, keeps its chat, and returns as
   assert.ok(early.here && !early.gone)
   const late = await restedFor(s, 3.1)
   assert.deepEqual([late.here, late.gone?.id, late.gone?.agentId], [undefined, s.id, 'agent-' + s.id])
+  assert.equal(late.gone.review, null)
+  await makeReview(s.id, 'task', [['1.brief.md', 'brief', 9], ['1.answer.md', 'APPROVED', 6]])
+  assert.deepEqual([(await restedFor(s, 3.1)).gone.review.state], ['approved'], 'the last answer stays with a lead who went home')
   assert.equal(late.left, early.left + 1)
   assert.ok(late.r.sessions.some(x => x.id === s.id))
   assert.ok(officeState(s.id).people.some(p => p.id === s.id), 'the picked session is never an empty room')
