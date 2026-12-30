@@ -26,7 +26,7 @@ export const newTally = () => ({
   ids: new Map(), tokens: { input: 0, cached: 0, output: 0 }, busy: 0, mark: 0,
   asking: new Set(), writing: new Map(), writes: new Map(), risky: new Map(), prod: [],
   files: new Map(), edit: null, checking: new Map(), checks: new Map(), unsure: new Map(), scripts: new Map(), blind: new Map(), monitors: new Map(), background: new Map(), context: { used: 0, compactions: 0 },
-  calls: new Map(), reply: { at: 0, cacheTime: 0 },
+  calls: new Map(), reply: { at: 0, cacheTime: 0 }, lead: '',
 })
 const MAPS = ['asked', 'found', 'ids', 'writing', 'writes', 'risky', 'files', 'checking', 'checks', 'unsure', 'scripts', 'blind', 'monitors', 'background', 'calls']
 
@@ -207,10 +207,15 @@ async function scanSession(state, id, file, crew) {
   // Those of Codex who left are on no list, only in their logs
   const team = isCodexLog(file) ? listTeamLogs(id, file) : { files: [], isUnsure: false }, mates = [...new Set([...crew, ...team.files])]
   for (const f of [file, ...subs, ...mates]) {
-    try { for (const [url, at] of (await scanFile(f, f !== file)).found) state.urls.set(url, at) } catch { isUnread = true /* gone or being rewritten */ }
+    try {
+      const tally = await scanFile(f, f !== file)
+      for (const [url, at] of tally.found) state.urls.set(url, at)
+      if (mates.includes(f)) tally.lead = id
+    } catch { isUnread = true /* gone or being rewritten */ }
   }
-  const lead = tallies.get(file)
-  Object.assign(state, { isUnread, isRead: true, use: lead?.isRead ? sumUse(lead, listMates(file, mates), isUnread || team.isUnsure) : null })
+  // By the name kept with their counts, as Codex moves a log away once its chat is archived
+  const lead = tallies.get(file), named = [...tallies].filter(([, t]) => t.lead === id).map(([f]) => f)
+  Object.assign(state, { isUnread, isRead: true, use: lead?.isRead ? sumUse(lead, listMates(file, named), isUnread || team.isUnsure) : null })
 }
 // Starts the next background reading of a session when the last one is old, and answers from what is known
 export function openedBy(id, file, crew = []) {

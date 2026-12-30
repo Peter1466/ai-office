@@ -11,6 +11,6 @@ export function sayHeld({ usage, context }) {
   return [used, holds].filter(Boolean).join(' · ')
 }
 const sayReread = cold => `reads about ${count(cold.tokens)} tokens again`
-export const sayCold = (cold, now) => cold ? `Resting ${waited(now - cold.since)}. Your next message ${sayReread(cold)}. For a new task, a new chat reads less.` : ''
+export const sayCold = (cold, now) => cold ? `Last reply ${waited(now - cold.since)} ago. Your next message ${sayReread(cold)}. For a new task, a new chat reads less.` : ''
 // The list's line, with the cold part first so that a narrow row keeps it
 export const saySpend = ({ usage, cold }) => [cold ? 'Next message ' + sayReread(cold) : '', sayUsed(usage)].filter(Boolean).join(' · ')

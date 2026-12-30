@@ -435,7 +435,7 @@ function readOffice(asked, isCounting = false, agentId = '') {
         // Something to read, and nobody of the team at work who could change it meanwhile
         const isAtRest = p.lead && s.status === 'idle' && !p.isShellRunning && !team.here.some(m => /^(working|thinking)$/.test(m.status))
         // Until the log is read to its end, a reply just written would look like an old one
-        p.cold = isAtRest && s.tool !== 'codex' && !p.doubt && tally?.isRead && tally.offset >= p.t.offset ? readCold(tally, now) : null
+        p.cold = isAtRest && !team.here.some(m => m.status === 'waiting') && s.tool !== 'codex' && !p.doubt && tally?.isRead && tally.offset >= p.t.offset ? readCold(tally, now) : null
         p.usage = p.lead && !isCounting && !p.isUnreadable && opened.get(s.sessionId)?.use || null
         p.canAskCodex = isAtRest && s.tool !== 'codex' && !!record && p.changedAt > 0 && !(p.review?.state === 'approved' && !p.review.isEdited) && !hasAskedCodex(p)
       }

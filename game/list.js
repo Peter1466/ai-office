@@ -93,7 +93,8 @@ function drawRow(r, now) {
   set(does, (r.doubt ? [r.doubt, r.task] : [[r.step, r.left].filter(Boolean).join(', '), r.task, r.text]).filter(Boolean).join(' · ')); does.title = does.textContent
   tell(b, 'aria-label', [r.name, (r.isGone ? 'gone' : r.state.toLowerCase()), !r.isGone && spoken(now - r.since), r.step, r.left, r.task, r.doubt, sayCheckout(r.checkout), r.spend].filter(Boolean).join(', '))
   // This line makes a row taller, so it comes and goes only while nobody is on the rows
-  if (spend.hidden === !r.spend || !isHeld()) { spend.hidden = !r.spend; set(spend, r.spend || ''); spend.title = spend.textContent }
+  if (!isHeld()) spend.hidden = !r.spend
+  set(spend, r.spend || ''); spend.title = spend.textContent
   if (r.step && !r.isGone && !r.isAway) drawSteps(bar, r.who); else bar.hidden = true
   tell(b, 'aria-disabled', String(!!r.isGone)); tell(b, 'aria-current', String(office.openId === r.id))
   return li

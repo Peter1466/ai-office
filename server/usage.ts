@@ -24,7 +24,7 @@ export function sumUse(lead, mates, isAtLeast) {
   })
   const byHelpers = sum(others), tokens = own + byHelpers
   // A log with lines but no counts is one just begun, or in a shape not known
-  const isUncounted = [lead, ...mates].some(t => t.offset && !sum(Object.values(t.tokens)))
+  const isUncounted = [lead, ...mates].some(t => t.offset && !t.ids.size)
   return tokens ? { tokens, byHelpers, helpers: others.filter(Boolean).length, isAtLeast: isAtLeast || isUncounted } : null
 }
 
