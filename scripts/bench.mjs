@@ -174,7 +174,8 @@ async function checkClient(check) {
   check('and a fresh one is', mounted(true) === 1)
   check('a chosen view is kept', await ask({ remember: { session: 's' } }) === JSON.stringify([[['office.remember', { session: 's' }]], []]))
   check('and so is the list switch', await ask({ remember: { isList: true } }) === JSON.stringify([[['office.remember', { isList: true }]], []]))
-  check('nothing else is passed on as a choice', await ask({ remember: { isList: 'yes', session: 7, other: 1 } }) === JSON.stringify([[], []]) && await ask({ remember: {} }) === JSON.stringify([[], []]))
+  check('and so is a minimized panel', await ask({ remember: { isFolded: true } }) === JSON.stringify([[['office.remember', { isFolded: true }]], []]))
+  check('nothing else is passed on as a choice', await ask({ remember: { isList: 'yes', isFolded: 1, session: 7, other: 1 } }) === JSON.stringify([[], []]) && await ask({ remember: {} }) === JSON.stringify([[], []]))
   const done = { id: 's:1', agentId: 'agent-done', person: 'p1', who: 'Worker 1', session: 'Demo', text: 'Done.', at: reading.now, tool: 'claude', provider: '', isOld: false, place: null }
   reading.ready = [done]; const chats = []
   node = { type: full.addAgentPanel.Component, props: { ...props, navigation: { openAgent: to => chats.push(to.agentId) } } }; while (typeof node.type === 'function') node = node.type(node.props)
@@ -614,6 +615,29 @@ async function checkList(check) {
   await send('Emulation.setDeviceMetricsOverride', { width: 1400, height: 900, deviceScaleFactor: 2, mobile: false })
 }
 
+// Minimized, the panel is one line with the counts, and it starts that way the next time
+async function checkFold(check, { click, sent, press }) {
+  const size = (width, height) => send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
+  const shot = async name => (await sleep(300), fs.writeFileSync(path.join(out, name + '.png'), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64')))
+  const start = async (data = {}) => { await open('#virtual'); await run('__step(2)'); await recordRequests(); await post({ ...office(12), ...data }); await run('__step(300)'); await sent() }
+  const look = () => run(`(() => { const side = document.querySelector('#side').getBoundingClientRect(), f = document.querySelector('#fold'), r = f.getBoundingClientRect(); return { height: side.height, isIn: side.left >= 0 && side.right <= innerWidth && side.bottom <= innerHeight && r.right <= side.right && r.width >= 22, says: f.getAttribute('aria-label') + ' ' + f.getAttribute('aria-expanded'), tabs: [...document.querySelectorAll('#tabs button')].filter(b => b.offsetParent).map(b => b.dataset.tab).join() } })()`)
+  for (const [width, height, name] of [[1400, 900, 'wide'], [700, 800, 'half'], [400, 800, 'narrow'], [800, 500, 'short']]) {
+    await size(width, height); await start(); await click('#tabs [data-tab=prs]'); await sent(); const before = await look(); await shot('fold-open-' + name)
+    check(`the panel has a Minimize button at ${width}px`, before.isIn && before.says === 'Minimize true')
+    await click('#fold'); await run('__step(300)'); const after = await look(); await shot('fold-' + name)
+    check(`minimized it is one line with the counts at ${width}px (${after.height}, ${after.tabs})`, after.isIn && after.height <= 44 && after.says === 'Open the panel false' && after.tabs === 'needs,prs,warnings')
+    check(`and that is kept at ${width}px`, (await sent()) === '{"remember":{"isFolded":true}}')
+    await click('#fold'); check(`it opens again on the same tab at ${width}px`, await run(`document.querySelector('#tabs [aria-selected=true]').dataset.tab`) === 'prs' && (await sent()) === '{"remember":{"isFolded":false}}')
+  }
+  await size(400, 800); await start({ isFolded: true }); check('a panel minimized last time starts so, also with somebody waiting', await run(`document.querySelector('#body').hidden`))
+  await click('#tabs [data-tab=needs]'); await post({ ...office(12), isFolded: true }); await run('__step(5)'); check('a count opens its tab, and no later reading closes it', !await run(`document.querySelector('#body').hidden`) && (await sent()) === '')
+  await click('#tabs [data-tab=team]'); await run(`document.querySelector('#tabs [data-tab=team]').focus()`); await press('Escape')
+  check('the keyboard is not lost with a tab that goes', await run(`document.activeElement.id`) === 'fold')
+  await start({ needs: [], warnings: [], prs: [] }); await run(`if (!document.querySelector('#body').hidden) document.querySelector('#fold').click()`); check('with nothing to count, Needs you stays', (await look()).tabs === 'needs')
+  await start(office(0)); await run(`document.querySelector('#items .act').click(); __step(10)`); await sent(); await click('#fold'); check('a demo does not keep it', (await sent()) === '')
+  await size(1400, 900)
+}
+
 // Allow once and Deny: only a click that was meant for that command may send anything
 async function checkDecide(check) {
   const sent = async () => { await delivered(); return run(`__sent.splice(0).join(' ')`) }
@@ -1037,6 +1061,7 @@ if (mode === 'smoke') {
   await click('#items .item:nth-child(1) .go'); check('a need with no chat shows the desk instead', (await sent()) === '' && !(await run(`document.querySelector('#card').hidden`)) && await run(`document.querySelector('#card .chat').hidden`))
   await press('Escape'); check('Esc closes the card first', await run(`document.querySelector('#card').hidden`) && await on() === 'needs')
   await press('Escape'); check('Esc then closes the panel', await on() === 'closed')
+  await checkFold(check, { click, sent, press }); await open('#virtual'); await run('__step(2)'); await recordRequests(); await feed(12); await run('__step(300)'); await press('Escape')
   await press('p'); check('P opens pull requests', await on() === 'prs')
   await click('#items button.item'); check('a pull request asks for its GitHub page', (await sent()) === '{"url":"https://github.com/demo/demo/pull/102"}')
   await press('t'); check('T opens the team', await on() === 'team' && await run(`document.querySelectorAll('#list > button').length`) === 12)

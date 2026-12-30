@@ -469,7 +469,7 @@ function readOffice(asked, isCounting = false) {
   const listed = others.filter(o => o.isListed)
   const isOwn = n => n.person === want || n.person.startsWith(want + ':')
   const state = {
-    now, selected: want, isList: !!view.get('isList'), left: home.length, home, ready,
+    now, selected: want, isList: !!view.get('isList'), isFolded: !!view.get('isFolded'), left: home.length, home, ready,
     // Alive but left out by the "show" setting, which must not read as ended
     isHidden: want === 'all' ? !sessions.length && !listed.length && live.length + others.length > 0
       : !chosen.length && (live.some(s => s.sessionId === want) || others.some(o => !o.isListed && OTHER + o.agent.id === want)), prs, update: isCounting ? null : newVersion(), alerts: { isOn: settings().notify, canChange: canSetNotify() },

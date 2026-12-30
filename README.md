@@ -71,7 +71,7 @@ Plugins are trusted code: they run with your user's access. Read the code first 
 | Enter | List view: open the chat, or the card when there is no chat |
 | Space | List view: open or close the card |
 | / | List view: filter |
-| Esc | Leave the filter, then close |
+| Esc | Leave the filter, close the card, then minimize the panel |
 
 Keys work once you have clicked in the office. Walking keys and E do nothing in the list view.
 

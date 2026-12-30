@@ -164,9 +164,9 @@ function OfficeView({ theme, navigation }: Pick<PluginScreenProps, "theme" | "na
       .finally(() => sending.current.delete(key));
   };
 
-  // Only the two things the office can keep; a failed save costs nothing but the next opening
-  const remember = ({ session, isList }: { session?: unknown; isList?: unknown }) => {
-    const chosen = { ...(typeof session === "string" && session.length <= 200 && { session }), ...(typeof isList === "boolean" && { isList }) };
+  // Only the three things the office can keep; a failed save costs nothing but the next opening
+  const remember = ({ session, isList, isFolded }: { session?: unknown; isList?: unknown; isFolded?: unknown }) => {
+    const chosen = { ...(typeof session === "string" && session.length <= 200 && { session }), ...(typeof isList === "boolean" && { isList }), ...(typeof isFolded === "boolean" && { isFolded }) };
     if (Object.keys(chosen).length) void sendRemember(chosen).catch(() => {});
   };
 
