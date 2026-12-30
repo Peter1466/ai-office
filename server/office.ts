@@ -96,10 +96,17 @@ function codexChats() {
     })
   } catch (error) { warnCodex(error); return [] }
 }
+// Started by Paseo or by another chat, which decides itself whether it goes on
+const isHelper = r => !!(r.internal || r.background || r.labels?.['paseo.parent-agent-id'])
+// Paseo keeps its error also when the chat went on in a terminal; the log knows
+function isStoppedInLog(id) {
+  try { const file = sessionFile(id, isLogGone); return !!file && !!follow(file, false).stopped } catch { return false }
+}
 // Paseo closes a chat after an hour without work. One that stopped before it was done is still open to the person
 function pausedChats(records, live) {
   const running = new Set(live.map(s => s.sessionId)), now = Date.now()
-  return [...records].filter(([id, r]) => r.provider === 'claude' && r.lastStatus === 'closed' && r.lastError && !r.internal && !running.has(id) && now - Date.parse(r.updatedAt) < READY_KEPT)
+  const isLeft = r => r.provider === 'claude' && r.lastStatus === 'closed' && r.lastError && !isHelper(r) && !r.isReplaced && now - Date.parse(r.updatedAt) < READY_KEPT
+  return [...records].filter(([id, r]) => isLeft(r) && !running.has(id) && isStoppedInLog(id))
     .map(([sessionId, r]) => ({ sessionId, cwd: r.cwd || '', name: r.title || '', startedAt: Date.parse(r.createdAt) || 0, status: 'paused' }))
 }
 // Both tools' open chats, oldest first; a Codex one is busy while its log has an unfinished turn
@@ -240,7 +247,7 @@ function listReady(p, { record, name, people, startedAt, hiddenUntil, now }) {
 
 // Paseo keeps one record per agent; the newest one that resumed a session speaks for it
 function paseoRecords() {
-  const root = path.join(PASEO, 'agents'), bySession = new Map()
+  const root = path.join(PASEO, 'agents'), bySession = new Map(), archived = new Map()
   let folders = []
   try { folders = fs.readdirSync(root) } catch { return bySession }
   for (const folder of folders) {
@@ -250,10 +257,13 @@ function paseoRecords() {
       if (!f.endsWith('.json')) continue
       try {
         const r = readJson(path.join(root, folder, f)), id = r.persistence?.sessionId
-        if (id && !r.archivedAt && !(bySession.get(id)?.updatedAt > r.updatedAt)) bySession.set(id, r)
+        if (id && r.archivedAt) { if (!(archived.get(id) > r.updatedAt)) archived.set(id, r.updatedAt); continue }
+        if (id && !(bySession.get(id)?.updatedAt > r.updatedAt)) bySession.set(id, r)
       } catch { /* being rewritten */ }
     }
   }
+  // A newer one was archived, so this older one does not speak for a chat that is closed
+  for (const [id, r] of bySession) r.isReplaced = archived.get(id) > r.updatedAt
   return bySession
 }
 

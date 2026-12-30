@@ -4982,9 +4982,10 @@ test('nothing is sent to a stopped chat that cannot take it, and the answer says
 })
 test('a message Paseo keeps in its queue is taken back, and not called sent', async t => {
   configure(BASE)
-  for (const [isLeft, status, state] of [[false, 'failed', 'ready'], [true, 'unsure', 'sent']]) {
+  // The last one is slow to start, and only then refused
+  for (const [isLeft, status, state, startsFor = 0] of [[false, 'failed', 'ready'], [true, 'unsure', 'sent'], [false, 'failed', 'ready', 20]]) {
     const s = makeStopped(), { paseo } = fakePaseo({ status: 'error' }), ref = paseo.agents.ref, items = [], back = []
-    const queue = { list: async () => ({ held: true, items }), withdraw: async id => { back.push(id); return { withdrawn: !isLeft } } }
+    let looks = 0; const queue = { list: async () => { if (items[0]) items[0].state = looks++ < startsFor ? 'dispatching' : 'queued'; return { held: true, items } }, withdraw: async id => { back.push(id); return { withdrawn: !isLeft && items[0].state === 'queued' } } }
     paseo.agents.ref = id => ({ ...ref(id), send: async (_, { messageId }) => { items.push({ id: messageId, held: true }) }, queue })
     t.mock.timers.enable({ apis: ['setTimeout'] })
     let answer
@@ -5006,12 +5007,22 @@ test('a stopped chat that Paseo closed for being idle stays, and can be told to 
   assert.equal(stopOf(s.id).resume.state, 'terminal')
   assert.deepEqual([(await resume({ needId: stopOf(s.id).id }, paseo)).status, sent.length], ['refused', 0])
   s.end()
+  // While a running chat's file is being written, nobody knows that this one is not running
+  const torn = path.join(process.env.CLAUDE_CONFIG_DIR, 'sessions', 'torn.json'); fs.writeFileSync(torn, '{')
+  assert.equal(stopOf(s.id).resume.state, 'terminal'); fs.rmSync(torn)
   assert.deepEqual([stopOf(s.id).resume.state, officeState(s.id).people[0].doubt, officeState(s.id).people[0].canAskCheck], ['ready', '', false])
   assert.deepEqual([(await resume({ needId: stopOf(s.id).id }, paseo)).status, sent.length], ['sent', 1])
-  for (const [why, extra] of Object.entries({ finished: { lastError: undefined }, archived: { archivedAt: ago(1) }, internal: { internal: true }, 'long ago': { updatedAt: ago(8 * 24 * 60) }, hidden: { title: 'private chat' } })) {
+  for (const [why, extra] of Object.entries({ finished: { lastError: undefined }, archived: { archivedAt: ago(1) }, internal: { internal: true }, helper: { labels: { 'paseo.parent-agent-id': 'a' } }, background: { background: true }, 'long ago': { updatedAt: ago(8 * 24 * 60) }, hidden: { title: 'private chat' } })) {
     const other = close(extra); other.end()
     assert.equal(stopOf(other.id), undefined, why)
   }
+  const isListed = id => officeState('all').people.some(p => p.id === id)
+  // It went on in a terminal and finished there; Paseo keeps its error
+  const over = close({}, [failed('server_error', undefined, 3), said('Done')]); over.end()
+  assert.deepEqual([isListed(over.id), isListed(s.id)], [false, true])
+  const twice = close({ updatedAt: ago(5) }); twice.end()
+  write(path.join(process.env.PASEO_HOME, 'agents', 'demo', 'newer-' + twice.id + '.json'), JSON.stringify({ id: 'newer', updatedAt: ago(1), archivedAt: ago(1), persistence: { sessionId: twice.id } }))
+  assert.equal(isListed(twice.id), false, 'the newer one was archived')
 })
 test('a chat outside Paseo offers no Continue', async () => {
   configure(BASE)
