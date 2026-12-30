@@ -57,9 +57,9 @@ export function readCheckout(folder) {
   return checkout
 }
 
-// One folder can be reached by two names, such as /tmp and /private/tmp; a deleted one is where its parent was
+// One folder can be reached by two names, such as /tmp and /private/tmp, or RUNNER~1 on Windows; a deleted one is where its parent was
 function findRealFolder(folder) {
-  try { return fs.realpathSync(folder) } catch { const up = path.dirname(folder); return up === folder ? folder : path.join(findRealFolder(up), path.basename(folder)) }
+  try { return fs.realpathSync.native(folder) } catch { const up = path.dirname(folder); return up === folder ? folder : path.join(findRealFolder(up), path.basename(folder)) }
 }
 // Where a folder really is, and which worktree of which repository that is; it seldom changes, so it is looked up once a minute
 const PLACED_FOR = 60_000, MOST_PLACED = 5000
