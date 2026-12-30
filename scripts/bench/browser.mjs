@@ -21,10 +21,11 @@ export const game = bundle.outputFiles[0].text
 // Fixed randomness, draw call counting and, for screenshots, a clock that only moves when told to
 const harness = `(() => {
   let seed = 5; Math.random = () => (seed = (seed * 16807) % 2147483647) / 2147483647
-  const n = window.__n = { draws: 0, frames: 0, uploads: 0, tris: 0, live: 0 }; let inFrame = false
+  const n = window.__n = { draws: 0, frames: 0, uploads: 0, tris: 0, live: 0 }; let inFrame = false, bound = null
   const G = WebGL2RenderingContext.prototype
   for (const [k, d] of [['createBuffer', 1], ['deleteBuffer', -1]]) { const f = G[k]; G[k] = function (...a) { if (d > 0 || a[0]) n.live += d; return f.apply(this, a) } }
-  for (const k of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced']) { const f = G[k]; G[k] = function (...a) { n.draws++; inFrame = true; return f.apply(this, a) } }
+  for (const k of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced']) { const f = G[k]; G[k] = function (...a) { n.draws++; inFrame = true; if (window.__skip && !bound) return; return f.apply(this, a) } }
+  { const f = G.bindFramebuffer; G.bindFramebuffer = function (target, buffer) { bound = buffer; return f.call(this, target, buffer) } }
   for (const k of ['texImage2D', 'texSubImage2D']) { const f = G[k]; G[k] = function (...a) { n.uploads++; return f.apply(this, a) } }
   const raf = window.requestAnimationFrame.bind(window)
   window.__painted = () => new Promise(done => raf(() => raf(done)))
@@ -33,7 +34,7 @@ const harness = `(() => {
   window.Date = class extends RealDate { constructor(...a) { a.length ? super(...a) : super(START + clock) } static now() { return START + clock } }
   performance.now = () => clock; window.requestAnimationFrame = f => queue.push(f)
   const timers = []; window.setInterval = f => timers.push(f); window.__timers = () => timers.forEach(f => f())
-  window.__step = (frames, ms = 1000 / 30) => { for (let i = 0; i < frames; i++) { clock += ms; const q = queue; queue = []; for (const f of q) f(clock) } }
+  window.__step = (frames, ms = 1000 / 30) => { for (let i = 0; i < frames; i++) { window.__skip = ${mode === 'panel'} && i < frames - 1; clock += ms; const q = queue; queue = []; for (const f of q) f(clock) } }
 })()`
 export const html = fs.readFileSync(path.join(root, 'office.html'), 'utf8').replace('<script>/*GAME*/', () => `<script>${harness}</script><script>/*GAME*/`).replace('/*GAME*/', () => game.replace(/<\/script/gi, '<\\/script'))
 fs.writeFileSync(path.join(out, 'bench.html'), html)
