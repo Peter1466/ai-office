@@ -346,6 +346,7 @@ async function checkProofReasons(check) {
   check('the list view shows it and reads it out', await isSaid(words.pipe)); await shot('proof-listview')
   await post(proved({}, { status: 'working' })); await run('__step(5)')
   check('but not for somebody at work', !(await isSaid(words.pipe)))
+  check('nor before a question', (await text('#groups [data-id=p4] .does')).startsWith('A task for worker 4'))
   await post(proved()); await run(`document.querySelector('#switch').click()`); await run('__step(10)')
   const long = 'x'.repeat(40), fits = (sel, box) => run(`(() => { const e = document.querySelector('${sel}'), r = e.getBoundingClientRect(), b = document.querySelector('${box}').getBoundingClientRect(); return e.offsetHeight > 0 && e.scrollWidth <= e.clientWidth + 1 && r.left >= b.left - 1 && r.right <= b.right + 1 && document.documentElement.scrollWidth <= 400 })()`)
   await size(400, 800); await open('#virtual'); await run('__step(2)'); await post(proved({ what: long })); await run('__step(10)')
