@@ -389,7 +389,7 @@ async function checkTuning(check) {
   await tell({ model: 'small' }, 'p1'); check('a late list of another card does not take its place', !await isOff(box) && await value(model) === 'big')
   check('they are named, and older models are apart', await run(`[...document.querySelectorAll('#card .tuning label')].map(l => l.firstChild.textContent.trim()).join() + '|' + [...document.querySelectorAll('#card .tuning optgroup')].map(g => g.label + ':' + g.textContent).join()`) === 'Model,Effort|Older models:Old 4')
   await run(`window.__option = document.querySelector('#card ${model} option')`); await post(chat()); await tell(); check('a redraw leaves the list alone', await run(`__option.isConnected`))
-  await pick(model, 'small'); check('a pick asks the panel for that chat only', await asked() === '{"tune":{"person":"p0","kind":"model","id":"small","turn":1}}')
+  await pick(model, 'small'); check('a pick asks the panel for that chat only', (await asked()).replace(/\d{9,}/, 'N') === '{"tune":{"person":"p0","kind":"model","id":"small","turn":N}}')
   check('until it is answered the card says Changing, and the effort waits', await text('.said') === 'Changing…' && await isOff(effort, 'disabled') && await value(model) === 'small')
   await post(chat()); await run('__step(5)'); check('and a reading does not put the old one back', await value(model) === 'small')
   await tell({ model: 'old' }); await end(); check('then it shows what Paseo set, not what was picked', await value(model) === 'old' && await text('.said') === 'Model is Old 4, not the one you picked.' && !await isOff(effort, 'disabled'))
@@ -403,7 +403,7 @@ async function checkTuning(check) {
   await tell(); await asked(); await run(`document.querySelector('#card ${model}').focus()`)
   for (const key of ['s', 'o']) { await send('Input.dispatchKeyEvent', { type: 'keyDown', key, code: 'Key' + key.toUpperCase(), windowsVirtualKeyCode: key.toUpperCase().charCodeAt(0), text: key }); await send('Input.dispatchKeyEvent', { type: 'keyUp', key, code: 'Key' + key.toUpperCase() }) }
   check('a stray letter picks nothing', await asked() === '' && await value(model) === 'big')
-  await post({ error: 'lost' }); await run('__step(5)'); await pick(model, 'small'); check('an office out of date keeps the focus and sends nothing', await run(`document.activeElement === document.querySelector('#card ${model}')`) && await asked() === '' && await value(model) === 'big'); await post(chat()); await run('__step(5)')
+  await post({ error: 'lost' }); await run('__step(5)'); await pick(model, 'small'); check('an office out of date keeps the focus and sends nothing', await run(`document.activeElement === document.querySelector('#card ${model}')`) && await asked() === '' && await value(model) === 'big' && await text('.said') === 'Could not change it. Try again'); await post(chat()); await run('__step(5)')
   await post(chat({ agentId: '' })); await run('__step(5)'); check('a chat that left Paseo loses the controls', await isOff(box)); await post(chat({ lead: false })); await run('__step(5)'); check('and a helper has none', await isOff(box)); await post(chat()); await run('__step(5)')
   await tell({ effort: 'off', efforts: [...offer.efforts, { id: 'off', label: 'Off' }], isUnfit: true }); check('an effort the model lacks is said', await text('.unfit') === "Big 5 doesn't offer Off. Pick another effort.")
   await tell({ efforts: [] }); check('a model without efforts has no effort control', await run(`document.querySelector('#card ${effort}').parentElement.hidden`) && !await isOff(box))

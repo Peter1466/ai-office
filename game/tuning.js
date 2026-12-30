@@ -66,10 +66,12 @@ export function drawTuning(p) {
   unfit.hidden = !offer.isUnfit; set(unfit, offer.isUnfit ? `${nameOf(offer.models, offer.model)} doesn't offer ${nameOf(offer.efforts, offer.effort)}. Pick another effort.` : '')
   set(said, sayResult(tuning, p)); return true
 }
-let turn = 0
+// Counts on after a reload, so an answer to the page before is not taken for a new one
+let turn = Date.now()
 function choose(kind, id) {
   const p = office.data.people.find(p => p.id === watching); if (!p || !tuning) return
-  if (!isOff(kind)) { result = null; sent.set(keyOf(watching, kind), { status: 'sending', stamp: ++turn, id }); send({ tune: { person: watching, kind, id, turn } }) }
+  if (isOff(kind)) result = { status: 'refused' }
+  else { result = null; sent.set(keyOf(watching, kind), { status: 'sending', stamp: ++turn, id }); send({ tune: { person: watching, kind, id, turn } }) }
   drawTuning(p)
 }
 const isMac = /Mac/.test(navigator.platform)
