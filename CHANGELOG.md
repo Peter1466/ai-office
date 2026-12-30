@@ -4,6 +4,13 @@ To update: `paseo plugin update ai-office`
 
 **From 0.1.0:** run `paseo plugin update agent-office`. Your copy keeps the id `agent-office`, shows the new name, and keeps your settings. Only if you want the new id too: `paseo plugin remove agent-office`, then `paseo plugin install git:Peter1466/ai-office`.
 
+## 0.9.0
+
+- **Allow once or Deny:** turn on `decide` and a shell command that a Claude Code or Codex chat in Paseo waits on shows whole in the office, with both buttons. It is off unless you turn it on, and never allows anything for good.
+- **When in doubt, no buttons:** a command the office can't show exactly, or that reaches a production or unknown database, is answered in the chat. Commands it recognizes as hard to undo ask for a second click.
+- **Stopped chats say so:** a turn that ended on a provider error or a usage limit no longer looks like a break.
+- **No 3D, no problem:** when 3D can't start or is lost, the office opens as the list and says why.
+
 ## 0.8.0
 
 - **Worktrees:** a new tab lists the worktrees of every project with a live chat or an open Paseo workspace, up to 100, with its branch, who works in it, its pull request, and what deleting it would lose. It says "Nothing to lose" only when it could read everything.

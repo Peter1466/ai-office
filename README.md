@@ -9,8 +9,10 @@ Every working agent is a person with a desk. Idle ones go home after 3 minutes a
 - **In the sidebar:** an AI Office row counts what needs you and opens the office full screen. **Open AI Office** in the Command Center does the same.
 - **Other agents** that Paseo runs, such as OpenCode or Copilot, get a desk: working, waiting for you or stopped with an error. Answer them in their chat.
 - **Needs you:** every question an agent is waiting on. Click an option to answer it there, or open the chat. Long questions open in the chat, so you never answer one you can't read in full. Most questions are plain text: to answer those from the office, set `"replies": true`. A chat running outside Paseo is shown with its app and folder, but you can't open or answer it from here. **Dismiss** clears a reply you don't need to answer, and replies older than a day fold away.
+- **Allow once or Deny:** if you turn on `decide`, a shell command that a Claude Code or Codex chat in Paseo wants to run shows whole, with its folder and both buttons. It is off unless you turn it on; the rules are [below](#allow-once-or-deny).
+- **Stopped:** a chat whose last turn ended on a provider error or a usage limit says so and keeps its desk for a day, instead of looking like it is on a break.
 - **Ready to look at:** chats in view that finished an answer you haven't seen, from Claude Code or Codex. They never count as needing you. Writing in the chat, **Open chat** or **Looked at** clears one, and so does reading it in Paseo. For a chat in a terminal the office can't know you read it there. After a day it is old, and after 7 days it goes.
-- **List view:** the same people as plain rows, grouped by project, those who need you first. It works from the keyboard and with a screen reader, and draws no 3D.
+- **List view:** the same people as plain rows, grouped by project, those who need you first. It works from the keyboard and with a screen reader, and draws no 3D. The office opens as this list by itself when 3D can't start.
 - **What it can't read:** a chat whose log is missing, fails or is in an unknown shape says so instead of disappearing, and old pull request details are marked. **Check setup** says what the office found on your computer and what to do about it.
 - **Was it checked?** Whether tests or a build ran after an agent's last edit. When the office can't tell, it says so. **Ask it to check** sends the agent a short message.
 - **Branch:** the branch and worktree each agent works in, on its card and its row.
@@ -84,6 +86,7 @@ Without settings, every running Claude Code and Codex session shows. To change t
   "cannotMerge": ["my-company/app"],
   "workflow": true,
   "codexReview": false,
+  "decide": false,
   "notify": true
 }
 ```
@@ -96,10 +99,24 @@ Without settings, every running Claude Code and Codex session shows. To change t
 - `codexModel`: the model Codex reviews with. Empty means Codex's own default.
 - `notify`: a notification when an agent is stuck or stops with a failed check, or a chat outside Paseo asks you something. It contains no chat text. Off unless you turn it on, here or with the **Alerts** switch in the office.
 - `replies`: set it to `true` to also type a reply to a chat's question from the office. Off unless you turn it on.
+- `decide`: set it to `true` to allow once or deny a waiting shell command from the office. Off unless you turn it on.
 - `checks`: your own scripts that count as a check, for example `["scripts/verify.sh"]`.
 - `databases`: which databases are production or staging, as text found in their address: `{ "production": ["db.example.com"], "staging": ["db-test"] }`. Without it, the office goes by names such as `prod`, `staging` or `test`.
 - `checkUpdates`: set it to `false` to stop the daily look for a newer version.
 - `standingTeams`: ids of sessions whose team keeps its desks between tasks. An id is the file name of the session in `~/.claude/projects`, without `.jsonl`.
+
+## Allow once or Deny
+
+With `"decide": true`, a waiting shell command gets two buttons in **Needs you**:
+
+- **Allow once** allows that one command, never "always". **Deny** tells the agent you denied it.
+- You see the whole command, the folder it runs in, and whether it runs in the background or may run outside the sandbox. If the office can't show all of it exactly, there are no buttons and you answer in the chat.
+- If the command changes before your click arrives, nothing is sent and you read it again.
+- Commands it recognizes as hard to undo, such as `rm`, a forced push or a deploy, ask for a second click.
+- A command that it sees reaching a production or unknown database gets no buttons.
+- Only shell commands of Claude Code and Codex chats in Paseo. File edits, plans, web access and other tools stay in the chat.
+
+It can't recognize every dangerous command, and a script can do anything. Read it before you allow it.
 
 ## Privacy
 
@@ -112,7 +129,7 @@ Without settings, every running Claude Code and Codex session shows. To change t
 
 A test reads the source and catches the ordinary ways of running another program or connecting somewhere else. It is a check on mistakes, not a sandbox, and it cannot see what the GitHub CLI itself contacts.
 
-- It writes to a chat only when you click an answer, send a reply or click **Ask it to check** or **Ask it to fix**. The **Alerts** switch changes `notify` in the office's own settings file, and nothing else in it. It installs no Claude Code hooks and never edits your Claude or Codex settings.
+- It sends something to a chat only when you click an answer, send a reply, click **Ask it to check** or **Ask it to fix**, or, with `decide` on, click **Allow once** or **Deny**. The **Alerts** switch changes `notify` in the office's own settings file, and nothing else in it. It installs no Claude Code hooks and never edits your Claude or Codex settings.
 - The programs: the GitHub CLI for pull requests; `git`, only to read and never over the network, when you open **Worktrees**, copy a remove command or archive a workspace; `ps` to say which app a chat runs in; `lsof` to see which program holds a Codex chat open; and, only when you open **Check setup**, the version of the Codex command. It never updates itself.
 - What it stores from your session logs: the paths of changed files and their folders, the check commands it saw (passwords hidden) and whether they passed, token counts, ids and times. From GitHub: pull request links, titles, states, sizes, changed file paths and reviewer names. Also what it already asked or notified you about, what you dismissed or looked at, and the view you chose. Apart from the Codex review files above, no chat messages and no command output.
 - It tries to hide passwords and keys in the text it shows, but no filter catches everything. Be careful when you share your screen.
