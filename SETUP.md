@@ -113,6 +113,12 @@ Then ask, also if the user has only Codex:
 
 After a yes, set `"explain": true` in the same file.
 
+Then ask:
+
+> Should every new Claude and Codex chat in Paseo say which step it is on, so the office can show a progress bar? To turn it off later, set `progress` to `false`.
+
+After a yes, set `"progress": true` in the same file.
+
 ## Without the command line
 
 First ask the user the question from step 4 and wait for a yes. Then guide them in the app:

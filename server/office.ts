@@ -488,7 +488,8 @@ function readOffice(asked, isCounting = false, agentId = '') {
     // The chat being looked at comes first. Longest stuck first among those holding a chat, newest first among the rest
     needs: needs.sort((a, b) => !!a.isOther - !!b.isOther || !!a.isOld - !!b.isOld || isOwn(b) - isOwn(a) || rankOf(a) - rankOf(b) || (rankOf(a) ? b.at - a.at : a.at - b.at)), warnings: warnings.sort((a, b) => b.at - a.at),
     // Somebody waiting on the person is shown as that and nothing else, with the question as the step
-    people: [...people.filter(p => !gone.has(p)), ...seated].map(({ t, isShellOver, chat, ...p }) => {
+    people: [...people.filter(p => !gone.has(p)), ...seated].map(({ t, isShellOver, chat, ...one }) => {
+      const isOver = /^(idle|done)$/.test(one.status) && !one.blocker && !one.isShellRunning, p = { ...one, steps: t?.steps?.read(now, isOver) || null }
       const need = p.blocker?.kind === 'you' && needs.find(n => n.person === p.id)
       if (!need) return p
       // Codex logs the wrapper of a step, which says nothing while the person is asked

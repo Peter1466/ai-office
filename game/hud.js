@@ -4,6 +4,7 @@ import { fit, screenHeight } from './screen.js'
 import { $, set, office, workers, LABEL, ago, canChat, openChat, watched, send, sendOnce, sent, SAID, statusOf, isTaken, sayAsk, placeLine, isShellBusy, labelOf, toolName, doubtLine, unreadLabel, maybeLine, orderChildren, findShown, sayCheckout, sayStopped, isHalted, lookOf } from './state.js'
 import { camera, renderer, frameAll, focusOn } from './view.js'
 import { openReader, closeReader } from './reader.js'
+import { drawProgress, drawSteps, shortStep } from './progress.js'
 
 // The side card gets its own drawing at the sharpness of the display, not a stretched copy of the small one
 export const cardScreen = { ctx: $('#screen').getContext('2d'), w: 640, h: 384, t: {} }
@@ -93,12 +94,14 @@ function drawProof(p, data) {
   ask.onclick = () => { if (sendOnce(key, { askCheck: p.id }, stamp)) detail() }
 }
 // Written once for each reading, not on every frame
-export function postSign(w, p, d) { const sign = w.tag.children[1], trouble = signFor(p, d), text = trouble || workLine(p); w.tag.dataset.blocker = p.isUnreadable ? 'unread' : isHalted(p) ? 'stopped' : isMaybe(p) ? 'maybe' : p.blocker?.kind || (!text ? '' : !trouble ? 'work' : isShellBusy(p) ? 'shell' : 'check'); sign.hidden = !text; set(sign, text) }
+export function postSign(w, p, d) { const sign = w.tag.children[1], trouble = signFor(p, d), text = trouble || workLine(p); w.tag.dataset.blocker = p.isUnreadable ? 'unread' : isHalted(p) ? 'stopped' : isMaybe(p) ? 'maybe' : p.blocker?.kind || (!text ? '' : !trouble ? 'work' : isShellBusy(p) ? 'shell' : 'check'); sign.hidden = !text; set(sign, text)
+  const bar = w.tag.children[2]; if (shortStep(p)) drawSteps(bar, p); else bar.hidden = true
+}
 // What somebody busy is on: the job a teammate was given, or the step a lead is at
 function workLine(p) {
   if (p.status !== 'working' && p.status !== 'thinking') return ''
   const hasJob = !p.lead && p.task && p.task !== 'No task description'
-  return (hasJob ? p.task : p.now?.text || p.lastAction?.text) || ''
+  return [shortStep(p), (hasJob ? p.task : p.steps?.text || p.now?.text || p.lastAction?.text) || ''].filter(Boolean).join(' · ')
 }
 const isMaybe = p => !!p.isMaybeWaiting && p.blocker?.kind !== 'you'
 // The few words over somebody who is not moving
@@ -251,7 +254,7 @@ export function closeCard() {
 }
 // Somebody who went home has a task, a last step, a place and maybe a review, and nothing that is happening now
 function drawAway(p, data) {
-  set($('#card h2'), p.name); set($('#card em'), 'Went home'); set($('#card .role'), placeLine(p.place)); set($('#card .task'), p.task); set($('#card .doing'), p.last); set($('#card .facts'), `went home ${ago(data.now - p.at)} ago`)
+  $('#card .progress').hidden = true; set($('#card h2'), p.name); set($('#card em'), 'Went home'); set($('#card .role'), placeLine(p.place)); set($('#card .task'), p.task); set($('#card .doing'), p.last); set($('#card .facts'), `went home ${ago(data.now - p.at)} ago`)
   for (const sel of ['.blocked', '.proof', '.context']) $('#card ' + sel).hidden = true
   drawCheckout($('#card .branch'), p.checkout, p.place)
   drawReview(p, data.now); drawFiles({ id: p.id }); $('#card ol').replaceChildren()
@@ -264,7 +267,7 @@ export function detail() {
   if (p.isAway) { $('#card').dataset.status = 'done'; return drawAway(p, data) }
   // The monitor would say the work is finished
   $('#card').classList.toggle('halted', !!p.stopped); $('#card').dataset.status = lookOf(p); set($('#card h2'), p.name); set($('#card em'), labelOf(p)); set($('#card .role'), [toolName(p), p.role, p.model.replace(/^claude-/, ''), placeLine(p.place)].filter(Boolean).join(' · ')); set($('#card .task'), p.task); drawCheckout($('#card .branch'), p.checkout, p.place)
-  set($('#card .doing'), says(p)); set($('#card .facts'), [spent(p), p.busyMs && `${ago(p.busyMs)} working`, p.tool !== 'other' && `${p.tools} actions`, `here for ${ago(data.now - p.startedAt)}`, p.now && `this step ${ago(data.now - p.now.at)}`].filter(Boolean).join(' · '))
+  drawProgress($('#card .progress'), p); set($('#card .doing'), says(p)); set($('#card .facts'), [spent(p), p.busyMs && `${ago(p.busyMs)} working`, p.tool !== 'other' && `${p.tools} actions`, `here for ${ago(data.now - p.startedAt)}`, p.now && `this step ${ago(data.now - p.now.at)}`].filter(Boolean).join(' · '))
   const blocked = $('#card .blocked'); blocked.hidden = !p.blocker; if (p.blocker) set(blocked, /\d/.test(p.blocker.text) ? p.blocker.text : `${p.blocker.text} · ${since(data.now - p.blocker.since)}`)
   drawProof(p, data); drawReview(p, data.now); drawFiles(p)
   const chat = $('#card .context'); chat.hidden = !p.context; set(chat, chatLine(p.context))

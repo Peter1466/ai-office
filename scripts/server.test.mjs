@@ -636,6 +636,53 @@ test('new Claude and Codex chats are asked to explain short and visual only when
     assert.equal(addWorkflow({ provider: 'codex' }).systemPrompt, EXPLAIN, 'the team workflow stays with Claude')
   } finally { configure(BASE) }
 })
+test('new chats are asked to announce their steps only when that is turned on', async () => {
+  const { addWorkflow, EXPLAIN, PROGRESS } = await load('workflow.ts')
+  try {
+    configure({ progress: true })
+    for (const provider of ['claude', 'codex']) assert.equal(addWorkflow({ provider }).systemPrompt, PROGRESS)
+    const other = { provider: 'opencode' }; assert.equal(addWorkflow(other), other)
+    configure({ progress: true, explain: true }); assert.equal(addWorkflow({ provider: 'codex' }).systemPrompt, EXPLAIN + '\n\n' + PROGRESS)
+    configure({ progress: 'yes' }); assert.equal(addWorkflow({ provider: 'claude' }).systemPrompt, undefined)
+  } finally { configure(BASE) }
+})
+const stepsOf = s => officeRpc.output.parse(officeState(s.id)).people.find(p => p.id === s.id).steps
+const going = (text, options) => { const row = said(text, options); row.message.stop_reason = 'tool_use'; return row }
+test('announced steps say how far somebody is, with a time only from an even pace', () => {
+  configure(BASE)
+  const working = [called('st1', 'Bash', { command: 'ls' })], make = rows => makeSession([asked('Start', { ago: 40 }), ...rows, ...working], { status: 'busy' })
+  assert.equal(stepsOf(make([going('Working on it.')])), null)
+  assert.deepEqual(stepsOf(make([going('Fine.\n\n**Step 1/4: Read the `code`**')])), { done: 0, total: 4, text: 'Read the code', left: null })
+  const s = make([going('Step 1/4: a', { ago: 25 }), going('Step 2/4: b', { ago: 15 }), going('Step 3 of 4 – c', { ago: 3 })]), { left, ...rest } = stepsOf(s)
+  assert.deepEqual(rest, { done: 2, total: 4, text: 'c' })
+  assert.deepEqual([left.min, left.max].map(ms => Math.round(ms / 60000)), [17, 21])
+  assert.equal(stepsOf(make([going('Step 1/4: a', { ago: 30 }), going('Step 2/4: b', { ago: 29 }), going('Step 3/4: c', { ago: 3 })])).left, null, 'uneven steps')
+  assert.equal(stepsOf(make([going('Step 1/4: a', { ago: 30 }), going('Step 2/4: b', { ago: 25 }), going('Step 3/4: c', { ago: 20 })])).left, null, 'longer than any before')
+  assert.equal(stepsOf(make([going('Step 1/4: a', { ago: 25 }), asked('Hurry', { ago: 20 }), going('Step 2/4: b', { ago: 15 }), going('Step 3/4: c', { ago: 3 })])).left, null, 'you were part of one')
+  assert.deepEqual(stepsOf(make([going('Step 2/4: b'), going('Step 3/6: More to do. It took a while.')])), { done: 2, total: 6, text: 'More to do', left: null }, 'a new total')
+  assert.equal(stepsOf(make([going('Step 3/3: c'), going('Step 1/2: Something else')])).total, 2)
+  assert.equal(stepsOf(make([going('Step 1/4: password: Zq9xVb')])).text.includes('Zq9'), false)
+  for (const text of ['Step 1/3: open it\nStep 2/3: click', 'Step 4/3: x', 'Step 0/3: x', 'Step 1/1: x', 'Step 1/90: x', 'See step 1/3: x', 'Step 1/3/2026']) assert.equal(stepsOf(make([going(text)])), null, text)
+})
+test('a finished turn counts only what was reached, and your next message starts over', () => {
+  configure(BASE)
+  const s = makeSession([asked('Start'), going('Step 1/2: a'), said('Step 2/2: b')], { status: 'idle' })
+  assert.deepEqual(stepsOf(s), { done: 2, total: 2, text: 'b', left: null })
+  assert.equal(stepsOf(makeSession([asked('Start'), going('Step 2/5: b'), said('I stopped here.')], { status: 'idle' })).done, 1)
+  s.add(asked('Next')); assert.equal(stepsOf(s), null)
+})
+test('a task list and a list of to-dos count as steps, and one begun before the log read does not', () => {
+  configure(BASE)
+  const make = (...rows) => makeSession([asked('Start'), ...rows.flat()], { status: 'busy' })
+  const task = n => [called('tc' + n, 'TaskCreate', { subject: 'Job ' + n, activeForm: 'Doing ' + n }), result('tc' + n, `Task #${n} created successfully: Job ${n}`)], change = (taskId, status) => called('tu' + taskId + status, 'TaskUpdate', { taskId, status })
+  assert.equal(stepsOf(make(task(1))), null, 'one is no list')
+  assert.deepEqual(stepsOf(make(task(1), task(2), task(3), change('1', 'completed'), change('2', 'in_progress'))), { done: 1, total: 3, text: 'Doing 2', left: null })
+  assert.equal(stepsOf(make(task(1), task(2), task(3), change('3', 'deleted'))).total, 2)
+  assert.equal(stepsOf(make(task(8), task(9), change('2', 'completed'))), null)
+  const todos = [{ content: 'A', status: 'completed' }, { content: 'B', activeForm: 'Doing B', status: 'in_progress' }]
+  assert.deepEqual(stepsOf(make(called('td1', 'TodoWrite', { todos }))), { done: 1, total: 2, text: 'Doing B', left: null })
+  for (const broken of [undefined, 'x', [null, 1]]) make(called('td2', 'TodoWrite', { todos: broken })) && assert.doesNotThrow(() => stepsOf(make(called('td3', 'TodoWrite', { todos: broken }))))
+})
 const reviewing = { ...BASE, workflow: true, codexReview: true }
 const CLAUDE_CHAT = { provider: 'claude', systemPrompt: 'Be brief.' }
 const readText = file => fs.readFileSync(new URL('../' + file, import.meta.url), 'utf8').replaceAll('\r\n', '\n').trim()
@@ -4709,6 +4756,13 @@ test('an answer opens for a chat at home or out of view, and never for a hidden 
   assert.equal(openAnswer('nobody', at.answer.id).status, 'gone')
   assert.equal(openAnswer(other.id, at.answer.id).status, 'gone')
 })
+
+test('a Codex plan counts as steps', needsCodex, () => withCodex(async () => {
+  configure(BASE)
+  const plan = { type: 'response_item', timestamp: ago(1), payload: { type: 'function_call', name: 'update_plan', call_id: 'pl', arguments: JSON.stringify({ plan: [{ step: 'Read', status: 'completed' }, { step: 'Write', status: 'in_progress' }, { step: 'Test', status: 'pending' }] }) } }
+  const s = makeThread([...prompted('Start demo'), plan]), r = await untilCodex(r => r.people.some(p => p.id === s.id))
+  assert.deepEqual(r.people.find(p => p.id === s.id).steps, { done: 1, total: 3, text: 'Write', left: null })
+}))
 
 test('a long Codex answer can be read, also in the middle of the work, and not in a hidden chat', needsCodex, () => withCodex(async () => {
   configure(BASE)

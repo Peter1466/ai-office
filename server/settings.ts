@@ -8,7 +8,7 @@ import { z } from 'zod'
 
 export const SETTINGS_FILE = process.env.AGENT_OFFICE_SETTINGS || path.join(os.homedir(), '.config', 'agent-office', 'settings.json')
 const words = z.array(z.string()).default([])
-const schema = z.object({ show: words, nicknames: z.record(z.string(), z.string()).default({}), standingTeams: words, cannotMerge: words, checks: words, workflow: z.boolean().default(false), explain: z.boolean().default(false),
+const schema = z.object({ show: words, nicknames: z.record(z.string(), z.string()).default({}), standingTeams: words, cannotMerge: words, checks: words, workflow: z.boolean().default(false), explain: z.boolean().default(false), progress: z.boolean().default(false),
   codexReview: z.boolean().default(false), codexModel: z.string().max(80).regex(/^$|^\w[\w.:\/-]*$/).default(''),
   replies: z.boolean().default(false), decide: z.boolean().default(false), notify: z.boolean().default(false), checkUpdates: z.boolean().default(true),
   databases: z.object({ production: words, staging: words }).default({ production: [], staging: [] }),

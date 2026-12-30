@@ -26,8 +26,15 @@ export const EXPLAIN = `When the user asks you to explain something, make it sho
 - Never drop a warning, a risk or something the user must decide to make it shorter.
 - End by offering more detail on one part, only if there is more worth saying.
 If the user or the project's own instructions ask for another form, follow that. This is for explanations only. Code, plans, reviews and reports keep the form they need.`
+export const PROGRESS = `When a task takes several steps, say where you are, so the user can see your progress:
+- Before you start, split it into 2 to 8 steps of about the same size.
+- When you begin a step, write one line of its own, before its first tool call, like this: "Step 2/5: Write the tests".
+- Keep the same total to the end. If the plan changes, say so in one sentence and go on with the new total.
+- Never announce a step you have not reached, and end only when the last one is done, or say why it is not.
+- When you give a task of several steps to another agent, put this same rule in its brief, for its own steps.
+Skip this for a quick answer or a task of one step.`
 export function addWorkflow(config) {
-  const isClaude = config.provider === 'claude', { workflow: isTeam, codexReview: isReviewed, explain } = settings()
-  const added = [isTeam && isClaude && readWorkflow(), isTeam && isClaude && isReviewed && fillReview(), explain && (isClaude || config.provider === 'codex') && EXPLAIN].filter(Boolean)
+  const isClaude = config.provider === 'claude', { workflow: isTeam, codexReview: isReviewed, explain, progress } = settings(), isAsked = isClaude || config.provider === 'codex'
+  const added = [isTeam && isClaude && readWorkflow(), isTeam && isClaude && isReviewed && fillReview(), explain && isAsked && EXPLAIN, progress && isAsked && PROGRESS].filter(Boolean)
   return added.length ? { ...config, systemPrompt: [config.systemPrompt, ...added].filter(Boolean).join('\n\n') } : config
 }

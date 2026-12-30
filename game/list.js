@@ -1,6 +1,7 @@
 // The plain list view: everyone in view as rows, the most urgent first, without the 3D office.
 import { $, set, office, watched, canChat, openChat, send, isShellBusy, labelOf, toolName, waited, orderChildren, doubtLine, hasModifier, sayStopped, sayCheckout, nameCheckout, sayCount } from './state.js'
 import { show, closeCard, says } from './hud.js'
+import { drawSteps, sayLeft, sayStep } from './progress.js'
 import { emptyOffice, offerHelp } from './inbox.js'
 
 const NEW = '\u0000new'
@@ -34,7 +35,7 @@ function readRow(p, d) {
     : p.status === 'working' || p.status === 'thinking' || isShellBusy(p) ? [3, isShellBusy(p) ? 'shell' : p.status, labelOf(p), p.now?.at ?? idle]
     : [4, p.status, labelOf(p), idle]
   // Busy rows sort by when they started, so a new step does not reshuffle them
-  return { id: p.id, name: p.name, role: [toolName(p), p.role].filter(Boolean).join(' · '), task: p.task, agentId: p.agentId, checkout: p.checkout, doubt: doubtLine(p), rank, status, state, since, order: rank === 3 ? p.startedAt : since, text }
+  return { id: p.id, name: p.name, role: [toolName(p), p.role].filter(Boolean).join(' · '), task: p.task, agentId: p.agentId, checkout: p.checkout, doubt: doubtLine(p), rank, status, state, since, order: rank === 3 ? p.startedAt : since, text, who: p, step: sayStep(p), left: sayLeft(p) }
 }
 const readHome = h => ({ id: h.id, name: h.name, role: '', task: h.task, agentId: h.agentId, checkout: h.checkout, rank: 5, status: 'done', state: 'Went home', since: h.at, order: h.at, text: h.last, isAway: true })
 const byUrgency = (a, b) => a.rank - b.rank || a.order - b.order || String(a.id).localeCompare(String(b.id))
@@ -79,17 +80,18 @@ const tell = (el, name, value) => { if (el.getAttribute(name) !== value) el.setA
 const spoken = ms => { const m = Math.floor(ms / 60000); return m < 1 ? 'under a minute' : m < 60 ? sayCount(m, 'minute') : m < 2880 ? sayCount(Math.floor(m / 60), 'hour') : sayCount(Math.floor(m / 1440), 'day') }
 function rowElement(id) {
   let li = made.get(id); if (li) return li
-  li = document.createElement('li'); li.innerHTML = '<button type="button"><span><em></em><b></b><i></i><span class="at"></span><time></time></span><span class="does"></span></button>'
+  li = document.createElement('li'); li.innerHTML = '<button type="button"><span><em></em><b></b><i></i><span class="at"></span><time></time></span><span class="does"></span><span class="steps" hidden></span></button>'
   const b = li.firstChild; b.dataset.id = id; b.onclick = () => { if (!kept.get(id)?.isGone) { show(id); markOpen() } }
   made.set(id, li); return li
 }
 function drawRow(r, now) {
-  const li = rowElement(r.id), b = li.firstChild, [top, does] = b.children, [state, name, role, at, time] = top.children
+  const li = rowElement(r.id), b = li.firstChild, [top, does, bar] = b.children, [state, name, role, at, time] = top.children
   li.className = r.isMate ? 'mate' : ''; b.dataset.status = r.isGone ? 'gone' : r.status
   set(state, r.isGone ? 'Gone' : r.state); set(name, r.name); set(role, r.role); set(at, nameCheckout(r.checkout)); at.title = sayCheckout(r.checkout); set(time, r.isGone ? '' : waited(now - r.since))
   // A doubt comes before the task, so a narrow row never cuts it off
-  set(does, (r.doubt ? [r.doubt, r.task] : [r.task, r.text]).filter(Boolean).join(' · ')); does.title = does.textContent
-  tell(b, 'aria-label', [r.name, (r.isGone ? 'gone' : r.state.toLowerCase()), !r.isGone && spoken(now - r.since), r.task, r.doubt, sayCheckout(r.checkout)].filter(Boolean).join(', '))
+  set(does, (r.doubt ? [r.doubt, r.task] : [[r.step, r.left].filter(Boolean).join(', '), r.task, r.text]).filter(Boolean).join(' · ')); does.title = does.textContent
+  tell(b, 'aria-label', [r.name, (r.isGone ? 'gone' : r.state.toLowerCase()), !r.isGone && spoken(now - r.since), r.step, r.left, r.task, r.doubt, sayCheckout(r.checkout)].filter(Boolean).join(', '))
+  if (r.step && !r.isGone && !r.isAway) drawSteps(bar, r.who); else bar.hidden = true
   tell(b, 'aria-disabled', String(!!r.isGone)); tell(b, 'aria-current', String(office.openId === r.id))
   return li
 }
