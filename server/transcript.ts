@@ -57,12 +57,17 @@ export class Transcript {
     this.final = null
     // Codex logs no busy flag, so its turns are followed here
     this.isBusy = false; this.isDone = false; this.rowAt = 0
-    this.isUnderstood = false; this.strangeRows = 0
+    this.strangeRows = 0
     this.translate = isCodexLog(this.file) ? createReader() : null
   }
   refresh(isSidechainFile) {
     let stat
-    try { stat = fs.statSync(this.file) } catch { return this }
+    try { stat = fs.statSync(this.file) } catch (error) {
+      if (error.code !== 'ENOENT') throw error
+      this.isGone = true
+      return this
+    }
+    this.isGone = false
     this.mtime = stat.mtimeMs; this.born = stat.birthtimeMs
     let skipPartial = false
     if (this.offset >= 0 && (stat.size < this.offset || stat.ino !== this.ino)) this.reset()
@@ -97,11 +102,11 @@ export class Transcript {
       for (const one of this.translate ? this.translate(row) : [row]) if (!one.isSidechain || isSidechainFile) this.take(one)
     } catch { /* not JSON, or not as expected */ }
   }
-  // Counts what could be a message and is not one in a shape known here
+  // Counts what could be a message and is not one in a shape known here, since the last that was
   parseRow(line) {
     let row
     try { row = JSON.parse(line) } catch (error) { this.strangeRows += line.trim() ? 1 : 0; throw error }
-    if (isTalk(row)) this.isUnderstood = true
+    if (isTalk(row)) this.strangeRows = 0
     else if (!BOOKKEEPING.has(row?.type)) this.strangeRows++
     return row
   }
@@ -168,10 +173,12 @@ export class Transcript {
     } else if (row.type === 'system' && row.subtype === 'turn_duration') { this.isBusy = false; this.isDone = true; this.pending.clear() }
   }
   current() { return [...this.pending.values()].at(-1) }
-  get isUnreadable() { return this.translate ? this.translate.isUnreadable() : !this.isUnderstood && this.strangeRows >= UNREAD_ROWS }
+  get isUnreadable() { return this.translate ? this.translate.isUnreadable() : this.strangeRows >= UNREAD_ROWS }
 }
 
 const transcripts = new Map()
+// Whether the last look found no file there
+export const isLogGone = file => !!transcripts.get(file)?.isGone
 export function follow(file, isSide) {
   if (!transcripts.has(file)) transcripts.set(file, new Transcript(file))
   return transcripts.get(file).refresh(isSide)

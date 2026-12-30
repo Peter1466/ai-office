@@ -2575,8 +2575,8 @@ test('twenty rows that could be messages and are not one read as an unknown form
   const rows = (type, count) => Array.from({ length: count }, () => ({ type, timestamp: ago(1) }))
   const strange = makeSession(rows('agent_message', 20)), few = makeSession(rows('agent_message', 19))
   const kept = makeSession(rows('file-history-snapshot', 61)), reshaped = makeSession(Array.from({ length: 20 }, () => ({ type: 'user', text: 'hello' })))
-  const known = makeSession([asked('Start'), ...rows('agent_message', 40)])
-  assert.deepEqual([strange, few, kept, reshaped, known].map(s => readRow(s)?.doubt), ['format', '', '', 'format', ''])
+  const changed = makeSession([asked('Start'), ...rows('agent_message', 20)]), back = makeSession([...rows('agent_message', 40), asked('Start')])
+  assert.deepEqual([strange, few, kept, reshaped, changed, back].map(s => readRow(s)?.doubt), ['format', '', '', 'format', 'format', ''])
   assert.equal(readRow(strange).isUnreadable, true)
 })
 
@@ -2875,4 +2875,23 @@ test('an answer waits until the whole log is read as far, so a new background co
   assert.equal((await untilRead(s)).length, 1)
   s.add(...inBackground('bg-flash'), said('Started it.', { ago: 0 }))
   assert.deepEqual(readReady(s), [])
+})
+
+test('a log deleted after it was read is missing, and stays on the list', () => {
+  configure(BASE)
+  const s = makeSession([asked('Start'), said('Done.')])
+  assert.equal(readRow(s).doubt, '')
+  fs.rmSync(s.file)
+  for (let i = 0; i < 2; i++) assert.deepEqual([readRow(s)?.doubt, readRow(s)?.isUnreadable, readRow(s)?.model], ['missing', true, ''])
+})
+
+test('a log moved to another project folder is found again', () => {
+  configure(BASE)
+  const s = makeSession([asked('Start'), said('Done.')])
+  assert.equal(readRow(s).doubt, '')
+  const moved = path.join(process.env.CLAUDE_CONFIG_DIR, 'projects', '-tmp-moved', path.basename(s.file))
+  fs.mkdirSync(path.dirname(moved), { recursive: true })
+  fs.renameSync(s.file, moved)
+  assert.equal(readRow(s).doubt, 'missing')
+  assert.deepEqual([readRow(s).doubt, readRow(s).model !== ''], ['', true])
 })

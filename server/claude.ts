@@ -33,8 +33,9 @@ export function liveSessions() {
 }
 
 const sessionFiles = new Map()
-export function sessionFile(id) {
-  if (sessionFiles.has(id)) return sessionFiles.get(id)
+export function sessionFile(id, isGone = file => false) {
+  const kept = sessionFiles.get(id)
+  if (kept && !isGone(kept)) return kept
   const root = path.join(CLAUDE, 'projects')
   let projects = []
   // No folder yet means no log; anything else is a failed read
@@ -43,6 +44,8 @@ export function sessionFile(id) {
     const f = path.join(root, p, id + '.jsonl')
     if (fs.existsSync(f)) { sessionFiles.set(id, f); return f }
   }
+  // Nowhere else either: the old place, which reads as missing
+  return kept
 }
 
 // Everybody a session has started, oldest first; "file" is the session's own log

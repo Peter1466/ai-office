@@ -18,7 +18,7 @@ import { isAwaiting, openedBy, tallies } from './scan.ts'
 import { canSetNotify, isShownName, isStandingTeam, nicknameOf, settings } from './settings.ts'
 import { writeSummary } from './summary.ts'
 import { newVersion } from './update.ts'
-import { follow, Transcript } from './transcript.ts'
+import { follow, isLogGone, Transcript } from './transcript.ts'
 import { base, clip, mask, plainWords } from './text.ts'
 
 export { describeTool } from './describe.ts'
@@ -99,10 +99,11 @@ export function checkChat(s) {
     if (s.error) return 'unreadable'
     const file = logOf(s)
     if (!file) return s.promptedAt ? 'unreadable' : 'unasked'
-    return follow(file, false).isUnreadable ? 'unreadable' : 'read'
+    const t = follow(file, false)
+    return t.isGone || t.isUnreadable ? 'unreadable' : 'read'
   } catch { return 'unreadable' }
 }
-const logOf = s => s.tool === 'codex' ? s.file : sessionFile(s.sessionId)
+const logOf = s => s.tool === 'codex' ? s.file : sessionFile(s.sessionId, isLogGone)
 const crewFiles = s => (s.crew || []).map(c => c.jsonl)
 // Codex marks no teammate as finished, so its log says when its turn ended
 const crewOf = (s, file) => s.tool === 'codex' ? s.crew.map(c => ({ ...c, meta: { ...c.meta, finished: follow(c.jsonl, true).isDone } })) : listCrew(file)
@@ -133,6 +134,8 @@ const listLeadFields = (s, number, model) => ({
 
 function leadOf(s, file, number) {
   const t = follow(file, false), word = String(s.status || '')
+  // Moved or deleted since it was last read: what was read of it may no longer hold
+  if (t.isGone) return makeUnreadLead(s, number, 'missing')
   // "shell": the turn is over, but a command it started in the background still runs
   const isShell = word === 'shell', isShellOver = isShell && Date.now() - (s.statusUpdatedAt || t.mtime) > SHELL_HOLDS
   return person(t, {
@@ -341,7 +344,7 @@ function readOffice(asked, isCounting = false) {
         // Codex never logs that it waits for an approval, so outside Paseo an unanswered request for one is only a hint
         // In Paseo the daemon knows; where it has not said, the same hint stands
         p.isMaybeWaiting = p.tool === 'codex' && (!record || !requests) && !asked.some(n => n.person === p.id) && isEscalated(p)
-        p.isUnreadable = p.t.isUnreadable
+        p.isUnreadable = p.t.isUnreadable || /^(missing|failed)$/.test(p.doubt || '')
         p.doubt ||= p.isUnreadable ? 'format' : ''
         p.place = place
         p.blocker = blockerOf(p, room, fresh, now)
