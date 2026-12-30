@@ -11,12 +11,12 @@ import { checkArchive, readRemoveCommand, readWorktrees } from "./server/worktre
 import { answerRpc, askCheckRpc, askFixRpc, countRpc, decideRpc, dismissRpc, officeRpc, readAnswerRpc, rememberRpc, removeCommandRpc, setAlertsRpc, setupRpc, summaryRpc, worktreesRpc } from "./shared/office";
 
 export default function contribute(server: PluginServerContext) {
-  server.handle(officeRpc, async ({ session, isPanel }, { paseo }) => {
+  server.handle(officeRpc, async ({ session, isPanel, agentId }, { paseo }) => {
     watchPaseo(paseo);
     if (isPanel) noteWatched();
     // Picks up the notify setting without a reload
     syncNotify(server.notifications);
-    return officeState(session);
+    return officeState(session, agentId);
   });
   server.handle(countRpc, async (_, { paseo }) => {
     watchPaseo(paseo);

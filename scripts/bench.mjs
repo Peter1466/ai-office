@@ -110,7 +110,7 @@ async function checkClient(check) {
     'react/jsx-runtime': 'export const jsx = (type, props) => ({ type, props }), jsxs = jsx, Fragment = "Fragment"',
     'react-native': 'export const View = "View", Text = "Text", Platform = { OS: "ios" }',
     '@tanstack/react-query': 'export const useQuery = options => globalThis.__app.query(options)',
-    '@getpaseo/plugin/client': 'export const useRpc = contract => async input => globalThis.__app.call(contract.name, input), openExternalUrl = async url => { globalThis.__app.opened?.push(url) }',
+    '@getpaseo/plugin/client': 'export const useRpc = contract => async input => globalThis.__app.call(contract.name, input), useWorkspaceLayout = (_, select) => select(globalThis.__app.layout || { tabs: [], focusedTabId: null }), openExternalUrl = async url => { globalThis.__app.opened?.push(url) }',
     '@getpaseo/plugin/client/ui': 'export const ComposerPill = "ComposerPill", HtmlFrame = "HtmlFrame", SidebarRow = "SidebarRow"',
   }
   const standIn = { name: 'app', setup: b => { b.onResolve({ filter: /^(react|react\/jsx-runtime|react-native|@tanstack\/react-query|@getpaseo\/plugin\/client(\/ui)?)$/ }, a => ({ path: a.path, namespace: 'app' })); b.onLoad({ filter: /.*/, namespace: 'app' }, a => ({ contents: stubs[a.path] })) } }
@@ -148,8 +148,11 @@ async function checkClient(check) {
   app.error = undefined; app.reading = { needs: 0 }
   await queries[0]?.queryFn(); check('the count is all they ask for', JSON.stringify(calls.splice(0)) === '[["office.count",{}]]')
   app.reading = office(12); const reads = async item => { queries.length = 0; render(item); await queries[0]?.queryFn(); return JSON.stringify(calls.splice(0)[0]?.[1]) }
-  const asRemembered = '{"session":"","isPanel":true}'
-  check('the screen and the panel both ask for the view chosen last', await reads(full.addScreen) === asRemembered && await reads(full.addAgentPanel) === asRemembered)
+  const asRemembered = agentId => JSON.stringify({ session: '', isPanel: true, agentId })
+  check('the screen asks for the view chosen last, and the panel says which chat it is beside', await reads(full.addScreen) === asRemembered('') && await reads(full.addAgentPanel) === asRemembered('agent-1'))
+  app.layout = { focusedTabId: 't2', tabs: [{ id: 't1', panelId: 'paseo/agent', params: { agentId: 'agent-1' } }, { id: 't2', panelId: 'paseo/agent', params: { agentId: 'agent-2' } }, { id: 't3', panelId: 'office', params: { agentId: 'agent-1' } }] }
+  check('the panel follows the chat in front', await reads(full.addAgentPanel) === asRemembered('agent-2'))
+  app.layout.focusedTabId = 't3'; check('and the focus on the office itself changes nothing', await reads(full.addAgentPanel) === asRemembered('agent-1')); app.layout = undefined
   // The page only asks; these are the checks the panel makes before anything is sent
   const url = 'https://github.com/demo/demo/pull/103', reading = office(12); Object.assign(reading.prs[2], { fix: 'checks' }); app.reading = reading
   const posted = [], find = node => node?.type === 'HtmlFrame' ? node.props : node?.props && find(node.props.children)

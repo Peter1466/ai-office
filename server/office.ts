@@ -70,8 +70,10 @@ function modelName(id = '', isShort = false) {
 }
 
 // A Codex chat was named after its folder before it had a title, and a "show" setting may still say the folder
-export const isShown = s => isShownName(s.name) || (s.tool === 'codex' && !!s.cwd && isShownName(base(s.cwd)))
-const nick = name => { const n = String(name ?? '').trim(); return mask(nicknameOf(n) || n) || 'Untitled session' }
+export const isShown = s => isShownName(s.name) || !!s.title && isShownName(s.title) || (s.tool === 'codex' && !!s.cwd && isShownName(base(s.cwd)))
+const nick = (name, title) => { const n = String(name ?? '').trim(); return mask(nicknameOf(title) || nicknameOf(n) || readableTitle(title) || n) || 'Untitled session' }
+// Paseo names a chat after its first message, cut at 60 letters; such a one says less than the tool's own name
+const readableTitle = title => { const t = String(title ?? '').trim(); return t.length < 59 && t }
 
 const warned = new Set()
 function warnOnce(key, what, error) {
@@ -81,22 +83,20 @@ function warnOnce(key, what, error) {
 }
 const warnCodex = error => warnOnce('codex', 'Codex chats could not be listed', error)
 // Nothing of Codex's may empty the office, and one bad log may not hide the other chats
-function codexChats(records) {
+function codexChats() {
   try {
     return codexSessions().map(s => {
-      // Paseo's title is the one the person sees on a chat it holds
-      const name = records.get(s.sessionId)?.title || s.name
       try {
         if (s.error) throw s.error
         const t = follow(s.file, false).dropTurnBefore(s.lockedAt)
-        return { ...s, name, status: t.isBusy ? 'busy' : 'idle' }
+        return { ...s, status: t.isBusy ? 'busy' : 'idle' }
       // Thrown again where the chat is read, so it still gets a row
-      } catch (error) { return { ...s, name, status: 'idle', error } }
+      } catch (error) { return { ...s, status: 'idle', error } }
     })
   } catch (error) { warnCodex(error); return [] }
 }
 // Both tools' open chats, oldest first; a Codex one is busy while its log has an unfinished turn
-const liveSessions = (records = new Map()) => [...claudeSessions(), ...codexChats(records)].sort((a, b) => (a.startedAt || 0) - (b.startedAt || 0))
+const liveSessions = (records = new Map()) => [...claudeSessions(), ...codexChats()].map(s => ({ ...s, title: records.get(s.sessionId)?.title || '' })).sort((a, b) => (a.startedAt || 0) - (b.startedAt || 0))
 // Every open chat, and whether its log can be read, for Check setup
 export const listChats = () => liveSessions(paseoRecords())
 export function checkChat(s) {
@@ -132,7 +132,7 @@ function isResting(p, { want, people, flagged, tally, now }) {
 
 const listLeadFields = (s, number, model) => ({
   id: s.sessionId, session: s.sessionId, lead: true, tool: s.tool || 'claude', name: ['Lead' + number, modelName(model)].filter(Boolean).join(' · '), role: 'Team lead',
-  task: nick(s.name), project: s.cwd ? mask(base(s.cwd)) : '',
+  task: nick(s.name, s.title), project: s.cwd ? mask(base(s.cwd)) : '',
 })
 
 function leadOf(s, file, number) {
@@ -340,16 +340,18 @@ function readTeamReview(s, read, people, logs) {
 }
 
 // The reading, and whether the first pass over the logs or GitHub is still under way
-function readOffice(asked, isCounting = false) {
+function readOffice(asked, isCounting = false, agentId = '') {
   const records = paseoRecords(), live = liveSessions(records), sessions = live.filter(isShown), now = Date.now()
   const roster = readRoster(now)
   const agents = listOthers(roster.listed?.agents || [], live).map(agent => {
     const raw = titleOf(agent)
     return { agent, task: nick(raw), isListed: isShownName(raw) }
   })
-  // Nothing asked means the chat kept last, while it is still listed; decided on every reading, as some show up late
-  const kept = view.get('session')
-  const want = asked || (sessions.some(s => s.sessionId === kept) || agents.some(o => o.isListed && OTHER + o.agent.id === kept) ? kept : 'all')
+  // Nothing asked means everyone, or one chat if one was picked last: the chat in front, else the one picked, while it is listed.
+  // Decided on every reading, as some show up late
+  const listedIds = new Map([...sessions.map(s => [s.sessionId, records.get(s.sessionId)?.id]), ...agents.filter(o => o.isListed).map(o => [OTHER + o.agent.id, o.agent.id])])
+  const kept = view.get('session') || 'all', inFront = agentId ? [...listedIds].find(([, id]) => id === agentId)?.[0] : listedIds.has(kept) && kept
+  const want = asked || (kept !== 'all' && inFront) || 'all'
   const others = agents.map(o => ({ ...o, isHere: o.isListed && (want === 'all' || want === OTHER + o.agent.id) }))
   const chosen = want === 'all' ? sessions : sessions.filter(s => s.sessionId === want)
   // "everyone" is all shown chats, whose signals are listed whatever is in view; "people" is who is in view
@@ -370,7 +372,7 @@ function readOffice(asked, isCounting = false) {
   const readUnread = (s, number, doubt) => {
     const record = records.get(s.sessionId), place = record ? null : placeOf(s)
     const lead = { ...makeUnreadLead(s, number, doubt), agentId: record?.id || '', isUnreadable: true, place, checkout: isCounting ? null : readCheckout(s.cwd) }
-    const found = unanswered(needsOf({ session: s, record, name: nick(s.name), people: [lead], now })).map(n => ({ ...n, place }))
+    const found = unanswered(needsOf({ session: s, record, name: nick(s.name, s.title), people: [lead], now })).map(n => ({ ...n, place }))
     return { lead: { ...lead, blocker: found.length ? { kind: 'you', text: 'Needs you', since: found[0].at } : null }, found }
   }
   for (const s of sessions) {
@@ -390,7 +392,7 @@ function readOffice(asked, isCounting = false) {
       }
       const record = records.get(s.sessionId), team = teamOf(s, file, isHeld(s, record))
       const mine = [leadOf(s, file, number), ...team.here]
-      const room = { session: s, record, name: nick(s.name), people: mine }
+      const room = { session: s, record, name: nick(s.name, s.title), people: mine }
       const place = record ? null : placeOf(s)
       const requests = readRequests(s, record, mine, roster.fresh)
       const asked = unanswered(needsOf({ ...room, now, requests, readAt: roster.fresh?.at })).map(n => ({ ...n, place }))
@@ -445,7 +447,7 @@ function readOffice(asked, isCounting = false) {
       const file = logOf(s)
       if (!file) { addHeld('missing'); continue }
       const record = records.get(s.sessionId), people = [leadOf(s, file, '')]
-      const found = unanswered(needsOf({ session: s, record, name: nick(s.name), people, now, requests: readRequests(s, record, people, roster.fresh), readAt: roster.fresh?.at }))
+      const found = unanswered(needsOf({ session: s, record, name: nick(s.name, s.title), people, now, requests: readRequests(s, record, people, roster.fresh), readAt: roster.fresh?.at }))
       // Whether its team is still at it is not read, so a stop of its lead says nothing
       needs.push(...found.filter(n => n.kind !== 'stopped').map(n => ({ ...n, place: record ? null : placeOf(s), isOther: true, answer: 'none', permission: null })))
     } catch (error) { warnOnce(s.sessionId, 'a chat could not be read', error); addHeld('failed') }
@@ -493,7 +495,7 @@ function readOffice(asked, isCounting = false) {
       const asking = { kind: 'ask', text: need.text, at: need.at }
       return { ...p, status: 'waiting', now: p.tool === 'codex' ? { ...p.now, ...asking } : p.now || asking }
     }),
-    sessions: [...sessions.map(s => ({ id: s.sessionId, name: nick(s.name), project: s.cwd ? mask(base(s.cwd)) : '', status: s.status })),
+    sessions: [...sessions.map(s => ({ id: s.sessionId, name: nick(s.name, s.title), project: s.cwd ? mask(base(s.cwd)) : '', status: s.status })),
       ...listed.map(o => ({ id: OTHER + o.agent.id, name: o.task, project: o.agent.cwd ? mask(base(o.agent.cwd)) : '' })),
       // Until Paseo has answered, the chat asked for must not read as ended
       ...(!roster.listed && want.startsWith(OTHER) ? [{ id: want, name: 'Chat', project: '' }] : [])],
@@ -508,7 +510,7 @@ export function listWorkplaces(agents) {
   let isUnsure = areSessionsUnsure() || strays.isUnknown
   const add = (place, folders) => { isUnsure ||= !folders.every(Boolean); places.push({ ...place, folders: folders.filter(Boolean) }) }
   for (const s of live) {
-    const record = records.get(s.sessionId), chat = { chat: s.sessionId, person: s.sessionId, name: nick(s.name), agentId: record?.id || '', isHidden: !isShown(s) }
+    const record = records.get(s.sessionId), chat = { chat: s.sessionId, person: s.sessionId, name: nick(s.name, s.title), agentId: record?.id || '', isHidden: !isShown(s) }
     isUnsure ||= checkChat(s) === 'unreadable'
     let folder = s.cwd, team = []
     try {
@@ -536,7 +538,7 @@ export function readAnswer({ person, id }): { status: "ready" | "gone", at: numb
   return found?.id === id ? { status: 'ready', at: found.at, ...layOut(found.text) } : gone
 }
 
-export const officeState = want => readOffice(want).state
+export const officeState = (want, agentId) => readOffice(want, false, agentId).state
 // What the panel's badge shows, over every chat
 export function countNeeds() {
   const { needs, answers } = readOffice('all', true).state
