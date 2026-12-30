@@ -28,7 +28,7 @@ export function drawSteps(bar, p) {
 export function drawProgress(box, p) {
   const { steps } = p; box.hidden = !steps; if (!steps) return
   const [line, bar, now] = box.children, words = sayStep(p), isPaused = isWaiting(p) && isUnderWay(p)
-  set(line.children[0], words); set(line.children[1], isPaused ? 'waiting for you' : sayLeft(p)); line.children[1].title = isPaused || !steps.left ? '' : 'A rough guess from the pace of this task so far'
+  set(line.children[0], words); set(line.children[1], isPaused ? 'waiting for you' : sayLeft(p).replace(/left$/, 'left at this pace')); line.children[1].title = isPaused || !steps.left ? '' : 'A rough guess: a bigger step takes longer'
   drawSteps(bar, p); const text = isUnderWay(p) ? steps.text : ''; now.hidden = !text; set(now, text)
   for (const [name, value] of Object.entries({ 'aria-valuemin': 0, 'aria-valuemax': steps.total, 'aria-valuenow': steps.done, 'aria-valuetext': words })) if (bar.getAttribute(name) !== String(value)) bar.setAttribute(name, value)
 }

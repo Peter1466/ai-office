@@ -659,7 +659,7 @@ test('announced steps say how far somebody is, with a time only from an even pac
   assert.equal(stepsOf(make([going('Step 1/4: a', { ago: 30 }), going('Step 2/4: b', { ago: 29 }), going('Step 3/4: c', { ago: 3 })])).left, null, 'uneven steps')
   assert.equal(stepsOf(make([going('Step 1/4: a', { ago: 30 }), going('Step 2/4: b', { ago: 25 }), going('Step 3/4: c', { ago: 20 })])).left, null, 'longer than any before')
   assert.equal(stepsOf(make([going('Step 1/4: a', { ago: 25 }), asked('Hurry', { ago: 20 }), going('Step 2/4: b', { ago: 15 }), going('Step 3/4: c', { ago: 3 })])).left, null, 'you were part of one')
-  assert.deepEqual(stepsOf(make([going('Step 2/4: b'), going('Step 3/6: More to do')])), { done: 2, total: 6, text: 'More to do', left: null }, 'a new total')
+  assert.deepEqual(stepsOf(make([going('Step 2/4: b'), going('Step 3/6: More to do. It took a while.')])), { done: 2, total: 6, text: 'More to do', left: null }, 'a new total')
   assert.equal(stepsOf(make([going('Step 3/3: c'), going('Step 1/2: Something else')])).total, 2)
   assert.equal(stepsOf(make([going('Step 1/4: password: Zq9xVb')])).text.includes('Zq9'), false)
   for (const text of ['Step 1/3: open it\nStep 2/3: click', 'Step 4/3: x', 'Step 0/3: x', 'Step 1/1: x', 'Step 1/90: x', 'See step 1/3: x', 'Step 1/3/2026']) assert.equal(stepsOf(make([going(text)])), null, text)

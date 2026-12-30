@@ -678,7 +678,7 @@ async function checkProgress(check) {
   check('a lead shows its step and a teammate its job, with a bar', await tag('Worker 0') === '3/5 · Test the cart | true,2,5' && await tag('Worker 1') === '1/3 · Write the tax tests | true,0,3')
   check('nobody without steps has a bar, nor somebody who is done', (await tag('Worker 6')).endsWith('| no bar') && (await tag('Worker 2')).endsWith('| no bar'))
   check('somebody waiting for you keeps the bar under it', await tag('Worker 4') === 'Needs you | true,1,4')
-  check('the card says the step and a range', await card(0) === 'Step 3 of 5 | about 8–20 min left | Test the cart | 2')
+  check('the card says the step and a range', await card(0) === 'Step 3 of 5 | about 8–20 min left at this pace | Test the cart | 2')
   check('what was not reached is never counted', await card(2) === '4 of 4 steps done |  | 4' && await card(3) === '1 of 4 steps done |  | 1')
   check('no time runs while it waits for you', await card(4) === 'Step 2 of 4 | waiting for you | Test the cart | 1')
   check('long ones are in hours', (await card(5)).includes('about 2–3 h left')); check('and somebody without steps has none on the card', await card(6) === '')

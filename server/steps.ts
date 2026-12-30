@@ -24,7 +24,7 @@ export class Steps {
     if (now < 1 || total < 2 || now > total || total > MOST) return
     const was = this.said?.now
     if (!was || now < was) { this.clear(); this.since = at } else if (now > was) this.finish(now - was, at)
-    this.said = { now, total, text: short(words) || (was === now ? this.said.text : '') }
+    this.said = { now, total, text: short(words.split(/[.!?](?=\s|$)/)[0]) || (was === now ? this.said.text : '') }
   }
   // One written plan, given whole each time
   take(items, at) {
