@@ -72,7 +72,12 @@ export const watched = needs => (needs || []).filter(n => !n.isOther && !n.isOld
 export const placeLine = place => [place?.app, place?.folder].filter(Boolean).join(' · ')
 // The turn is over but a command it started in the background is not
 export const isShellBusy = p => !!p.isShellRunning && p.status === 'idle'
-export const labelOf = p => p.isUnreadable ? unreadLabel(p) : isShellBusy(p) ? 'Command still running' : LABEL[p.status]
+const STOPPED = { error: 'Stopped: the provider failed', limit: 'Stopped: usage limit' }
+// The last turn did not finish, so it is never shown as finished or on a break
+export const sayStopped = p => STOPPED[p.stopped] || ''
+// The state that picks a colour
+export const lookOf = p => p.stopped ? 'stopped' : p.status
+export const labelOf = p => p.isUnreadable ? unreadLabel(p) : p.stopped ? sayStopped(p) : isShellBusy(p) ? 'Command still running' : LABEL[p.status]
 // Named only when it is not Claude, which is what the office is assumed to hold
 export const toolName = x => x.tool === 'codex' ? 'Codex' : x.tool === 'other' ? x.provider || 'Other agent' : ''
 export const unreadLabel = p => p.doubt === 'missing' ? 'Log not found' : 'Log not readable'

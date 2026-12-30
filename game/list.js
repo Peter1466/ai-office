@@ -1,5 +1,5 @@
 // The plain list view: everyone in view as rows, the most urgent first, without the 3D office.
-import { $, set, office, watched, canChat, openChat, send, isShellBusy, labelOf, toolName, waited, orderChildren, doubtLine, hasModifier, sayCheckout, nameCheckout, sayCount } from './state.js'
+import { $, set, office, watched, canChat, openChat, send, isShellBusy, labelOf, toolName, waited, orderChildren, doubtLine, hasModifier, sayStopped, sayCheckout, nameCheckout, sayCount } from './state.js'
 import { show, closeCard, says } from './hud.js'
 import { emptyOffice, offerHelp } from './inbox.js'
 
@@ -27,6 +27,7 @@ function readRow(p, d) {
   const need = watched(d.needs).filter(n => n.person === p.id).sort((a, b) => a.at - b.at)[0], ready = (d.ready || []).find(r => r.person === p.id && !r.isOld)
   const idle = p.lastAction?.at ?? p.startedAt
   const [rank, status, state, since, text = says(p)] = need || p.status === 'waiting' || p.blocker?.kind === 'you' ? [0, 'waiting', 'Needs you', need?.at ?? p.blocker?.since ?? p.now?.at ?? idle, need?.text]
+    : p.stopped ? [2, 'stopped', sayStopped(p), idle, '']
     : ready ? [1, 'ready', 'Ready to look at', ready.at, ready.text]
     : p.blocker?.kind === 'stuck' ? [2, 'stuck', 'Stuck', p.blocker.since]
     : p.status === 'working' || p.status === 'thinking' || isShellBusy(p) ? [3, isShellBusy(p) ? 'shell' : p.status, labelOf(p), p.now?.at ?? idle]
