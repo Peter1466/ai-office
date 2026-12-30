@@ -3,20 +3,20 @@ import { HtmlFrame, type HtmlFrameHandle } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { View } from "react-native";
-import { answerRpc, askCheckRpc, askFixRpc, dismissRpc, officeRpc, setAlertsRpc, summaryRpc } from "../shared/office";
+import { answerRpc, askCheckRpc, askFixRpc, dismissRpc, officeRpc, rememberRpc, setAlertsRpc, setupRpc, summaryRpc } from "../shared/office";
 import { page } from "./page";
 import { isWindowBehind, watchWindow } from "./web";
 
-export function OfficePanel({ params, theme, navigation }: PluginAgentPanelProps) {
-  return <OfficeView agentId={params.agentId} theme={theme} navigation={navigation} />;
+export function OfficePanel({ theme, navigation }: PluginAgentPanelProps) {
+  return <OfficeView theme={theme} navigation={navigation} />;
 }
 
 export function OfficeScreen({ theme, navigation }: PluginScreenProps) {
-  return <OfficeView agentId="" theme={theme} navigation={navigation} />;
+  return <OfficeView theme={theme} navigation={navigation} />;
 }
 
-// An empty agentId shows everyone
-function OfficeView({ agentId, theme, navigation }: { agentId: string } & Pick<PluginScreenProps, "theme" | "navigation">) {
+// An empty session asks for the view chosen last
+function OfficeView({ theme, navigation }: Pick<PluginScreenProps, "theme" | "navigation">) {
   const frame = useRef<HtmlFrameHandle>(null);
   const [session, setSession] = useState("");
   const [isReady, setIsReady] = useState(false);
@@ -29,11 +29,13 @@ function OfficeView({ agentId, theme, navigation }: { agentId: string } & Pick<P
   const sendDismiss = useRpc(dismissRpc);
   const sendAskFix = useRpc(askFixRpc);
   const sendAlerts = useRpc(setAlertsRpc);
+  const sendRemember = useRpc(rememberRpc);
+  const readSetup = useRpc(setupRpc);
   // What is on its way, so one click is never sent twice
   const sending = useRef(new Set<string>());
-  const { data, error, refetch } = useQuery({
-    queryKey: ["office", agentId, session],
-    queryFn: () => readOffice({ agentId: agentId, session, isPanel: true }),
+  const { data, error, refetch, isFetchedAfterMount } = useQuery({
+    queryKey: ["office", session],
+    queryFn: () => readOffice({ session, isPanel: true }),
     // Nothing is read for a view nobody sees, and less while another app is in front
     refetchInterval: !isSeen ? false : isBehind ? 5000 : 1000,
     retry: false,
@@ -48,14 +50,11 @@ function OfficeView({ agentId, theme, navigation }: { agentId: string } & Pick<P
   useEffect(() => {
     if (!isReady) return;
     if (error) frame.current?.postMessage({ error: error.message });
-    else if (data) frame.current?.postMessage({ ...data, canOpen: !!navigation?.openAgent });
-  }, [data, error, isReady, navigation]);
+    // A cached reading of an earlier panel would look just read and bring its old view back
+    else if (data && isFetchedAfterMount) frame.current?.postMessage({ ...data, canOpen: !!navigation?.openAgent });
+  }, [data, error, isFetchedAfterMount, isReady, navigation]);
 
   // The page is sandboxed and only asks; everything it asks for is checked here
-  const openChat = (agentId: string) => {
-    const isListed = !!agentId && !!data && [...data.people, ...data.needs, ...data.home].some((p) => p.agentId === agentId);
-    if (isListed) navigation?.openAgent({ agentId });
-  };
   const openPr = (url: string) => {
     const isListed = !!data && [...data.prs, ...data.warnings].some((item) => item.url === url);
     if (isListed && url.startsWith("https://github.com/")) void openExternalUrl(url);
@@ -67,6 +66,13 @@ function OfficeView({ agentId, theme, navigation }: { agentId: string } & Pick<P
     );
   };
 
+  const sendSetup = () => {
+    readSetup({}).then(
+      ({ rows }) => frame.current?.postMessage({ setup: { rows } }),
+      (failure: Error) => frame.current?.postMessage({ setup: { error: failure.message } }),
+    );
+  };
+
   const reply = (key: string, status: string) => frame.current?.postMessage({ answered: { key, status } });
   const deliver = (key: string, call: () => Promise<{ status: string }>) => {
     if (sending.current.has(key)) return;
@@ -74,6 +80,13 @@ function OfficeView({ agentId, theme, navigation }: { agentId: string } & Pick<P
     call()
       .then(({ status }) => reply(key, status), () => reply(key, "failed"))
       .finally(() => sending.current.delete(key));
+  };
+  const openChat = (agentId: string) => {
+    const isListed = !!agentId && !!data && [...data.people, ...data.needs, ...data.home, ...data.ready].some((p) => p.agentId === agentId);
+    if (!isListed || !navigation?.openAgent) return;
+    navigation.openAgent({ agentId });
+    // Opening a chat is looking at what it finished
+    for (const { id } of data.ready.filter((r) => r.agentId === agentId)) deliver(`dismiss:${id}`, () => sendDismiss({ needId: id }));
   };
   // Only a question in the latest reading, and only in the way that reading allows
   const answer = ({ id, option, text }: { id?: unknown; option?: unknown; text?: unknown }) => {
@@ -109,11 +122,18 @@ function OfficeView({ agentId, theme, navigation }: { agentId: string } & Pick<P
     deliver("alerts", () => sendAlerts({ isOn }));
   };
 
+  // Only the two things the office can keep; a failed save costs nothing but the next opening
+  const remember = ({ session, isList }: { session?: unknown; isList?: unknown }) => {
+    const chosen = { ...(typeof session === "string" && session.length <= 200 && { session }), ...(typeof isList === "boolean" && { isList }) };
+    if (Object.keys(chosen).length) void sendRemember(chosen).catch(() => {});
+  };
+
   const dismiss = (id: string) => {
     const key = `dismiss:${id}`;
     const need = data?.needs.find((n) => n.id === id);
-    if (!need) return reply(key, data ? "gone" : "failed");
-    if (!need.canDismiss) return reply(key, "refused");
+    const isReady = !!data?.ready.some((r) => r.id === id);
+    if (!need && !isReady) return reply(key, data ? "gone" : "failed");
+    if (need && !need.canDismiss) return reply(key, "refused");
     deliver(key, () => sendDismiss({ needId: id }));
   };
 
@@ -133,10 +153,12 @@ function OfficeView({ agentId, theme, navigation }: { agentId: string } & Pick<P
           if ("open" in message && typeof message.open === "string") openChat(message.open);
           if ("url" in message && typeof message.url === "string") openPr(message.url);
           if ("summary" in message) sendSummary();
+          if ("setup" in message) sendSetup();
           if ("answer" in message && typeof message.answer === "object" && message.answer !== null) answer(message.answer);
           if ("askCheck" in message && typeof message.askCheck === "string") askCheck(message.askCheck);
           if ("askFix" in message && typeof message.askFix === "string") askFix(message.askFix);
           if ("alerts" in message && typeof message.alerts === "boolean") setAlerts(message.alerts);
+          if ("remember" in message && typeof message.remember === "object" && message.remember !== null) remember(message.remember);
           if ("dismiss" in message && typeof message.dismiss === "string") dismiss(message.dismiss);
         }}
       />

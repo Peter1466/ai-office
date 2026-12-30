@@ -23,6 +23,9 @@ Settings are optional and live in `~/.config/agent-office/settings.json`. You ca
 
 ## What you can do
 
+- See finished answers you haven't looked at yet, under Ready to look at.
+- Switch to a plain list view that works from the keyboard and with a screen reader.
+- Open Check setup to see what the office found on your computer and what to do about it.
 - Answer a Claude question with its option buttons, when the chat is in Paseo and the question is short enough to show in full. Plans and permission requests are answered in the chat.
 - Dismiss a reply you don't need to answer. Replies older than a day fold into Older by themselves.
 - See Claude Code background agents that are blocked on you, and chats that wait for a command still running.
@@ -47,8 +50,8 @@ Settings are optional and live in `~/.config/agent-office/settings.json`. You ca
 - It installs no Claude Code hooks and never edits your Claude or Codex settings.
 - It does not edit your Claude Code, Codex or Paseo files, and never opens a login file. It sends something to a chat only when you click an answer, send a reply or ask it to check or fix, and then that agent's provider receives it. With `workflow` on, the provider also receives the workflow text.
 - What the panel shows, including text from your chats, is sent to the Paseo app you view it in.
-- It keeps small files of its own in `~/.cache/agent-office`: what it has read from session logs, such as changed file paths, check commands and pull request links, titles and changed file paths, what it already asked or notified you about, and what you dismissed.
-- It runs `ps` and `lsof`, read only, to find which app a chat outside Paseo runs in and which Codex chats are open.
-- It runs `gh pr view`, read only, with your own GitHub login, for pull requests your sessions opened.
+- It keeps small files of its own in `~/.cache/agent-office`: what it has read from session logs, such as changed file paths, check commands and pull request links, titles and changed file paths, what it already asked or notified you about, what you dismissed or looked at, and the view you chose.
+- It runs only `gh`, `lsof`, `ps` and `codex`. `ps` and `lsof` find which app a chat outside Paseo runs in and which Codex chats are open. `codex` is asked for its version, only in Check setup.
+- It runs `gh pr view`, read only, with your own GitHub login, for pull requests your sessions opened, and `gh auth status` in Check setup, whose output is never shown.
 - Once a day it reads the newest version number from GitHub. You can turn this off with `checkUpdates`. It never updates itself.
 - It tries to hide passwords and keys in the text it shows, but no filter catches everything. Be careful when you share your screen.

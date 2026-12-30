@@ -2,7 +2,7 @@
 // The day in plain text, ready to paste. Every line comes from the office reading.
 import { clip, mask } from './text.ts'
 
-export function writeSummary({ now, needs, prs, people }, { isReading, isUnread }) {
+export function writeSummary({ now, needs, prs, people, ready }, { isReading, isUnread }) {
   const midnight = new Date(now).setHours(0, 0, 0, 0)
   // Only the sections built from pull requests can be incomplete
   const section = (title, lines, isAboutPrs) => {
@@ -21,6 +21,7 @@ export function writeSummary({ now, needs, prs, people }, { isReading, isUnread 
     ...section('Waiting on you', [...said(mine.filter(n => !n.isOffer && !n.isOld)), ...open.filter(pr => pr.turn === 'you').map(pr => `${named(pr)}: ${pr.next}`)], true),
     ...apart('Offers', mine.filter(n => n.isOffer && !n.isOld)),
     ...apart('Older', mine.filter(n => n.isOld)),
+    ...apart('Ready to look at', ready.filter(r => !r.isOld)),
     ...section('Merged today', prs.filter(pr => pr.state === 'merged' && pr.endedAt >= midnight).map(named), true),
     ...section('Closed without merging today', prs.filter(pr => pr.state === 'closed' && pr.endedAt >= midnight).map(named), true),
     ...section('Open PRs', open.map(pr => `${named(pr)}${pr.next ? `: ${pr.next}` : ''}`), true),

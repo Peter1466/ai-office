@@ -135,7 +135,7 @@ function restore() {
     for (const [file, v] of kept.scans) tallies.set(file, { ...newTally(), ...v, ...Object.fromEntries(MAPS.map(k => [k, new Map(v[k])])), asking: new Set(v.asking) })
     for (const [id, urls] of kept.opened) opened.set(id, { urls: new Map(urls), isBusy: false, isRead: false, at: 0 })
     // Shown at once; unfinished ones are asked about again straight away, merged and closed ones at their usual pace
-    for (const [url, pr] of kept.views) views.set(url, { pr, askedAt: pr.state === 'merged' || pr.state === 'closed' ? Date.now() : 0, isBusy: false })
+    for (const [url, pr, readAt] of kept.views) views.set(url, { pr, readAt, askedAt: pr.state === 'merged' || pr.state === 'closed' ? Date.now() : 0, isBusy: false })
   } catch { /* first run, or an unreadable cache: everything is read again */ }
 }
 export function save() {
@@ -146,7 +146,7 @@ export function save() {
       // A half read line is read again next time, so the offset stops before it
       scans: [...tallies].map(([file, { rest, ...v }]) => [file, { ...v, offset: v.offset - rest.length, ...Object.fromEntries(MAPS.map(k => [k, [...v[k]]])), asking: [...v.asking] }]),
       opened: [...opened].map(([id, v]) => [id, [...v.urls]]),
-      views: [...views].filter(([, v]) => v.pr).map(([url, v]) => [url, v.pr]),
+      views: [...views].filter(([, v]) => v.pr).map(([url, v]) => [url, v.pr, v.readAt]),
     }
     try {
       fs.mkdirSync(path.dirname(CACHE), { recursive: true, mode: 0o700 })

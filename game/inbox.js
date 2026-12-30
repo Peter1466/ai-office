@@ -1,11 +1,12 @@
 // The one panel: what needs you first, then pull requests, warnings, today and the team.
-import { $, set, office, names, canChat, openChat, openUrl, isGithub, byTurn, TURN, isDone, watched, send, sent, sendOnce, statusOf, isTaken, SAID, sayAsk, isSheet, placeLine, toolName } from './state.js'
+import { $, set, office, names, canChat, openChat, openUrl, isGithub, byTurn, TURN, isDone, watched, send, sent, sendOnce, statusOf, isTaken, SAID, sayAsk, isSheet, placeLine, toolName, waited, showLabel, hasModifier } from './state.js'
 import { show, closeCard } from './hud.js'
 import { focusOn, reframe } from './view.js'
 
 const ASKS = { question: 'Question', plan: 'Plan to approve', permission: 'Permission', reply: 'Reply', background: 'Background agent' }
 // A dismissal reads differently from an answer
 const DISMISSED = { sent: 'Dismissed', gone: 'Already gone', refused: 'This one cannot be dismissed' }
+const LOOKED = { sent: 'Looked at', gone: 'Already gone', refused: 'Open the chat instead' }
 // A click this soon after the rows moved was aimed at whatever was there before
 const SETTLE = 500
 let movedAt = -Infinity
@@ -13,6 +14,8 @@ const isSettling = e => e.detail > 0 && performance.now() - movedAt < SETTLE
 const WARNS = { 'same-file': 'Same file', 'prod-write': 'Prod write', stuck: 'Stuck', failing: 'Failing' }
 const EMPTY = { needs: 'Nothing needs you', prs: 'No pull requests yet. Those your agents open show up here, read with the GitHub CLI (gh auth login).', warnings: 'No warnings', today: 'Reading the day…' }
 const DEMO_DAY = 'Merged today\n- #106 Update the docs\n\nWaiting on you\n- Keep the old value, or take the new one?\n\nStill running\n- Build the cart API'
+const FOUND = { ok: 'OK', problem: 'Problem', off: 'Off', unknown: 'Not known' }
+const DEMO_SETUP = [{ id: 'claude', state: 'ok', title: 'Claude Code', found: '2 chats open, both read', fix: '' }, { id: 'github', state: 'problem', title: 'GitHub', found: 'gh is not signed in', fix: 'Run gh auth login in a terminal.' }]
 let startDemo = () => {}
 export const onDemo = start => { startDemo = start }
 // A newer version is one quiet line in the head panel, hidden by Not now until the page is opened again
@@ -29,11 +32,11 @@ $('#update .take').onclick = e => copy(e.target, $('#update code').textContent, 
 const PAST = 10
 // What to do when there is nobody to show
 const HIDDEN = { all: 'Every chat is hidden by your `show` setting. Change it in the settings file to see them here.', one: 'This chat is hidden by your `show` setting. Choose Everyone at the top left for the other chats.' }
-const emptyOffice = d => d.isHidden ? HIDDEN[d.selected === 'all' ? 'all' : 'one'] : !d.sessions.length ? 'No Claude Code or Codex sessions yet. Run claude or codex in any project and your team walks in.' : !d.people.length && !d.home?.length ? 'This session has ended. Pick another one at the top left.' : ''
+export const emptyOffice = d => d.isHidden ? HIDDEN[d.selected === 'all' ? 'all' : 'one'] : !d.sessions.length ? 'No Claude Code or Codex sessions yet. Run claude or codex in any project and your team walks in.' : !d.people.length && !d.home?.length ? 'This session has ended. Pick another one at the top left.' : ''
 
 // Words typed but not sent yet, kept while the rows are rebuilt
 const drafts = new Map()
-let tab = 'needs', isOpen = null, isOthersOpen = null, isOlderOpen = false, drawn = '', drawnTab = '', report = null, at = -1, seenAt = 0
+let tab = 'needs', isOpen = null, isOthersOpen = null, isOlderOpen = false, isReadyOpen = true, drawn = '', drawnTab = '', report = null, setup = null, at = -1, seenAt = 0
 // A sandboxed frame may refuse storage, then the marker lasts as long as the page
 try { seenAt = Number(localStorage.getItem('seenAt')) || 0 } catch { /* no storage */ }
 function markSeen() { if (!office.data || office.isDemo) return; seenAt = office.data.now; try { localStorage.setItem('seenAt', seenAt) } catch { /* no storage */ } }
@@ -43,13 +46,11 @@ const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls)
 const items = d => ({ needs: d.needs || [], prs: [...(d.prs || [])].sort(byTurn), warnings: d.warnings || [] })
 
 function row(onClick, meta, ...parts) {
-  const b = el(onClick ? 'button' : 'div', 'item'), head = el('span', 'meta'); head.append(...meta.filter(Boolean)); b.append(head, ...parts.filter(Boolean)); if (onClick) b.onclick = onClick
+  const b = el(onClick ? 'button' : 'div', 'item'), head = el('span', 'meta'); head.append(...meta.filter(Boolean)); b.append(head, ...parts.filter(Boolean)); if (onClick) b.onclick = e => isSettling(e) || onClick(e)
   return b
 }
 // The time is filled in on every reading, so the rows are only rebuilt when their words change
-const age = (since, lead = '') => { const t = el('time'); t.dataset.since = since; t.dataset.lead = lead; return t }
-// Minutes, then hours, then days: nobody reads 270 hours
-const waited = ms => { const m = Math.floor(ms / 60000); return m < 1 ? 'now' : m < 60 ? m + 'm' : m < 2880 ? Math.floor(m / 60) + 'h' : Math.floor(m / 1440) + 'd' }
+const age = (since, lead = '', tail = '') => { const t = el('time'); t.dataset.since = since; t.dataset.lead = lead; t.dataset.tail = tail; return t }
 const isNew = since => seenAt > 0 && since > seenAt
 const go = text => el('span', 'go', text)
 
@@ -61,7 +62,7 @@ function controls(n) {
   const note = status && el('span', 'state', SAID[status]); if (note) note.setAttribute('role', 'status')
   if (n.answer === 'options') {
     const box = el('span', 'opts'); box.append(...n.options.map((label, i) => {
-      const b = press('', label, e => isSettling(e) || answer({ option: i })), about = n.descriptions?.[i]; b.disabled = isDone; b.dataset.role = 'option' + i
+      const b = press('', label, e => isSettling(e) || answer({ option: i })), about = n.descriptions?.[i]; b.disabled = isDone || office.isStale; b.dataset.role = 'option' + i
       if (about) b.append(el('small', '', about))
       return b
     }))
@@ -70,23 +71,23 @@ function controls(n) {
   // Not a form: the panel's sandbox never submits one
   const line = el('span', 'reply'), input = el('input'), submit = () => { const text = input.value.trim(); if (text) answer({ text }) }, go = press('', 'Send', e => isSettling(e) || submit())
   input.maxLength = 2000; input.placeholder = 'Reply'; input.setAttribute('aria-label', 'Reply to ' + (n.isOther ? n.session : n.who)); input.value = drafts.get(n.id) || ''; input.dataset.role = 'input'; go.dataset.role = 'send'
-  input.disabled = go.disabled = isDone; input.oninput = () => drafts.set(n.id, input.value)
-  input.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing && !e.repeat) { e.preventDefault(); submit() } }
+  input.disabled = isDone; go.disabled = isDone || office.isStale; input.oninput = () => drafts.set(n.id, input.value)
+  input.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing && !e.repeat && !hasModifier(e)) { e.preventDefault(); submit() } }
   line.append(input, go); return [line, note]
 }
 // Choices that cannot be picked here are only words
 const choices = n => n.options.length > 0 && el('span', 'choices', 'Choices: ' + n.options.join(' · '))
-function dismissal(n) {
+function dismissal(n, label = 'Dismiss', said = DISMISSED) {
   if (!n.canDismiss) return []
-  const key = 'dismiss:' + n.id, status = statusOf(key), b = press('drop', 'Dismiss', e => { if (!isSettling(e) && sendOnce(key, { dismiss: n.id })) draw() })
-  b.disabled = isTaken(status); b.dataset.role = 'dismiss'
-  const note = status && el('span', 'state', DISMISSED[status] || SAID[status]); if (note) note.setAttribute('role', 'status')
+  const key = 'dismiss:' + n.id, status = statusOf(key), b = press('drop', label, e => { if (!isSettling(e) && sendOnce(key, { dismiss: n.id })) draw() })
+  b.disabled = office.isStale || isTaken(status); b.dataset.role = 'dismiss'
+  const note = status && el('span', 'state', said[status] || SAID[status]); if (note) note.setAttribute('role', 'status')
   return [b, note]
 }
 const isPlain = n => (n.answer === 'none' || !n.answer) && !n.canDismiss
 // A row with controls cannot be one big button, so it carries its own link
 function linkedRow(meta, parts, open, label, buttons) {
-  const link = open && press('go', label, open), actions = el('span', 'actions'); actions.append(...[link, ...buttons].filter(Boolean))
+  const link = open && press('go', label, e => isSettling(e) || open()), actions = el('span', 'actions'); actions.append(...[link, ...buttons].filter(Boolean))
   const box = row(null, meta, ...parts, actions)
   if (link) link.dataset.role = 'open'
   box.tabIndex = -1; box.classList.add('full'); return box
@@ -100,10 +101,11 @@ const hint = n => isTerminalQuestion(n) && el('span', 'hint', 'Answer it in its 
 // Where a chat runs, for one that cannot be opened from here
 const where = n => !n.agentId && n.place && el('span', 'where', placeLine(n.place))
 function needRow(n) {
-  const isChat = canChat(n.agentId), open = () => isChat ? openChat(n.agentId) : show(n.person), label = isChat ? 'Open chat' : 'Show at desk'
+  // A background job has no desk, so without a chat it is only read
+  const isChat = canChat(n.agentId), open = isChat ? () => openChat(n.agentId) : n.kind === 'background' ? null : () => show(n.person), label = isChat ? 'Open chat' : showLabel(n.person)
   const meta = [el('em', 'ask', ASKS[n.kind]), tool(n), offer(n), el('b', '', n.who), el('i', '', n.session), isNew(n.at) && el('mark', '', 'New'), age(n.at)]
   const parts = [el('span', 'what', n.text), n.context && el('span', 'ctx', n.context), where(n), hint(n)]
-  const b = isPlain(n) ? row(open, meta, ...parts, choices(n), go(label)) : answerRow(n, meta, parts, open, label)
+  const b = isPlain(n) ? row(open, meta, ...parts, choices(n), open && go(label)) : answerRow(n, meta, parts, open, label)
   b.dataset.person = n.person; b.dataset.id = n.id; return b
 }
 // A chat the office does not show has no desk to go to, so without a chat to open it is only read
@@ -114,18 +116,31 @@ function otherRow(n) {
   const b = isPlain(n) ? row(open, meta, ...parts, choices(n), isChat && go('Open chat')) : answerRow(n, meta, parts, open, 'Open chat')
   b.classList.add('other'); b.dataset.id = n.id; return b
 }
+// A finished turn nobody has looked at: quieter than a need, and never counted with them
+function readyRow(r) {
+  const isChat = canChat(r.agentId), open = () => isChat ? openChat(r.agentId) : show(r.person)
+  const meta = [el('em', 'quiet', 'Ready'), tool(r), el('b', '', r.who), el('i', '', r.session), isNew(r.at) && el('mark', '', 'New'), age(r.at)]
+  const b = linkedRow(meta, [el('span', 'what', r.text), where(r)], open, isChat ? 'Open chat' : showLabel(r.person), dismissal({ ...r, canDismiss: true }, 'Looked at', LOOKED))
+  b.classList.add('other'); b.dataset.id = r.id; return b
+}
+const rowFor = n => n.isReady ? readyRow(n) : n.isOther ? otherRow(n) : needRow(n)
 // A heading that folds the rows under it away
 function fold(label, list, isShown, flip) {
   if (!list.length) return []
   const head = el('button', 'group', label); head.append(el('span', '', String(list.length)))
-  head.setAttribute('aria-expanded', isShown); head.onclick = () => { flip(); draw() }
-  return [head, ...isShown ? list.map(n => n.isOther ? otherRow(n) : needRow(n)) : []]
+  head.setAttribute('aria-expanded', isShown); head.dataset.role = 'fold:' + label; head.onclick = () => { flip(); draw() }
+  return [head, ...isShown ? list.map(rowFor) : []]
 }
+// Somebody with no sessions can look around first
+export const offerDemo = () => !office.data.sessions.length && !office.data.isHidden && !office.isDemo ? [press('act', 'See a demo', () => startDemo())] : []
+// An empty office may be an empty one or a broken one, so both ways out are offered
+export const offerHelp = () => emptyOffice(office.data) ? [...offerDemo(), press('act', 'Check setup', () => showTab('setup'))] : []
 function needRows(all) {
-  const mine = watched(all), others = all.filter(n => n.isOther && !n.isOld), older = all.filter(n => n.isOld), rows = mine.length ? mine.map(needRow) : [el('p', 'empty', emptyOffice(office.data) || EMPTY.needs)]
-  if (!office.data.sessions.length && !office.data.isHidden && !office.isDemo) rows.push(press('act', 'See a demo', () => startDemo()))
+  const done = (office.data.ready || []).map(r => ({ ...r, isReady: true })).sort((a, b) => a.at - b.at)
+  const mine = watched(all), others = all.filter(n => n.isOther && !n.isOld), older = [...all.filter(n => n.isOld), ...done.filter(r => r.isOld)], rows = mine.length ? mine.map(needRow) : [el('p', 'empty', emptyOffice(office.data) || EMPTY.needs)]
+  rows.push(...offerHelp())
   const isShown = isOthersOpen ?? others.length <= 3
-  return [...rows, ...fold('Other chats', others, isShown, () => { isOthersOpen = !isShown }), ...fold('Older', older, isOlderOpen, () => { isOlderOpen = !isOlderOpen })]
+  return [...rows, ...fold('Ready to look at', done.filter(r => !r.isOld), isReadyOpen, () => { isReadyOpen = !isReadyOpen }), ...fold('Other chats', others, isShown, () => { isOthersOpen = !isShown }), ...fold('Older', older, isOlderOpen, () => { isOlderOpen = !isOlderOpen })]
 }
 const sizeOf = p => p.additions !== undefined && `+${p.additions} -${p.deletions || 0}, ${p.changedFiles || 0} ${p.changedFiles === 1 ? 'file' : 'files'}`
 // The other open pull requests that change the same files, with up to three of their names
@@ -134,6 +149,11 @@ function sameLine({ number, files, total }) {
   return `Same files as #${number}: ${shown.join(', ')}${total > shown.length ? ` and ${total - shown.length} more` : ''}`
 }
 const FIXES = { checks: 'Ask to fix the checks', conflicts: 'Ask to fix the conflicts' }
+// What is shown is what GitHub said last, so the row says when that was
+function unanswered(p) {
+  const line = el('span', 'same', 'GitHub did not answer. '); if (p.readAt) line.append(age(p.readAt, 'Last read ', ' ago'))
+  return line
+}
 // Once sent the reading offers no fix, so the reason asked about is taken from what was sent
 function fixAsk(p) {
   const key = 'fix:' + p.url, stamp = `${p.fix || sent.get(key)?.stamp.split(' ')[0]} ${p.updatedAt}`
@@ -143,7 +163,7 @@ function fixAsk(p) {
 function fixButton(p) {
   const { key, stamp, status } = fixAsk(p)
   const b = press('check', sayAsk(status, FIXES[p.fix]), e => { if (!isSettling(e) && sendOnce(key, { askFix: p.url }, stamp)) draw() })
-  b.disabled = !p.fix || isTaken(status); b.dataset.role = 'fix'
+  b.disabled = office.isStale || !p.fix || isTaken(status); b.dataset.role = 'fix'
   return b
 }
 function prRow(p) {
@@ -151,14 +171,14 @@ function prRow(p) {
   if (who) who.style.background = color
   const next = isDone(p) ? p.state === 'merged' ? 'Merged' : 'Closed' : p.next || (p.state === 'draft' ? 'Draft' : 'Open')
   const open = isGithub(p.url) ? () => openUrl(p.url) : null, meta = [el('b', '', '#' + p.number), who, p.updatedAt && age(p.updatedAt)]
-  const parts = [el('span', 'what', next), el('span', 'ctx', p.title), sizeOf(p) && el('span', 'size', sizeOf(p)), ...isDone(p) ? [] : (p.sameFiles || []).map(s => el('span', 'same', sameLine(s)))]
+  const parts = [el('span', 'what', next), el('span', 'ctx', p.title), sizeOf(p) && el('span', 'size', sizeOf(p)), ...isDone(p) ? [] : (p.sameFiles || []).map(s => el('span', 'same', sameLine(s))), p.isStale && unanswered(p)]
   const b = !isDone(p) && (p.fix || fixAsk(p).status) ? linkedRow(meta, parts, open, 'Open pull request', [fixButton(p)]) : row(open, meta, ...parts)
   if (isDone(p)) b.classList.add('past')
   b.dataset.id = p.url; return b
 }
 function warningRow(w) {
   const person = w.people[0], act = isGithub(w.url) ? () => openUrl(w.url) : person ? () => show(person) : null
-  return row(act, [el('em', 'warn', WARNS[w.kind]), el('b', '', names(w.people)), isNew(w.at) && el('mark', '', 'New'), age(w.at)], el('span', 'what', w.text), act && go(isGithub(w.url) ? 'Open pull request' : 'Show at desk'))
+  return row(act, [el('em', 'warn', WARNS[w.kind]), el('b', '', names(w.people)), isNew(w.at) && el('mark', '', 'New'), age(w.at)], el('span', 'what', w.text), act && go(isGithub(w.url) ? 'Open pull request' : showLabel(person)))
 }
 const ask = () => { report = office.isDemo ? { text: DEMO_DAY } : null; if (!office.isDemo) send({ summary: true }) }
 async function copy(button, text, shown) {
@@ -169,47 +189,62 @@ async function copy(button, text, shown) {
   }
   set(button, 'Copied')
 }
+const askSetup = () => { setup = office.isDemo ? { rows: DEMO_SETUP } : null; if (!office.isDemo) send({ setup: true }) }
+// What the office found on this machine, one row for each thing it needs
+function setupRows() {
+  const again = press('act', 'Check again', () => { askSetup(); draw() }), bar = el('div', 'bar'); bar.append(el('h2', '', 'Check setup'), again); again.dataset.role = 'again'
+  if (!setup) return [bar, el('p', 'empty', 'Checking…')]
+  if (setup.error) return [bar, el('p', 'empty', 'Could not check: ' + setup.error)]
+  return [bar, ...setup.rows.map(r => {
+    const b = row(null, [el('em', r.state, FOUND[r.state]), el('b', '', r.title)], el('span', 'what', r.found), r.fix && el('span', 'ctx', r.fix))
+    b.classList.add('full', 'setup'); return b
+  })]
+}
 function prRows(prs) {
   const done = prs.filter(isDone), rows = prs.slice(0, prs.length - Math.max(0, done.length - PAST)).map(prRow)
   return done.length > PAST ? [...rows, el('p', 'empty', `${done.length - PAST} older not shown`)] : rows
 }
 function todayRows() {
   if (!report) return [el('p', 'empty', EMPTY.today)]
-  if (report.error) { const again = el('button', 'act', 'Try again'); again.onclick = () => { ask(); draw() }; return [el('p', 'empty', 'Could not read the day: ' + report.error), again] }
-  const bar = el('div', 'bar'), take = el('button', 'act', 'Copy'), again = el('button', 'act', 'Refresh'); take.onclick = () => copy(take, report.text, $('#side pre')); take.dataset.role = 'copy'; again.dataset.role = 'again'; again.onclick = () => send({ summary: true }); bar.append(take, again)
+  if (report.error) { const again = el('button', 'act', 'Try again'); again.disabled = office.isStale; again.onclick = () => { ask(); draw() }; return [el('p', 'empty', 'Could not read the day: ' + report.error), again] }
+  const bar = el('div', 'bar'), take = el('button', 'act', 'Copy'), again = el('button', 'act', 'Refresh'); take.onclick = () => copy(take, report.text, $('#side pre')); take.dataset.role = 'copy'; again.dataset.role = 'again'; again.disabled = office.isStale; again.onclick = () => send({ summary: true }); bar.append(take, again)
   return [bar, el('pre', '', report.text)]
 }
 
 function draw() {
   const d = office.data; if (!d) return
-  const all = items(d), open = isOpen ?? (!isSheet() || watched(all.needs).length > 0 || !d.people.length)
+  // The list view is the team, and on a small screen it takes the room the panel would open into
+  const team = $('#tabs [data-tab=team]'); team.hidden = office.isList; if (office.isList && tab === 'team') tab = 'needs'
+  const all = items(d), open = isOpen ?? (!isSheet() || !office.isList && (watched(all.needs).length > 0 || !d.people.length))
   const counts = { needs: watched(all.needs).length, prs: all.prs.filter(p => !isDone(p)).length, warnings: all.warnings.length }
   for (const b of $('#tabs').children) { const t = b.dataset.tab, n = b.querySelector('span'); b.setAttribute('aria-selected', open && t === tab); if (n) { n.hidden = !counts[t]; set(n, String(counts[t])) } }
   const isToggled = $('#body').hidden === open; $('#body').hidden = !open
   $('#list').hidden = tab !== 'team'; const box = $('#items'); box.hidden = tab === 'team'
-  const list = all[tab], key = JSON.stringify([tab, list, report, seenAt, isOthersOpen, isOlderOpen, d.canOpen, office.isDemo, [...sent], emptyOffice(d), list && names(all.warnings.flatMap(w => w.people))])
+  const list = all[tab], key = JSON.stringify([tab, list, tab === 'needs' && d.ready, report, setup, seenAt, isOthersOpen, isOlderOpen, isReadyOpen, d.canOpen, office.isDemo, office.isList, office.isStale, (d.home || []).map(h => h.id), [...sent], emptyOffice(d), list && names(all.warnings.flatMap(w => w.people))])
   if (tab !== 'team' && key !== drawn) {
     // Coming from another tab is not the rows moving under the pointer
     const isGuarded = tab === 'needs' || tab === 'prs' && drawnTab === 'prs'
     drawn = key; drawnTab = tab; const active = box.contains(document.activeElement) ? document.activeElement : null, held = active?.closest('[data-id]'), at = held ? -1 : [...box.children].indexOf(active)
     const caret = active?.tagName === 'INPUT' ? [active.selectionStart, active.selectionEnd] : null
     const tops = () => new Map([...box.querySelectorAll('.item[data-id]')].map(e => [e.dataset.id, e.offsetTop])), before = tops()
-    box.replaceChildren(...tab === 'today' ? todayRows() : tab === 'needs' ? needRows(list) : list.length ? tab === 'prs' ? prRows(list) : list.map(warningRow) : [el('p', 'empty', EMPTY[tab])])
+    box.replaceChildren(...tab === 'today' ? todayRows() : tab === 'setup' ? setupRows() : tab === 'needs' ? needRows(list) : list.length ? tab === 'prs' ? prRows(list) : list.map(warningRow) : [el('p', 'empty', EMPTY[tab])])
     if (isGuarded && before.size && [...tops()].some(([id, y]) => before.get(id) !== y)) movedAt = performance.now()
-    if (at >= 0) box.children[at]?.focus()
-    else if (active && !held && active.dataset.role) box.querySelector(`[data-role="${active.dataset.role}"]`)?.focus()
+    if (active && !held && active.dataset.role) box.querySelector(`[data-role="${active.dataset.role}"]`)?.focus()
+    else if (at >= 0) box.children[at]?.focus()
     const again = held && box.querySelector(`[data-id="${CSS.escape(held.dataset.id)}"]`), target = again && (active.dataset.role && again.querySelector(`[data-role="${active.dataset.role}"]:not(:disabled)`) || again)
     target?.focus(); if (caret && target?.tagName === 'INPUT') target.setSelectionRange(...caret)
   }
-  for (const t of box.querySelectorAll('time')) set(t, t.dataset.lead + waited(d.now - t.dataset.since))
+  for (const t of box.querySelectorAll('time')) { const w = waited(d.now - t.dataset.since); set(t, t.dataset.lead + (t.dataset.tail && w === 'now' ? 'just now' : w + t.dataset.tail)) }
   if (isToggled) reframe()
 }
 export const drawPanel = draw
-export function showTab(name) { if (name === 'today' && (tab !== 'today' || !report)) ask(); tab = name; isOpen = true; closeCard(); draw() }
+export function showTab(name) { if (name === 'today' && (tab !== 'today' || !report)) ask(); if (name === 'setup') askSetup(); tab = name; isOpen = true; closeCard(); draw() }
 export function hidePanel() { isOpen = false; draw() }
-// Nothing typed, sent or summarized in a demo carries over to the real office
-export function leaveDemo() { sent.clear(); drafts.clear(); report = null; if (tab === 'today') ask() }
+// Nothing typed, sent or summarized crosses between a demo and the real office
+export function resetPanel() { sent.clear(); drafts.clear(); report = setup = null; if (tab === 'today') ask(); if (tab === 'setup') askSetup() }
 export function takeReport(r) { report = r; draw() }
+export function takeSetup(r) { setup = r; draw() }
+$('#open-setup').onclick = () => showTab('setup')
 export function nextNeed() {
   showTab('needs'); const rows = $('#items').querySelectorAll('.item[data-person]'); if (!rows.length) return
   at = (at + 1) % rows.length; rows[at].focus(); focusOn(rows[at].dataset.person)

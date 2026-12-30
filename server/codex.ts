@@ -1,11 +1,11 @@
 // @ts-nocheck
 // Where Codex keeps its open chats under ~/.codex, and its log lines as the rows the office already reads.
-import { execFile } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { isAlive, readJson } from './claude.ts'
+import { run } from './run.ts'
 import { clip, mask } from './text.ts'
 
 export const CODEX = process.env.CODEX_HOME || path.join(os.homedir(), '.codex')
@@ -19,7 +19,7 @@ const KNOWN_LINES = new Set(['session_meta', 'turn_context', 'event_msg', 'respo
 export const isCodexLog = file => path.basename(file).startsWith('rollout-')
 
 // Which process holds each lock; the lock itself is never taken, which could block a real chat
-let owners = new Map(), asked = { names: '', at: 0, isBusy: false }, isWithoutLsof = false
+let owners = new Map(), asked = { names: '', at: 0, isBusy: false }, isWithoutLsof = false, hasAnswered = false, isLsofHung = false
 function isNewLock(id) {
   try { return Date.now() - fs.statSync(path.join(LOCKS, id + '.lock')).mtimeMs < ASK_AGAIN } catch { return false }
 }
@@ -29,12 +29,14 @@ function askOwners(ids) {
   const again = ids.some(id => !owners.has(id) && isNewLock(id)) ? ASK_AGAIN_WHEN_NEW : ASK_AGAIN
   if (asked.isBusy || (asked.names === names && !(isOrphaned && Date.now() - asked.at > again))) return
   asked = { names, at: Date.now(), isBusy: true }
-  execFile('lsof', ['-F', 'pn', '+d', LOCKS], { timeout: 5000 }, (error, out) => {
+  run('lsof', ['-F', 'pn', '+d', LOCKS], { timeout: 5000 }, (error, out) => {
     asked.isBusy = false
     // lsof exits 1 when nothing is open, which is an answer; without the program there is none
     isWithoutLsof = error?.code === 'ENOENT'
     // A stopped lsof listed only part of the holders, or none
-    if (error?.killed || error?.signal) return
+    isLsofHung = !!(error?.killed || error?.signal)
+    if (isLsofHung) return
+    hasAnswered = true
     const found = new Map()
     let pid = 0
     for (const line of String(out || '').split('\n')) {
@@ -72,7 +74,8 @@ function readMeta(file) {
       if (!got) break
       text += chunk.toString('utf8', 0, got)
     }
-    // Throws while the line is still being written, and is tried again
+    // Still being written, and tried again
+    if (!text.includes('\n')) return null
     const first = JSON.parse(text.slice(0, text.indexOf('\n')))
     // A chat that starts in an unknown way still shows, as one the office can't read
     const { cwd, source, thread_source, timestamp, session_id } = first.payload || {}
@@ -128,10 +131,15 @@ function titleOf(id) {
   return titles.byId.get(id)
 }
 
+function listLocks() {
+  try { return fs.readdirSync(LOCKS).filter(f => f.endsWith('.lock')).map(f => f.slice(0, -5)).sort() } catch { return [] }
+}
+// Locks are there, and lsof has not said who holds them: not yet, or its last look hung
+export const areHoldersUnknown = () => (!hasAnswered || isLsofHung) && listLocks().length > 0
+
 // Every open thread that has a log and a live holder
 function openThreads() {
-  let ids = []
-  try { ids = fs.readdirSync(LOCKS).filter(f => f.endsWith('.lock')).map(f => f.slice(0, -5)).sort() } catch { return [] }
+  const ids = listLocks()
   if (ids.length) askOwners(ids)
   return ids.flatMap(id => {
     try {
@@ -141,7 +149,12 @@ function openThreads() {
       if (!file) return []
       const stat = fs.statSync(file)
       if (isWithoutLsof && Date.now() - stat.mtimeMs > RECENTLY_WRITTEN) return []
-      return [{ id, pid, file, stat, meta: readMeta(file), lockedAt: fs.statSync(path.join(LOCKS, id + '.lock')).mtimeMs }]
+      const lockedAt = fs.statSync(path.join(LOCKS, id + '.lock')).mtimeMs
+      try {
+        const meta = readMeta(file)
+        return meta ? [{ id, pid, file, stat, meta, lockedAt }] : []
+      // A log that fails from the start still gets a row, which says so
+      } catch (error) { return [{ id, pid, file, stat, meta: { cwd: '', startedAt: stat.birthtimeMs, isOwnThread: true, lead: '' }, lockedAt, error }] }
     } catch { return [] }
   })
 }
@@ -150,8 +163,8 @@ export function liveSessions() {
   // Without lsof nothing tells an open chat from a closed one, so Windows lists none
   if (process.platform === 'win32') return []
   const threads = openThreads()
-  return threads.filter(t => t.meta.isOwnThread).map(({ id, pid, file, meta, lockedAt }) => ({
-    tool: 'codex', sessionId: id, pid, file, lockedAt, cwd: meta.cwd, startedAt: meta.startedAt, name: titleOf(id) || firstPromptOf(file) || path.basename(meta.cwd || '') || 'Codex chat',
+  return threads.filter(t => t.meta.isOwnThread).map(({ id, pid, file, meta, lockedAt, error }) => ({
+    tool: 'codex', sessionId: id, pid, file, lockedAt, error, cwd: meta.cwd, startedAt: meta.startedAt, name: titleOf(id) || firstPromptOf(file) || path.basename(meta.cwd || '') || 'Codex chat',
     crew: threads.filter(t => t.meta.lead === id).sort((a, b) => a.meta.startedAt - b.meta.startedAt).map(t => ({ jsonl: t.file, meta: t.meta.teammate, stat: t.stat })),
   }))
 }

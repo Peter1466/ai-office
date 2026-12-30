@@ -1682,6 +1682,7 @@ test('a Codex log in a shape not known yet is shown as unreadable, and stays at 
   const state = await untilCodex(r => r.home.some(h => h.id === good.id))
   const shown = s => state.people.find(p => p.id === s.id)
   assert.deepEqual([older, newer, headless].map(s => [shown(s)?.isUnreadable, shown(s)?.now]), [[true, null], [true, null], [true, null]])
+  assert.deepEqual([older, newer, headless].map(s => shown(s)?.doubt), ['format', 'format', 'format'])
   assert.ok(state.home.some(h => h.id === good.id) && state.home.some(h => h.id === fresh.id), 'a readable idle chat still goes home')
 }))
 
@@ -1802,7 +1803,7 @@ test('a Codex chat is named by Paseo, else by Codex, else by what was first type
   assert.equal(state.people.find(p => p.id === held.id).task, 'Door approval')
 }))
 
-test('a Codex chat that cannot be read is left out, and nothing else is', needsCodex, () => withCodex(async () => {
+test('a Codex chat that cannot be read keeps a row that says so, and warns once', needsCodex, () => withCodex(async () => {
   configure({ ...BASE, show: [] })
   const claude = makeSession([asked('Start'), said('Done.')])
   const odd = makeThread([], { meta: { cwd: 5 } }), good = makeThread(prompted('Start demo')), bad = makeThread(prompted('Start demo'))
@@ -1816,8 +1817,10 @@ test('a Codex chat that cannot be read is left out, and nothing else is', needsC
     fs.chmodSync(bad.file, 0)
     const state = codexRead()
     codexRead()
-    assert.deepEqual([claude, odd, good, bad].map(s => has(state, s)), [true, true, true, false])
-    assert.equal(warned.length, 1)
+    assert.deepEqual([claude, odd, good, bad].map(s => has(state, s)), [true, true, true, true])
+    const row = state.people.find(p => p.id === bad.id)
+    assert.deepEqual([row.doubt, row.isUnreadable, row.now], ['failed', true, null])
+    assert.deepEqual(warned, ['AI Office: a chat could not be read. EACCES'])
   } finally { console.warn = warn; fs.chmodSync(bad.file, 0o600) }
 }))
 
@@ -2143,7 +2146,6 @@ test('the count is the badge of the panel, and asks neither GitHub nor the updat
 })
 
 const { watchPaseo, readRoster } = await load('roster.ts')
-const { sessionOfAgent } = await load('office.ts')
 const inRoster = (id, extra = {}) => ({ id, provider: 'opencode', status: 'idle', title: 'Demo other ' + id, cwd: '/tmp/demo-other', model: 'demo/model', createdAt: ago(20), updatedAt: ago(1), pendingPermissions: [], persistence: { sessionId: 'ses-' + id }, ...extra })
 // A Paseo that lists these agents, a page at a time when a size is given
 function listing(agents, size = agents.length || 1) {
@@ -2264,15 +2266,6 @@ test('one list serves every reading, more often while the office is open, and a 
   fake.agents.list = async () => { throw new Error('down') }
   await read(4)
   assert.equal((await read(1)).fresh, undefined)
-})
-
-test('a chat of a provider without logs is found by its agent', () => {
-  const record = (id, provider, sessionId) => write(path.join(process.env.PASEO_HOME, 'agents', 'demo', id + '.json'), JSON.stringify({ id, provider, persistence: { sessionId } }))
-  const logged = makeSession([asked('Start')])
-  record('rec-other', 'opencode', 'ses-x')
-  record('rec-custom', 'my-claude', logged.id)
-  record('rec-claude', 'claude', 'ses-y')
-  assert.deepEqual(['rec-other', 'rec-custom', 'rec-claude'].map(sessionOfAgent), ['paseo:rec-other', logged.id, 'ses-y'])
 })
 
 test('what Paseo said before a Codex step began says nothing about it', needsCodex, () => withCodex(async () => {
@@ -2474,14 +2467,6 @@ test('a settings file changed while being written keeps the other change', t => 
   assert.deepEqual(leftovers(path.dirname(settingsFile)), [])
 })
 
-test('the chat of a custom provider built on Codex is found by its own log', needsCodex, () => withCodex(async () => {
-  configure(BASE)
-  const s = makeThread(prompted('Start demo'))
-  await untilCodex(r => r.people.some(p => p.id === s.id))
-  write(path.join(process.env.PASEO_HOME, 'agents', 'demo', 'rec-cdx.json'), JSON.stringify({ id: 'rec-cdx', provider: 'my-codex', persistence: { sessionId: s.id } }))
-  assert.equal(sessionOfAgent('rec-cdx'), s.id)
-}))
-
 test('a failed or hung look keeps the others listed for a minute, and no longer', async t => {
   configure(OPEN_BOOK)
   t.after(() => watchPaseo(null))
@@ -2532,8 +2517,11 @@ test('a look in the background forgets a conflict only when GitHub says it is go
     const real = Date.now
     t.mock.method(Date, 'now', () => real() + ahead)
     const later = async mergeable => { change(1, { ...GREEN, title: mergeable, mergeable }); ahead += 3_600_000; pulls(); await sleep(400); return pulls()[0].fix }
+    const { readAt } = pulls()[0]
     assert.equal(await later('UNKNOWN'), 'conflicts')
+    assert.equal(pulls()[0].readAt, readAt, 'a reading that was not kept does not count as one')
     assert.equal(await later('MERGEABLE'), null)
+    assert.ok(pulls()[0].readAt > readAt)
   })
 })
 
@@ -2554,3 +2542,456 @@ test('a conflict GitHub is still working out is tried again, and not forgotten',
     assert.equal(sent.length, 1)
   })
 })
+
+// Windows has no mode that stops a read
+const needsModes = { skip: process.platform === 'win32' && 'a file mode cannot stop a read here' }
+const readRow = s => officeRpc.output.parse(officeState('all')).people.find(p => p.id === s.id)
+// A live session with a registry file and no log yet
+function makeUnlogged(extra = {}) {
+  const id = `00000000-0000-0000-9999-${String(++made).padStart(12, '0')}`
+  write(path.join(process.env.CLAUDE_CONFIG_DIR, 'sessions', id + '.json'), JSON.stringify({ pid: process.pid, sessionId: id, cwd: '/tmp/demo', name: 'Demo unlogged', startedAt: Date.now() - MINUTE, status: 'busy', ...extra }))
+  return { id }
+}
+
+test('a Claude log that throws keeps a row that says so, and warns once', needsModes, t => {
+  configure(BASE)
+  const s = makeSession([asked('Start')], { status: 'busy' }), warned = []
+  t.mock.method(console, 'warn', text => warned.push(text))
+  fs.chmodSync(s.file, 0)
+  try {
+    const row = readRow(s)
+    readRow(s)
+    assert.deepEqual([row?.doubt, row?.isUnreadable, row?.status, row?.task], ['failed', true, 'thinking', 'Demo'])
+    assert.deepEqual(warned, ['AI Office: a chat could not be read. EACCES'])
+  } finally { fs.chmodSync(s.file, 0o600) }
+})
+
+test('a chat that was asked something and has no log is missing; one asked nothing is left out', () => {
+  configure(BASE)
+  const asking = makeUnlogged({ promptedAt: Date.now() }), fresh = makeUnlogged()
+  assert.deepEqual([readRow(asking)?.doubt, readRow(asking)?.isUnreadable, readRow(fresh)], ['missing', true, undefined])
+  for (const s of [asking, fresh]) fs.rmSync(path.join(process.env.CLAUDE_CONFIG_DIR, 'sessions', s.id + '.json'))
+})
+
+test('twenty rows that could be messages and are not one read as an unknown format', () => {
+  configure(BASE)
+  const rows = (type, count) => Array.from({ length: count }, () => ({ type, timestamp: ago(1) }))
+  const strange = makeSession(rows('agent_message', 20)), few = makeSession(rows('agent_message', 19))
+  const kept = makeSession(rows('file-history-snapshot', 61)), reshaped = makeSession(Array.from({ length: 20 }, () => ({ type: 'user', text: 'hello' })))
+  const changed = makeSession([asked('Start'), ...rows('agent_message', 20)]), back = makeSession([...rows('agent_message', 40), asked('Start')])
+  assert.deepEqual([strange, few, kept, reshaped, changed, back].map(s => readRow(s)?.doubt), ['format', '', '', 'format', 'format', ''])
+  assert.equal(readRow(strange).isUnreadable, true)
+})
+
+test('a status word nobody knows is not shown as a break: the log is read and doubted', () => {
+  configure(BASE)
+  const running = makeSession([asked('Start'), called('u1', 'Read', { file_path: '/tmp/demo/a' })], { status: 'compacting' })
+  const quiet = makeSession([asked('Start'), said('Done.')], { status: 'compacting' }), idle = makeSession([asked('Start'), said('Done.')])
+  assert.deepEqual([running, quiet, idle].map(s => [readRow(s).status, readRow(s).doubt, readRow(s).isUnreadable]),
+    [['working', 'state', false], ['idle', 'state', false], ['idle', '', false]])
+})
+
+test('agents kept from the last list are marked while Paseo does not answer', async t => {
+  configure(OPEN_BOOK)
+  t.after(() => watchPaseo(null))
+  let clock = Date.now()
+  t.mock.method(Date, 'now', () => clock)
+  const fake = listing([inRoster('doubted', { status: 'running' })])
+  assert.deepEqual(others(await withRoster(fake)).map(p => p.doubt), [''])
+  fake.agents.list = async () => { throw new Error('down') }
+  clock += 11_000
+  officeState('all')
+  await sleep(5)
+  assert.deepEqual(others(officeRpc.output.parse(officeState('all'))).map(p => p.doubt), ['paseo'])
+})
+
+test('a pull request GitHub stops answering about is kept, and marked old', needsShell, async t => {
+  configure(BASE)
+  await withPulls({ 1: GREEN }, async ({ pulls, answer: change, gh }) => {
+    let ahead = 0
+    const real = Date.now
+    t.mock.method(Date, 'now', () => real() + ahead)
+    const first = pulls()[0]
+    assert.ok(first.readAt > 0 && !first.isStale)
+    gh('#!/bin/sh\nexit 1\n')
+    ahead += 3_600_000
+    for (let i = 0; i < 200 && !pulls()[0].isStale; i++) await sleep(20)
+    const kept = pulls()[0]
+    assert.deepEqual([kept.number, kept.isStale, kept.readAt], [1, true, first.readAt])
+  })
+})
+
+const QUESTIONLESS = 'Let me know which option you prefer.'
+function startedAt(s, minutes) {
+  const file = path.join(process.env.CLAUDE_CONFIG_DIR, 'sessions', s.id + '.json')
+  write(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), startedAt: Date.now() - minutes * MINUTE }))
+}
+// A dated after now, so it follows anything the test did a moment ago
+const later = (text, type = said) => ({ ...type(text), timestamp: new Date(Date.now() + 1000).toISOString() })
+const notification = () => ({ type: 'user', timestamp: ago(2), origin: { kind: 'task-notification' }, promptSource: 'system', message: { role: 'user', content: '<task-notification>done</task-notification>' } })
+const readReady = s => officeRpc.output.parse(officeState('all')).ready.filter(r => r.person === s.id)
+// An answer is listed only once the whole log has been read
+async function untilRead(s) {
+  await until(s, r => r.people.filter(p => p.id === s.id).every(p => p.tokens))
+  return readReady(s)
+}
+// The whole log is read again a few seconds after it grew
+async function untilReady(s) {
+  for (let i = 0; i < 400 && !readReady(s).length; i++) await sleep(20)
+  return readReady(s)
+}
+
+test('a finished answer is ready to look at until you write again, and never counted', async () => {
+  configure(BASE)
+  const before = countNeeds().needs, s = makeSession([asked('Start'), said(`**Done.** ${QUESTIONLESS}`, { ago: 5 })])
+  const [ready] = await untilRead(s)
+  assert.deepEqual([ready?.text, ready?.who.startsWith('Lead'), ready?.session, ready?.isOld, ready?.tool], [`Done. ${QUESTIONLESS}`, true, 'Demo', false, 'claude'])
+  assert.equal(ready.id, `${s.id}:${ready.at}`)
+  assert.equal(countNeeds().needs, before)
+  assert.match(officeSummary(s.id).text, /Ready to look at \(1\)\n- Lead/)
+  s.add(notification())
+  assert.equal((await untilReady(s))[0]?.id, ready.id, 'a notification is not you')
+  s.add(asked('The second one', { ago: 1 }))
+  assert.deepEqual(readReady(s), [])
+  s.add(said('Took the second.', { ago: 0 }))
+  assert.equal((await untilReady(s))[0]?.text, 'Took the second.')
+})
+
+test('an answer marked as looked at stays away after a reload', async () => {
+  configure(BASE)
+  const s = makeSession([asked('Start'), said(QUESTIONLESS)])
+  const [ready] = await untilRead(s)
+  assert.equal(dismiss({ needId: ready.id }).status, 'sent')
+  assert.deepEqual(readReady(s), [])
+  assert.equal(dismiss({ needId: ready.id }).status, 'gone')
+  const later = await import(pathToFileURL(path.join(SERVER, 'answer.ts')).href + '?ready')
+  assert.equal(later.isDismissed(ready), true)
+})
+
+test('a dismissed reply does not come back as ready, and a day-old answer is old', async () => {
+  configure(BASE)
+  const s = replyAsked('Should I open the pull request?'), old = makeSession([asked('Start', { ago: 26 * 60 }), said(QUESTIONLESS, { ago: 25 * 60 })])
+  const gone = makeSession([asked('Start', { ago: 9 * 24 * 60 }), said(QUESTIONLESS, { ago: 8 * 24 * 60 })])
+  for (const chat of [old, gone]) startedAt(chat, 30 * 24 * 60)
+  assert.deepEqual(await untilRead(s), [], 'a need is not also ready')
+  assert.equal(dismiss({ needId: needOf(s.id).id }).status, 'sent')
+  assert.deepEqual(readReady(s), [])
+  assert.deepEqual((await untilRead(old)).map(r => r.isOld), [true])
+  assert.deepEqual(await untilRead(gone), [])
+})
+
+test('nothing is ready while work goes on, a need is open, or Paseo says you saw it', async () => {
+  configure(BASE)
+  const answered = () => [asked('Start'), said(QUESTIONLESS)]
+  const team = makeSession(answered(), { team: { busy: { rows: [called('rd1', 'Read', { file_path: '/tmp/demo/a' })] } } })
+  const shell = makeSession(answered(), { status: 'shell' }), held = makeSession(answered(), { status: 'waiting' })
+  const busy = makeSession(answered(), { status: 'busy' }), doubted = makeSession(answered(), { status: 'compacting' })
+  const background = makeSession([asked('Start'), ...inBackground('bg-ready'), said(QUESTIONLESS)])
+  const pending = makeSession([...answered(), called('rd2', 'Read', { file_path: '/tmp/demo/a' })])
+  const seen = makeSession(answered()), unseen = makeSession(answered()), job = makeSession(answered())
+  inPaseo(seen, { requiresAttention: false })
+  inPaseo(unseen, { requiresAttention: true, attentionReason: 'finished' })
+  const state = path.join(process.env.CLAUDE_CONFIG_DIR, 'jobs', 'readyjob', 'state.json')
+  write(state, JSON.stringify({ state: 'blocked', needs: 'Which one?', sessionId: job.id, updatedAt: ago(5) }))
+  try {
+    assert.equal((await untilRead(unseen)).length, 1)
+    for (const [why, s] of Object.entries({ team, shell, held, busy, doubted, pending, background, seen, job })) assert.deepEqual(await untilRead(s), [], why)
+  } finally { fs.rmSync(path.dirname(state), { recursive: true }) }
+})
+
+test('an answer whose whole log is not read yet is not listed', () => {
+  configure(BASE)
+  const s = makeSession([asked('Start'), said(QUESTIONLESS)])
+  assert.deepEqual(readReady(s), [])
+})
+
+const { rememberView } = await load('keep.ts')
+const readChosen = () => officeRpc.output.parse(officeState(''))
+
+test('the office opens on everyone, then on what was chosen last while it is listed', async () => {
+  configure(BASE)
+  assert.deepEqual([readChosen().selected, readChosen().isList], ['all', false])
+  const s = makeSession([asked('Start')])
+  assert.equal(rememberView({ session: s.id, isList: true }).status, 'sent')
+  assert.deepEqual([readChosen().selected, readChosen().isList], [s.id, true])
+  assert.equal(officeState('all').selected, 'all', 'a chat asked for wins')
+  const later = await import(pathToFileURL(path.join(SERVER, 'keep.ts')).href + '?reload')
+  assert.deepEqual([later.view.get('session'), later.view.get('isList')], [s.id, true])
+  rememberView({ isList: false })
+  assert.deepEqual([readChosen().selected, readChosen().isList], [s.id, false], 'one choice does not clear the other')
+  const registry = path.join(process.env.CLAUDE_CONFIG_DIR, 'sessions', s.id + '.json'), kept = fs.readFileSync(registry, 'utf8')
+  fs.rmSync(registry)
+  assert.equal(readChosen().selected, 'all', 'an ended chat gives everyone')
+  write(registry, kept)
+  assert.equal(readChosen().selected, s.id, 'and the choice stays kept')
+  rememberView({ session: 'all' })
+})
+
+test('a kept Codex chat that shows up late is picked then', needsCodex, () => withCodex(async () => {
+  configure(BASE)
+  const s = makeThread(prompted('Start demo'))
+  rememberView({ session: s.id })
+  try {
+    assert.equal(readChosen().selected, 'all')
+    assert.equal((await untilCodex(r => r.selected === s.id, readChosen)).selected, s.id)
+  } finally { rememberView({ session: 'all' }) }
+}))
+
+const { readSetup } = await load('setup.ts')
+const { ELSEWHERE } = await load('run.ts')
+const { setupRpc } = await import(new URL('../shared/office.ts', import.meta.url).href)
+const answering = { agents: { list: async () => ({ entries: [] }) } }
+// Runs with only these stand-ins to start, so no real program is reached
+async function withPrograms(scripts, run) {
+  const bin = path.join(HOME, 'setup-' + ++made), was = process.env.PATH, fallback = ELSEWHERE.gh
+  fs.mkdirSync(bin)
+  for (const [name, script] of Object.entries(scripts)) fs.writeFileSync(path.join(bin, name), `#!/bin/sh\n${script}\n`, { mode: 0o755 })
+  process.env.PATH = bin
+  ELSEWHERE.gh = path.join(bin, 'no-such-folder', 'gh')
+  try { await run() } finally { process.env.PATH = was; ELSEWHERE.gh = fallback }
+}
+async function setupRows(paseo = answering, limit) {
+  const { rows } = setupRpc.output.parse(await readSetup(paseo, limit))
+  return Object.fromEntries(rows.map(r => [r.id, r]))
+}
+const OTHER_TOOLS = { codex: 'echo codex-cli 9.8.7', lsof: 'exit 0' }
+
+test('check setup says when gh is missing, without asking it anything more', needsShell, () => withPrograms(OTHER_TOOLS, async () => {
+  configure(BASE)
+  const { github, paseo, office, codex } = await setupRows()
+  assert.deepEqual([github.state, paseo.state, office.state], ['off', 'ok', 'ok'])
+  assert.match(github.found, /was not found/)
+  assert.match(github.fix, /gh auth login/)
+  assert.equal(codex.state, 'off', 'no Codex folder here')
+}))
+
+test('check setup never repeats what gh says about the account', needsShell, async () => {
+  configure(BASE)
+  const gh = exit => `if [ "$1" = --version ]; then echo "gh version 2.3.4 (2026-01-01)"; exit 0; fi\necho "Logged in to github.com account SECRETACCOUNT"\necho "Token: ghp_SECRETACCOUNT" >&2\n[ "$3 $4" = "--hostname github.com" ] || exit 7\nexit ${exit}`
+  for (const [exit, state] of [[1, 'problem'], [0, 'ok']]) await withPrograms({ ...OTHER_TOOLS, gh: gh(exit) }, async () => {
+    const rows = await setupRows()
+    assert.deepEqual([rows.github.state, rows.github.found.includes('gh 2.3.4')], [state, true])
+    assert.doesNotMatch(JSON.stringify(rows), /SECRETACCOUNT/)
+  })
+})
+
+test('a program or a Paseo that never answers reads as unknown within the limit', needsShell, () => withPrograms({ ...OTHER_TOOLS, gh: 'exec /bin/sleep 30' }, async () => {
+  configure(BASE)
+  const from = performance.now()
+  const hung = await setupRows({ agents: { list: () => new Promise(() => {}) } }, 1000)
+  assert.ok(performance.now() - from < 8000)
+  assert.deepEqual([hung.github.state, hung.paseo.state, hung.claude.id, hung.office.state], ['unknown', 'unknown', 'claude', 'ok'])
+  const failed = await setupRows({ agents: { list: async () => { throw new Error('SECRETVALUE') } } }, 1000)
+  assert.deepEqual([failed.paseo.state, failed.paseo.fix], ['problem', 'Restart Paseo.'])
+  assert.equal((await setupRows(null, 1000)).paseo.state, 'problem')
+}))
+
+test('check setup names a broken settings file, counts the chats and hides the home folder', needsShell, () => withPrograms(OTHER_TOOLS, async () => {
+  const was = process.env.HOME
+  process.env.HOME = HOME + path.sep
+  const counts = found => found.match(/(\d+) chats? open: (\d+) read, (\d+) unreadable, (\d+) with nothing/).slice(1).map(Number)
+  const before = counts((await setupRows()).claude.found)
+  const unasked = makeUnlogged(), lost = makeUnlogged({ promptedAt: Date.now(), version: '2.1.358' })
+  try {
+    configure('{half')
+    let rows = await setupRows()
+    assert.deepEqual([rows.office.state, /not valid JSON/.test(rows.office.found)], ['problem', true])
+    assert.ok(rows.claude.found.includes(`Reads ~${path.sep}claude.`), rows.claude.found)
+    assert.deepEqual(counts(rows.claude.found).map((n, i) => n - before[i]), [2, 0, 1, 1])
+    assert.match(rows.claude.found, /Claude Code .*2\.1\.358/)
+    assert.equal(rows.claude.state, 'problem')
+    assert.ok(!JSON.stringify(rows).includes(HOME))
+    // A folder set elsewhere is named by its setting, as its path can hold an account's name
+    process.env.HOME = path.join(HOME, 'someone-else')
+    rows = await setupRows()
+    assert.match(rows.claude.found, /the folder set in CLAUDE_CONFIG_DIR/)
+    assert.ok(!JSON.stringify(rows).includes(HOME))
+    process.env.HOME = HOME + path.sep
+    configure({ show: ['demo'], replies: 'yes' })
+    assert.match((await setupRows()).office.found, /Part of your settings file/)
+    configure(BASE)
+    fs.rmSync(path.join(process.env.CLAUDE_CONFIG_DIR, 'sessions', lost.id + '.json'))
+    rows = await setupRows()
+    assert.equal(rows.office.state, 'ok')
+    assert.equal(counts(rows.claude.found)[2], before[2])
+    assert.match(rows.office.found, /[1-9]\d* chats? hidden by the "show" setting/)
+  } finally {
+    process.env.HOME = was
+    for (const s of [unasked, lost]) fs.rmSync(path.join(process.env.CLAUDE_CONFIG_DIR, 'sessions', s.id + '.json'), { force: true })
+    configure(BASE)
+  }
+}))
+
+test('check setup reads the Codex chats, and a missing codex command is no problem', needsCodex, () => withCodex(async () => {
+  configure(BASE)
+  const s = makeThread(prompted('Start demo'))
+  await untilCodex(r => r.people.some(p => p.id === s.id))
+  // Only the stand-ins are left, so the installed codex is never started
+  process.env.PATH = path.join(HOME, 'codex-bin')
+  const { codex } = await setupRows()
+  assert.equal(codex.state, 'ok', codex.found)
+  assert.match(codex.found, /codex command was not found/)
+  assert.match(codex.found, /1 chat open: 1 read, 0 unreadable/)
+  write(path.join(HOME, 'codex-bin', 'codex'), '#!/bin/sh\necho codex-cli 9.8.7\n')
+  fs.chmodSync(path.join(HOME, 'codex-bin', 'codex'), 0o755)
+  assert.match((await setupRows()).codex.found, /codex 9\.8\.7 is installed/)
+  fs.rmSync(path.join(HOME, 'codex-bin', 'codex'))
+}))
+
+test('a lead is not ready while a teammate is quietly thinking', async () => {
+  configure(BASE)
+  const s = makeSession([asked('Start'), said(QUESTIONLESS)], { team: { slow: { rows: [said('Looking into it.', { ago: 5 })] } } })
+  const file = path.join(process.env.CLAUDE_CONFIG_DIR, 'projects', '-tmp-demo', s.id, 'subagents', 'agent-slow.jsonl'), quiet = new Date(Date.now() - 5 * MINUTE)
+  fs.utimesSync(file, quiet, quiet)
+  assert.deepEqual(await untilRead(s), [])
+})
+
+test('a dismissed reply hides itself, not the answers after it', async () => {
+  configure(BASE)
+  const s = replyAsked('Should I open the pull request?')
+  assert.equal(dismiss({ needId: needOf(s.id).id }).status, 'sent')
+  s.add(notification(), said('The job finished.', { ago: 1 }))
+  assert.deepEqual((await untilReady(s)).map(r => r.text), ['The job finished.'])
+})
+
+test('a dismissed background job hides only the answers from before', async () => {
+  configure(BASE)
+  const s = makeSession([asked('Start'), said(QUESTIONLESS, { ago: 10 })])
+  const state = path.join(process.env.CLAUDE_CONFIG_DIR, 'jobs', 'laterjob', 'state.json')
+  write(state, JSON.stringify({ state: 'blocked', needs: 'Which one then?', sessionId: s.id, updatedAt: ago(5) }))
+  try {
+    assert.deepEqual(await untilRead(s), [])
+    const job = officeState('all').needs.find(n => n.person === 'job:laterjob')
+    assert.equal(dismiss({ needId: job.id }).status, 'sent')
+    assert.deepEqual(await untilRead(s), [])
+    s.add(notification(), later('Finished after all.'))
+    assert.deepEqual((await untilReady(s)).map(r => r.text), ['Finished after all.'])
+  } finally { fs.rmSync(path.dirname(state), { recursive: true }) }
+})
+
+test('an answer from before a terminal chat was resumed is not ready; in Paseo it can be', async () => {
+  configure(BASE)
+  const rows = () => [asked('Start', { ago: 130 }), said(QUESTIONLESS, { ago: 120 })]
+  const outside = makeSession(rows()), inside = makeSession(rows())
+  inPaseo(inside)
+  assert.equal((await untilRead(inside)).length, 1)
+  assert.deepEqual(await untilRead(outside), [])
+})
+
+test('an answer waits until the whole log is read as far, so a new background command does not flash', async () => {
+  configure(BASE)
+  const s = makeSession([asked('Start'), said(QUESTIONLESS)])
+  assert.equal((await untilRead(s)).length, 1)
+  s.add(...inBackground('bg-flash'), said('Started it.', { ago: 0 }))
+  assert.deepEqual(readReady(s), [])
+})
+
+test('a log deleted after it was read is missing, and stays on the list', () => {
+  configure(BASE)
+  const s = makeSession([asked('Start'), said('Done.')])
+  assert.equal(readRow(s).doubt, '')
+  fs.rmSync(s.file)
+  for (let i = 0; i < 2; i++) assert.deepEqual([readRow(s)?.doubt, readRow(s)?.isUnreadable, readRow(s)?.model], ['missing', true, ''])
+})
+
+test('a log moved to another project folder is found again', () => {
+  configure(BASE)
+  const s = makeSession([asked('Start'), said('Done.')])
+  assert.equal(readRow(s).doubt, '')
+  const moved = path.join(process.env.CLAUDE_CONFIG_DIR, 'projects', '-tmp-moved', path.basename(s.file))
+  fs.mkdirSync(path.dirname(moved), { recursive: true })
+  fs.renameSync(s.file, moved)
+  assert.equal(readRow(s).doubt, 'missing')
+  assert.deepEqual([readRow(s).doubt, readRow(s).model !== ''], ['', true])
+})
+
+test('a teammate whose log fails says so, and takes nobody with it', needsModes, t => {
+  configure(BASE)
+  t.mock.method(console, 'warn', () => {})
+  const step = id => ({ rows: [called(id, 'Read', { file_path: '/tmp/demo/a' })] })
+  const s = makeSession([asked('Start'), said('They are on it.')], { team: { good: step('m1'), bad: step('m2') } })
+  const file = path.join(process.env.CLAUDE_CONFIG_DIR, 'projects', '-tmp-demo', s.id, 'subagents', 'agent-bad.jsonl')
+  fs.chmodSync(file, 0)
+  try {
+    const people = officeRpc.output.parse(officeState(s.id)).people
+    assert.deepEqual(people.map(p => [p.id, p.doubt, p.isUnreadable]), [[s.id, '', false], ...people.slice(1).map(p => [p.id, p.id === 'agent-bad' ? 'failed' : '', p.id === 'agent-bad'])])
+    assert.deepEqual(people.map(p => p.id).sort(), [s.id, 'agent-bad', 'agent-good'].sort())
+  } finally { fs.chmodSync(file, 0o600) }
+})
+
+test('a chat that waits for you still says so when its log fails or is not there', needsModes, t => {
+  configure(BASE)
+  t.mock.method(console, 'warn', () => {})
+  const failing = makeSession([asked('Start')], { status: 'waiting' }), lost = makeUnlogged({ status: 'waiting' }), other = makeSession([asked('Start')])
+  fs.chmodSync(failing.file, 0)
+  try {
+    for (const want of ['all', other.id]) {
+      const found = officeRpc.output.parse(officeState(want)).needs.filter(n => [failing.id, lost.id].includes(n.person))
+      assert.deepEqual(found.map(n => [n.person, n.text]).sort(), [[failing.id, 'This session is waiting for you'], [lost.id, 'This session is waiting for you']].sort(), want)
+    }
+    assert.deepEqual([failing, lost].map(s => [readRow(s).doubt, readRow(s).status]), [['failed', 'waiting'], ['missing', 'waiting']])
+  } finally {
+    fs.chmodSync(failing.file, 0o600)
+    for (const s of [failing, lost]) fs.rmSync(path.join(process.env.CLAUDE_CONFIG_DIR, 'sessions', s.id + '.json'))
+  }
+})
+
+test('a Codex log that fails from the start gets a row; a half-written first line does not yet', needsCodex, () => withCodex(async () => {
+  configure({ ...BASE, show: [] })
+  const warned = [], warn = console.warn
+  console.warn = text => warned.push(text)
+  const shut = makeThread(prompted('Start demo')), half = makeThread([]), garbled = makeThread([]), good = makeThread(prompted('Start demo'))
+  write(half.file, '{"type":"session_meta","pay')
+  write(garbled.file, 'not a log\n')
+  fs.chmodSync(shut.file, 0)
+  try {
+    const state = await untilCodex(r => [shut, garbled, good].every(s => r.people.some(p => p.id === s.id)))
+    assert.deepEqual([shut, garbled, half].map(s => state.people.find(p => p.id === s.id)?.doubt), ['failed', 'failed', undefined])
+    assert.ok(!state.sessions.some(x => x.id === half.id))
+  } finally { console.warn = warn; fs.chmodSync(shut.file, 0o600) }
+}))
+
+test('two calls for Check setup share one reading', needsShell, () => withPrograms(OTHER_TOOLS, async () => {
+  configure(BASE)
+  let asked = 0
+  const paseo = { agents: { list: async () => { asked++; await sleep(50) } } }
+  const [one, two] = await Promise.all([readSetup(paseo), readSetup(paseo)])
+  assert.deepEqual([asked, one === two], [1, true])
+  await readSetup(paseo)
+  assert.equal(asked, 2, 'a later call reads again')
+}))
+
+test('a settings file that cannot be read is not called broken JSON', needsShell, () => withPrograms(OTHER_TOOLS, async () => {
+  configure()
+  fs.mkdirSync(process.env.AGENT_OFFICE_SETTINGS, { recursive: true })
+  try {
+    const { office } = await setupRows()
+    assert.deepEqual([office.state, /cannot be read/.test(office.found), /JSON/.test(office.found)], ['problem', true, false])
+  } finally {
+    fs.rmSync(process.env.AGENT_OFFICE_SETTINGS, { recursive: true })
+    configure(BASE)
+  }
+}))
+
+test('Codex chats are unknown, not none, while lsof has not answered', needsCodex, () => withCodex(async () => {
+  configure(BASE)
+  makeThread(prompted('Start demo'))
+  const unasked = await import(new URL('../server/codex.ts?unasked', import.meta.url).href)
+  unasked.liveSessions()
+  assert.equal(unasked.areHoldersUnknown(), true, 'not answered yet')
+  write(path.join(HOME, 'codex-bin', 'lsof'), '#!/bin/sh\n[ "$1" = -v ] && exit 0\nkill -9 $$\n')
+  for (let i = 0; i < 100 && (await setupRows()).codex.state !== 'unknown'; i++) await sleep(20)
+  const { codex } = await setupRows()
+  assert.equal(codex.state, 'unknown', codex.found)
+  assert.doesNotMatch(codex.found, /chats? open:/)
+}))
+
+test('Codex chats are unknown when lsof itself fails', needsCodex, () => withCodex(async () => {
+  configure(BASE)
+  const s = makeThread(prompted('Start demo'))
+  await untilCodex(r => r.people.some(p => p.id === s.id))
+  write(path.join(HOME, 'codex-bin', 'lsof'), '#!/bin/sh\nexit 2\n')
+  const { codex } = await setupRows()
+  assert.equal(codex.state, 'unknown', codex.found)
+  assert.doesNotMatch(codex.found, /chats? open:/)
+}))

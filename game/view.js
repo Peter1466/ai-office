@@ -98,4 +98,4 @@ export function fitDisplay() {
   if (width === innerWidth && height === innerHeight && density === devicePixelRatio) return
   width = innerWidth; height = innerHeight; density = devicePixelRatio; resize()
 }
-addEventListener('resize', fitDisplay); fitDisplay(); setInterval(daylight, 60000)
+addEventListener('resize', fitDisplay); fitDisplay(); daylight(); setInterval(daylight, 60000)

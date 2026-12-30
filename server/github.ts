@@ -1,12 +1,12 @@
 // @ts-nocheck
 // Asks GitHub about pull requests through gh, read-only, and says what happens next to each.
-import { execFile } from 'node:child_process'
 import path from 'node:path'
+import { run } from './run.ts'
 import { save, views } from './scan.ts'
 import { isMergedByOthers } from './settings.ts'
 import { mask } from './text.ts'
 
-const GH = ['gh', '/opt/homebrew/bin/gh'], GH_AT_ONCE = 3
+const GH_AT_ONCE = 3
 let asking = 0
 const FAILED = new Set(['FAILURE', 'ERROR', 'TIMED_OUT', 'ACTION_REQUIRED', 'STARTUP_FAILURE'])
 function checksOf(all = []) {
@@ -65,9 +65,8 @@ export function readPr(url, v) {
   return { ...pr, ...step, ...size, updatedAt: Date.parse(v.updatedAt) || undefined, endedAt: Date.parse(v.mergedAt || v.closedAt) || undefined }
 }
 
-function gh(args, cwd, done, bins = GH) {
-  execFile(bins[0], args, { cwd, timeout: 15000, maxBuffer: 8 * 1024 * 1024 }, (error, out) => {
-    if (error?.code === 'ENOENT' && bins.length > 1) return gh(args, cwd, done, bins.slice(1))
+function gh(args, cwd, done) {
+  run('gh', args, { cwd, timeout: 15000, maxBuffer: 8 * 1024 * 1024 }, (error, out) => {
     try { done(error ? null : JSON.parse(out)) } catch { done(null) }
   })
 }
@@ -107,8 +106,11 @@ function viewPr(url, done) {
 }
 // A known conflict stands until GitHub says otherwise
 function keepPr(view, pr) {
+  view.isStale = !pr
+  if (!pr) return
   if (isMergeUnsettled(pr) && view.pr?.isConflicting) return
-  if (pr && JSON.stringify(pr) !== JSON.stringify(view.pr)) { view.pr = pr; save() }
+  view.readAt = Date.now()
+  if (JSON.stringify(pr) !== JSON.stringify(view.pr)) { view.pr = pr; save() }
 }
 // Asks GitHub now about one already listed, for a click; nothing when it could not be read
 export const rereadPr = url => new Promise(resolve => viewPr(url, pr => { keepPr(views.get(url), pr); resolve(pr) }))
@@ -120,5 +122,5 @@ export function prState(url) {
     view.isBusy = true; view.askedAt = Date.now(); asking++
     viewPr(url, pr => { view.isBusy = false; view.isSettled = true; view.isFailed = !pr && !view.pr; asking--; keepPr(view, pr) })
   }
-  return withMerger(view.pr)
+  return view.pr && { ...withMerger(view.pr), readAt: view.readAt || 0, isStale: !!view.isStale }
 }

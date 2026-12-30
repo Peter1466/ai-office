@@ -38,6 +38,13 @@ const file = z.object({ path: z.string(), at: z.number(), via: z.enum(["edit", "
 // Tokens held in the conversation now, and at the last time it was compacted
 const context = z.object({ used: z.number(), compactions: z.number(), tokensBeforeCompaction: z.number().optional() });
 
+// A finished turn nobody has looked at yet; quieter than a need and never counted with them. id is what office.dismiss takes
+const ready = z.object({
+  tool, provider: z.string().default(""),
+  id: z.string(), person: z.string(), agentId: z.string(), who: z.string(), session: z.string(),
+  text: z.string(), at: z.number(), isOld: z.boolean().default(false), place: place.nullable().default(null),
+});
+
 const warning = z.object({
   id: z.string(), kind: z.enum(["same-file", "prod-write", "stuck", "failing"]),
   text: z.string(), people: z.array(z.string()), url: z.string().optional(), at: z.number(),
@@ -45,13 +52,17 @@ const warning = z.object({
 
 export const officeRpc = defineRpc({
   name: "office.state",
-  input: z.object({ agentId: z.string(), session: z.string(), isPanel: z.boolean().default(false) }),
+  // An empty session means what was chosen last, or everyone; "selected" says which one it became
+  input: z.object({ session: z.string().default(""), isPanel: z.boolean().default(false) }),
   output: z.object({
     now: z.number(), selected: z.string(), left: z.number(),
     // Leads who went home: no desk, still listed with their chat
     home: z.array(z.object({ id: z.string(), name: z.string(), task: z.string(), agentId: z.string(), at: z.number(), last: z.string(), place: place.nullable().default(null) })).default([]),
     // Set when a newer version is published
     update: z.object({ current: z.string(), latest: z.string() }).nullable().default(null),
+    // The view chosen last: the plain list, or the office
+    isList: z.boolean().default(false),
+    ready: z.array(ready).default([]),
     needs: z.array(need).default([]), warnings: z.array(warning).default([]),
     prs: z.array(z.object({
       number: z.number(), title: z.string(), url: z.string(),
@@ -66,6 +77,8 @@ export const officeRpc = defineRpc({
       additions: z.number().optional(), deletions: z.number().optional(), changedFiles: z.number().optional(),
       // Other open pull requests of the same repository that change the same files; at most 3 names each
       sameFiles: z.array(z.object({ number: z.number(), files: z.array(z.string()), total: z.number() })).default([]),
+      // When GitHub last answered about this one, and whether the last try failed
+      readAt: z.number().default(0), isStale: z.boolean().default(false),
     })),
     isHidden: z.boolean().default(false),
     // Alerts outside the office; canChange is false when the settings file cannot be written safely
@@ -87,7 +100,9 @@ export const officeRpc = defineRpc({
       // The turn is over, but a command it started in the background still runs
       isShellRunning: z.boolean().default(false),
       // Codex only: it may be waiting for an approval, which its log never says; or its log is in a shape not read yet
-      isMaybeWaiting: z.boolean().default(false), isUnreadable: z.boolean().default(false), place: place.nullable().default(null),
+      isMaybeWaiting: z.boolean().default(false), isUnreadable: z.boolean().default(false),
+      // Why this may not be true: no log, a log that failed or is in an unknown shape, an unknown state, or Paseo not answering
+      doubt: z.enum(["", "missing", "failed", "format", "state", "paseo"]).default(""), place: place.nullable().default(null),
     })),
   }),
 });
@@ -138,4 +153,18 @@ export const setAlertsRpc = defineRpc({
   name: "office.set_alerts",
   input: z.object({ isOn: z.boolean() }),
   output: z.object({ status: z.enum(["sent", "refused", "failed"]), isOn: z.boolean() }),
+});
+
+// Keeps the view the user chose, for the next time the office opens
+export const rememberRpc = defineRpc({
+  name: "office.remember",
+  input: z.object({ session: z.string().max(200).optional(), isList: z.boolean().optional() }),
+  output: z.object({ status: z.enum(["sent", "failed"]) }),
+});
+
+// What the office found on this machine, and what to do about each problem; read only when asked for
+export const setupRpc = defineRpc({
+  name: "office.setup",
+  input: z.object({}),
+  output: z.object({ rows: z.array(z.object({ id: z.string(), state: z.enum(["ok", "problem", "off", "unknown"]), title: z.string(), found: z.string(), fix: z.string() })) }),
 });

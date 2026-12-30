@@ -1,7 +1,7 @@
 // @ts-nocheck
 // Which app and folder a chat outside Paseo runs in, from one `ps` per new process.
-import { execFile } from 'node:child_process'
 import path from 'node:path'
+import { run } from './run.ts'
 import { mask } from './text.ts'
 
 const apps = new Map(), asked = new Map()
@@ -18,7 +18,7 @@ function appAbove(pid, rows) {
 function ask() {
   const batch = [...asked]
   asked.clear()
-  execFile('ps', ['-axo', 'pid=,ppid=,comm='], { timeout: 5000, maxBuffer: 4 * 1024 * 1024 }, (error, out) => {
+  run('ps', ['-axo', 'pid=,ppid=,comm='], { timeout: 5000, maxBuffer: 4 * 1024 * 1024 }, (error, out) => {
     const rows = new Map()
     for (const line of error ? [] : out.split('\n')) {
       const [, pid, parent, command] = line.match(/^\s*(\d+)\s+(\d+)\s+(.+)$/) || []

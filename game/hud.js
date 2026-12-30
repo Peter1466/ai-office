@@ -1,7 +1,7 @@
 // The text around the 3D view: name tags, the side card, the team list and the header.
 import * as THREE from 'three'
 import { fit, screenHeight } from './screen.js'
-import { $, set, office, workers, LABEL, ago, canChat, openChat, watched, send, sendOnce, sent, SAID, statusOf, isTaken, sayAsk, placeLine, isShellBusy, labelOf, toolName, UNREADABLE, maybeLine } from './state.js'
+import { $, set, office, workers, LABEL, ago, canChat, openChat, watched, send, sendOnce, sent, SAID, statusOf, isTaken, sayAsk, placeLine, isShellBusy, labelOf, toolName, doubtLine, unreadLabel, maybeLine, orderChildren, findShown } from './state.js'
 import { camera, renderer, frameAll, focusOn } from './view.js'
 
 // The side card gets its own drawing at the sharpness of the display, not a stretched copy of the small one
@@ -16,9 +16,12 @@ export function sharpenCard() {
 
 const isProdWrite = p => p.now?.kind === 'prod' && p.now.isWrite
 const SHELL = 'Background command still running'
-function says(p) {
+export function says(p) {
+  const doubt = doubtLine(p)
+  return p.isUnreadable ? doubt : [doing(p), doubt].filter(Boolean).join(' · ')
+}
+function doing(p) {
   if (isProdWrite(p)) return '⚠ Looks like a write on PROD'
-  if (p.isUnreadable) return UNREADABLE
   if (p.isMaybeWaiting && p.status !== 'waiting') return maybeLine(p)
   if (isShellBusy(p)) return SHELL
   if (p.status === 'working') return p.now?.text || 'Working'
@@ -66,7 +69,7 @@ function drawFiles(p) {
 function drawProof(p, data) {
   const line = $('#card .proof'), text = proofLine(p, data.now), ask = $('#card .check'), key = 'check:' + p.id, stamp = p.proof?.editedAt || 0, status = statusOf(key, stamp)
   line.hidden = !text && !p.canAskCheck; line.dataset.state = p.proof?.state || ''; set(line.children[0], text); line.children[0].title = p.proof?.command || ''
-  ask.hidden = !!toolName(p) || (!p.canAskCheck && !status); ask.disabled = isTaken(status)
+  ask.hidden = !!toolName(p) || (!p.canAskCheck && !status); ask.disabled = office.isStale || isTaken(status)
   set(ask, sayAsk(status, 'Ask it to check'))
   ask.onclick = () => { if (sendOnce(key, { askCheck: p.id }, stamp)) detail() }
 }
@@ -75,7 +78,7 @@ export function postSign(w, p, d) { const sign = w.tag.children[1], text = signF
 const isMaybe = p => !!p.isMaybeWaiting && p.blocker?.kind !== 'you'
 // The few words over somebody who is not moving
 function signFor(p, d) {
-  if (p.isUnreadable) return 'Log not readable'
+  if (p.isUnreadable) return unreadLabel(p)
   if (isMaybe(p)) return 'May be waiting'
   const b = p.blocker; if (!b) return isShellBusy(p) ? SHELL : hasStoppedOnFailure(p) ? 'Check failed' : ''
   if (b.kind === 'you') return 'Needs you'
@@ -92,7 +95,7 @@ export function drawAlerts() {
   if (!alerts) return set($('#why'), '')
   // A click is spent once the reading shows another state
   if (sent.has('alerts') && sent.get('alerts').stamp !== alerts.isOn) sent.delete('alerts')
-  box.setAttribute('aria-checked', alerts.isOn); box.disabled = !alerts.canChange
+  box.setAttribute('aria-checked', alerts.isOn); box.disabled = office.isStale || !alerts.canChange
   set($('#why'), alerts.canChange ? ALERTS_SAID[statusOf('alerts', alerts.isOn)] || '' : "Alerts can't be changed: check the settings file")
 }
 // Not disabled while on its way, so the keyboard focus stays on it
@@ -133,9 +136,9 @@ function drawTeam(d) {
     const proof = li.children[4]; proof.dataset.state = p.proof?.state || ''; set(proof, proofLine(p, d.now)); proof.hidden = !p.proof || p.proof.state === 'unknown'
   }
   for (const h of d.home || []) {
-    const li = rowOf(h.id), isChat = canChat(h.agentId); li.onclick = () => isChat && openChat(h.agentId); home.push(li)
-    li.dataset.status = 'done'; set(li.children[0], h.name); set(li.children[1], `Went home · ${ago(d.now - h.at)} ago`); set(li.children[2], h.task); set(li.children[3], h.last); li.disabled = !isChat
-    const link = li.children[4]; link.dataset.state = 'chat'; set(link, isChat ? 'Open chat' : ''); link.hidden = !isChat
+    const li = rowOf(h.id), isChat = canChat(h.agentId); li.onclick = () => isChat ? openChat(h.agentId) : show(h.id); li.disabled = false; home.push(li)
+    li.dataset.status = 'done'; set(li.children[0], h.name); set(li.children[1], `Went home · ${ago(d.now - h.at)} ago`); set(li.children[2], h.task); set(li.children[3], h.last)
+    const link = li.children[4]; link.dataset.state = 'chat'; set(link, isChat ? 'Open chat' : 'Show details'); link.hidden = false
   }
   const want = [], urgency = rows => Math.min(...rows.map(([p]) => rank(p)))
   for (const [team, rows] of [...teams].sort((a, b) => urgency(a[1]) - urgency(b[1]))) {
@@ -146,11 +149,7 @@ function drawTeam(d) {
     want.push(...rows.sort((a, b) => rank(a[0]) - rank(b[0])).map(([, li]) => li))
   }
   want.push(...home)
-  for (const li of rowsById.values()) li.remove()
-  // Only what is out of place moves, and a moved row keeps the keyboard focus
-  const held = list.contains(document.activeElement) ? document.activeElement : null
-  want.forEach((e, i) => { if (list.children[i] !== e) list.insertBefore(e, list.children[i] || null) })
-  if (held?.isConnected && document.activeElement !== held) held.focus({ preventScroll: true })
+  orderChildren(list, want)
 }
 const spot = new THREE.Vector3(), CROWD = 14
 function placeTag(el, pos, up) {
@@ -189,7 +188,24 @@ export function tags(youTag, you, barista) {
   spreadTags([...list, placeTag(barista.tag, barista.body.pos, 1.95), placeTag(youTag, you, 1.9)])
 }
 let opener = null
-export function show(id) { if (!office.openId) opener = document.activeElement; office.openId = id; focusOn(id); $('#card').hidden = false; $('#card').scrollTop = 0; document.body.classList.add('carded'); detail(); $('#card .close').focus({ preventScroll: true }) }
+// The card keeps the focus where it is for the list, which steps through cards from its rows
+export function show(id, isKeepFocus) {
+  office.wanted = null
+  if (!findShown(id)) {
+    if (office.data.selected === 'all') return note('Not in the office any more')
+    // They may be in another chat, so everyone is read and the card opens with that reading
+    office.wanted = id; return send({ session: 'all' })
+  }
+  if (!office.openId) opener = document.activeElement
+  office.openId = id; focusOn(id); $('#card').hidden = false; $('#card').scrollTop = 0; document.body.classList.add('carded'); detail()
+  if (!isKeepFocus) $('#card .close').focus({ preventScroll: true })
+}
+// Opens the card asked for above once everyone has been read
+export function showWanted() { const id = office.wanted; if (id && office.data.selected === 'all') show(id) }
+// Once you do something else the card must not open and take the focus
+for (const type of ['click', 'keydown']) addEventListener(type, () => { office.wanted = null }, true)
+let noteShown = 0
+function note(text) { set($('#note'), text); clearTimeout(noteShown); noteShown = setTimeout(() => set($('#note'), ''), 5000) }
 export function closeCard() {
   if (!office.openId) return
   const isHeld = $('#card').contains(document.activeElement)
@@ -197,12 +213,20 @@ export function closeCard() {
   if (isHeld && opener?.isConnected) opener.focus({ preventScroll: true })
   if (office.room) frameAll()
 }
+// Somebody who went home has a task, a last step and a place, and nothing that is happening now
+function drawAway(p, data) {
+  set($('#card h2'), p.name); set($('#card em'), 'Went home'); set($('#card .role'), placeLine(p.place)); set($('#card .task'), p.task); set($('#card .doing'), p.last); set($('#card .facts'), `went home ${ago(data.now - p.at)} ago`)
+  for (const sel of ['.blocked', '.proof', '.context']) $('#card ' + sel).hidden = true
+  drawFiles({ id: p.id }); $('#card ol').replaceChildren()
+}
 export function detail() {
-  const data = office.data, p = data.people.find(p => p.id === office.openId); if (!p) return closeCard()
+  const data = office.data, p = findShown(office.openId); if (!p) return closeCard()
+  $('#card').classList.toggle('away', !!p.isAway)
+  $('#card .chat').hidden = !canChat(p.agentId); $('#card .chat').onclick = () => openChat(p.agentId)
+  if (p.isAway) { $('#card').dataset.status = 'done'; return drawAway(p, data) }
   $('#card').dataset.status = p.status; set($('#card h2'), p.name); set($('#card em'), labelOf(p)); set($('#card .role'), [toolName(p), p.role, p.model.replace(/^claude-/, ''), placeLine(p.place)].filter(Boolean).join(' · ')); set($('#card .task'), p.task)
   set($('#card .doing'), says(p)); set($('#card .facts'), [spent(p), p.busyMs && `${ago(p.busyMs)} working`, p.tool !== 'other' && `${p.tools} actions`, `here for ${ago(data.now - p.startedAt)}`, p.now && `this step ${ago(data.now - p.now.at)}`].filter(Boolean).join(' · '))
   const blocked = $('#card .blocked'); blocked.hidden = !p.blocker; if (p.blocker) set(blocked, /\d/.test(p.blocker.text) ? p.blocker.text : `${p.blocker.text} · ${since(data.now - p.blocker.since)}`)
-  $('#card .chat').hidden = !canChat(p.agentId); $('#card .chat').onclick = () => openChat(p.agentId)
   drawProof(p, data); drawFiles(p)
   const chat = $('#card .context'); chat.hidden = !p.context; set(chat, chatLine(p.context))
   $('#card ol').replaceChildren(...p.log.slice().reverse().map(e => {
@@ -211,7 +235,8 @@ export function detail() {
     m.textContent = e.state === 'running' ? 'now' : e.state === 'failed' ? 'failed' : e.kind === 'prod' || e.kind === 'staging' ? `${e.kind} ${e.isWrite ? 'write' : 'read'}` : e.took > 999 ? ago(e.took) : ''; li.append(s, m); return li
   }))
 }
-$('#pick').onchange = e => { send({ session: e.target.value }); if (!e.target.matches(':focus-visible')) e.target.blur() }
+// Only your own pick is kept for next time
+$('#pick').onchange = e => { office.wanted = null; send({ session: e.target.value }); if (!office.isDemo) send({ remember: { session: e.target.value } }); if (!e.target.matches(':focus-visible')) e.target.blur() }
 $('#card .close').onclick = closeCard
 $('#fit').onclick = () => office.room && frameAll()
 

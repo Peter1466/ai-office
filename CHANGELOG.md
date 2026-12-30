@@ -4,6 +4,16 @@ To update: `paseo plugin update ai-office`
 
 **From 0.1.0:** run `paseo plugin update agent-office`. Your copy keeps the id `agent-office`, shows the new name, and keeps your settings. Only if you want the new id too: `paseo plugin remove agent-office`, then `paseo plugin install git:Peter1466/ai-office`.
 
+## 0.6.0
+
+- **Ready to look at:** Claude Code and Codex chats that finished an answer you haven't seen are listed under what needs you. They are never counted, and they clear when you write, open the chat or click **Looked at**.
+- **List view:** press V or click **List** for plain rows grouped by project, with keys to move, filter and open. It draws no 3D.
+- **It remembers** the chat and view you chose. The **Office** button above a chat no longer opens on that chat: it opens on what you chose last, or everyone.
+- **Show at desk** now always does something, also for people who went home or are outside the view.
+- **Nothing vanishes quietly:** a chat whose log is missing, can't be read or is in a new shape keeps its row and says so. A status the office doesn't know is no longer shown as a break, and old pull request details and old readings are marked.
+- **Check setup:** what the office found for Claude Code, Codex, Paseo, GitHub and itself, and what to do about each problem.
+- **What it touches:** the README lists it, and a test catches the ordinary ways of running another program or connecting anywhere else.
+
 ## 0.5.0
 
 - **In the sidebar:** an AI Office row with the number of things that need you. It opens the office full screen, as does **Open AI Office** in the Command Center.
