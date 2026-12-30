@@ -229,6 +229,11 @@ function todayRows() {
   return [bar, el('pre', '', report.text)]
 }
 
+function drawFold(open) {
+  const fold = $('#fold'), says = open ? 'Minimize' : 'Open the panel'; fold.title = says; fold.setAttribute('aria-label', says); fold.setAttribute('aria-expanded', open)
+  // A tab without a count goes with the panel, so the keyboard moves on to the button
+  const held = document.activeElement; $('#side').classList.toggle('folded', !open); if (held?.closest('#side') && !held.offsetParent) fold.focus()
+}
 function draw() {
   const d = office.data; if (!d) return
   // The list view is the team, and on a small screen it takes the room the panel would open into
@@ -236,7 +241,7 @@ function draw() {
   const all = items(d), open = isOpen ?? (!isSheet() || !office.isList && (watched(all.needs).length > 0 || !d.people.length))
   const counts = { needs: watched(all.needs).length, prs: all.prs.filter(p => !isDone(p)).length, warnings: all.warnings.filter(w => !isQuiet(w)).length }
   for (const b of $('#tabs').children) { const t = b.dataset.tab, n = b.querySelector('span'); b.setAttribute('aria-selected', open && t === tab); if (n) { n.hidden = !counts[t]; set(n, String(counts[t])) } }
-  const isToggled = $('#body').hidden === open; $('#body').hidden = !open
+  const isToggled = $('#body').hidden === open; $('#body').hidden = !open; drawFold(open)
   $('#list').hidden = tab !== 'team'; const box = $('#items'); box.hidden = tab === 'team'
   const list = all[tab], key = JSON.stringify([tab, list, tab === 'worktrees' && readTreesState(), tab === 'needs' && d.ready, report, setup, seenAt, d.selected, d.people.map(p => p.id), isOthersOpen, isAwayOpen, isOlderOpen, isReadyOpen, d.canOpen, office.isDemo, office.isList, office.isStale, (d.home || []).map(h => h.id), [...sent], emptyOffice(d), list && names(all.warnings.flatMap(w => w.people))])
   if (tab !== 'team' && key !== drawn) {
@@ -264,6 +269,10 @@ export function showTab(name) {
   tab = name; isOpen = true; closeCard(); draw()
 }
 export function hidePanel() { isOpen = false; draw() }
+// Minimized last time; whatever you opened or closed since then wins
+export function startFolded() { isOpen ??= false }
+// Only the button is kept for next time, and a demo keeps nothing
+$('#fold').onclick = () => { const isFolded = !$('#body').hidden; if (isFolded) hidePanel(); else showTab(tab); if (!office.isDemo) send({ remember: { isFolded } }) }
 // Nothing typed, sent or summarized crosses between a demo and the real office
 export function resetPanel() { sent.clear(); drafts.clear(); resetTrees(); report = setup = null; if (tab === 'today') ask(); if (tab === 'setup') askSetup(); if (tab === 'worktrees' && !$('#body').hidden) readTrees(false) }
 export function takeReport(r) { report = r; draw() }

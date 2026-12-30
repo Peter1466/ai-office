@@ -7,7 +7,7 @@ import { $, set, office, workers, taken, isStill, watched, settle, ago, waited }
 import { renderer, scene, camera, orbit, daylight, fitSun, fitDisplay, fitFog, frameAll, glide, keepInside, setLighter, focusOn } from './view.js'
 import { player, youTag, keys, movePlayer, resetPlayer } from './player.js'
 import { writeHeader, sharpenCard, tags, detail, postSign, drawAlerts, showWanted } from './hud.js'
-import { drawPanel, takeReport, takeSetup, onDemo, resetPanel, drawUpdate } from './inbox.js'
+import { drawPanel, takeReport, takeSetup, onDemo, resetPanel, drawUpdate, startFolded } from './inbox.js'
 import { showcase } from './demo.mjs'
 import { drawBoard } from './board.js'
 import { Worker } from './worker.js'
@@ -176,7 +176,7 @@ addEventListener('message', e => {
   if (e.data?.people) {
     reading = e.data; readAt = Date.now(); isFailed = false; checkStale()
     // The remembered view is taken once, so no reading ever undoes your choice
-    if (!office.isViewKnown) { office.isViewKnown = true; setList(!!e.data.isList) }
+    if (!office.isViewKnown) { office.isViewKnown = true; if (e.data.isFolded) startFolded(); setList(!!e.data.isList) }
     else if (office.blind) setList(true)
     if (!office.isDemo) render(e.data); else if (e.data.sessions.length) setDemo(false)
   } else if (e.data?.report) { if (!office.isDemo) takeReport(e.data.report) }

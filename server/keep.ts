@@ -18,10 +18,11 @@ export function saveKept(name, map) {
   } catch { return false }
 }
 
-// The view chosen last: which chat, and the list or the office
+// The view chosen last: which chat, the list or the office, and the panel minimized or not
 export const view = loadKept('view')
-export function rememberView({ session, isList }: { session?: string, isList?: boolean }): { status: "sent" | "failed" } {
+export function rememberView({ session, isList, isFolded }: { session?: string, isList?: boolean, isFolded?: boolean }): { status: "sent" | "failed" } {
   if (session !== undefined) view.set('session', session)
   if (isList !== undefined) view.set('isList', isList)
+  if (isFolded !== undefined) view.set('isFolded', isFolded)
   return { status: saveKept('view', view) ? 'sent' : 'failed' }
 }

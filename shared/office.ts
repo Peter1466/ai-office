@@ -80,6 +80,8 @@ export const officeRpc = defineRpc({
     update: z.object({ current: z.string(), latest: z.string() }).nullable().default(null),
     // The view chosen last: the plain list, or the office
     isList: z.boolean().default(false),
+    // The panel was minimized with its button
+    isFolded: z.boolean().default(false),
     // Both cover every chat shown, also those outside the view
     ready: z.array(ready).default([]),
     needs: z.array(need).default([]), warnings: z.array(warning).default([]),
@@ -182,7 +184,7 @@ export const setAlertsRpc = defineRpc({
 // Keeps the view the user chose, for the next time the office opens
 export const rememberRpc = defineRpc({
   name: "office.remember",
-  input: z.object({ session: z.string().max(200).optional(), isList: z.boolean().optional() }),
+  input: z.object({ session: z.string().max(200).optional(), isList: z.boolean().optional(), isFolded: z.boolean().optional() }),
   output: z.object({ status: z.enum(["sent", "failed"]) }),
 });
 
