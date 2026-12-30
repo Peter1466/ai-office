@@ -24,11 +24,11 @@ const SETTINGS = {
 const makeRow = (id, title, state, found, fix = '') => ({ id, title, state, found, fix })
 const count = (n, noun) => `${n} ${noun}${n === 1 ? '' : 's'}`
 const readVersion = text => /\d+\.\d+\.\d+/.exec(String(text))?.[0] || ''
-// A folder under the home folder is written with ~, which leaves the account's name out
-function showFolder(folder) {
+// Under the home folder it is written with ~, and elsewhere only the setting is named: a path can hold an account's name
+function showFolder(folder, setting) {
   // HOME may be set with a slash at its end
   const home = path.resolve(os.homedir())
-  return mask(folder === home || folder.startsWith(home + path.sep) ? '~' + folder.slice(home.length) : folder)
+  return folder === home || folder.startsWith(home + path.sep) ? mask('~' + folder.slice(home.length)) : `the folder set in ${setting}`
 }
 // What a program says is used only for its version number
 const probe = (program, args, limit) => new Promise(resolve => {
@@ -42,29 +42,29 @@ function describeChats(chats) {
 }
 
 function checkClaude() {
-  const folder = showFolder(CLAUDE), chats = listChats().filter(s => s.tool !== 'codex')
+  const folder = showFolder(CLAUDE, 'CLAUDE_CONFIG_DIR'), chats = listChats().filter(s => s.tool !== 'codex')
   if (!chats.length) return makeRow('claude', 'Claude Code', 'off', `${fs.existsSync(CLAUDE) ? 'No chats open' : 'Nothing found'} in ${folder}.`, 'If your Claude Code folder is elsewhere, set CLAUDE_CONFIG_DIR for Paseo.')
   const { unreadable, text } = describeChats(chats), versions = [...new Set(chats.map(s => readVersion(s.version)).filter(Boolean))]
-  const found = [`Folder ${folder}.`, text, versions.length && `Claude Code ${versions.join(', ')}.`].filter(Boolean).join(' ')
+  const found = [`Reads ${folder}.`, text, versions.length && `Claude Code ${versions.join(', ')}.`].filter(Boolean).join(' ')
   return makeRow('claude', 'Claude Code', unreadable ? 'problem' : 'ok', found, unreadable ? 'Update AI Office. If it stays, open the chat to see it.' : '')
 }
 
 async function checkCodex(limit) {
   const off = (found, fix) => makeRow('codex', 'Codex', 'off', found, fix)
   if (process.platform === 'win32') return off("Codex chats can't be shown on Windows yet.")
-  const folder = showFolder(CODEX)
+  const folder = showFolder(CODEX, 'CODEX_HOME')
   if (!fs.existsSync(CODEX)) return off(`Nothing found in ${folder}.`, 'If you use Codex and its folder is elsewhere, set CODEX_HOME for Paseo.')
   const [lsof, codex] = await Promise.all([probe('lsof', ['-v'], limit), probe('codex', ['--version'], limit)])
   const { unreadable, text } = describeChats(listChats().filter(s => s.tool === 'codex'))
   const command = codex.is === 'ok' ? `codex ${codex.version}`.trim() + ' is installed.'
     : codex.is === 'missing' ? 'The codex command was not found. That is fine: chats are read from their logs.' : 'The codex command did not say its version.'
   // Asked after the chats were listed, which is what asks lsof
-  const isUnknown = lsof.is === 'hung' || areHoldersUnknown()
+  const isUnknown = lsof.is === 'hung' || lsof.is === 'failed' || areHoldersUnknown()
   const holder = lsof.is === 'missing' ? 'lsof was not found, so a chat shows only while its log was written in the last 15 minutes.'
-    : isUnknown ? 'Which chats are open is not known, as lsof has not answered.' : ''
+    : isUnknown ? 'Which chats are open is not known, as lsof gave no answer.' : ''
   const state = unreadable || lsof.is === 'missing' ? 'problem' : isUnknown ? 'unknown' : 'ok'
   const fix = unreadable ? 'Update AI Office. If it stays, open the chat to see it.' : lsof.is === 'missing' ? 'Install lsof.' : isUnknown ? 'Check again in a moment.' : ''
-  return makeRow('codex', 'Codex', state, [`Folder ${folder}.`, !isUnknown && text, holder, command].filter(Boolean).join(' '), fix)
+  return makeRow('codex', 'Codex', state, [`Reads ${folder}.`, !isUnknown && text, holder, command].filter(Boolean).join(' '), fix)
 }
 
 async function checkPaseo(paseo, limit) {
@@ -98,7 +98,7 @@ function isWritable(folder) {
 function checkOffice() {
   const [settings, settingsFix] = SETTINGS[readSettingsState()], isKept = isWritable(path.dirname(CACHE))
   const hidden = listChats().filter(s => !isShown(s)).length
-  const fix = settingsFix || (isKept ? '' : `Make ${showFolder(path.dirname(CACHE))} writable.`)
+  const fix = settingsFix || (isKept ? '' : `Make ${showFolder(path.dirname(CACHE), 'AGENT_OFFICE_CACHE')} writable.`)
   const found = [`Version ${version}.`, settings, `Its cache folder ${isKept ? 'can' : 'cannot'} be written.`, `${count(hidden, 'chat')} hidden by the "show" setting.`].join(' ')
   return makeRow('office', 'AI Office', fix ? 'problem' : 'ok', found, fix)
 }
