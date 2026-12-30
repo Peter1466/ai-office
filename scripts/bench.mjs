@@ -602,6 +602,13 @@ async function checkUpdate(check) {
   await post(newer('0.4.0')); await run('__step(5)'); check('a still newer version is mentioned again', await shown() && !await isShown('#update .cmd'))
 }
 
+// What a chat outside Paseo asks can't be answered here, so its row says where
+async function checkAskedElsewhere(check) {
+  const data = office(12), [question, reply, inPaseo] = ['q1', 'r1', 'p1'].map(id => ({ ...data.needs.find(n => n.id === 'n7'), id, kind: id === 'q1' ? 'question' : 'reply', answer: 'none', options: [], agentId: id === 'p1' ? 'agent-7' : '', place: id === 'p1' ? null : { app: 'Terminal', folder: 'web' } }))
+  await open('#virtual'); await run('__step(2)'); await post({ ...data, needs: [question, reply, inPaseo] }); await run('__step(10)')
+  check('a question and a reply from outside Paseo say where to answer, one in Paseo does not', await run(`['q1', 'r1', 'p1'].map(id => document.querySelector('[data-id=' + id + '] .hint')?.textContent || '').join('|')`) === 'Answer it where it runs|Answer it where it runs|')
+}
+
 // Chats the "show" setting keeps out: a line in the head panel, a switch for each under the gear, and the way out of an empty office
 async function checkShows(check) {
   const sent = async () => { await delivered(); return run(`__sent.splice(0).join(' ')`) }
@@ -1767,7 +1774,7 @@ if (mode === 'smoke') {
   await open('#virtual'); await run('__step(2)'); await feed(12); await run('__n.draws = 0; __step(90)'); check('reduced motion draws, but seldom', await run('__n.draws') > 0)
 } else if (mode === 'panel') {
   const check = (label, ok) => { console.log((ok ? 'ok    ' : 'FAIL  ') + label); if (!ok) errors.push(label) }
-  if (process.env.ONLY) for (const one of process.env.ONLY.split(',')) await { client: checkClient, decide: checkDecide, stopped: checkStopped, away: checkAway, blind: checkBlind, reader: checkReader, progress: checkProgress, choices: checkChoices, recall: checkRecall, spend: checkSpend, list: checkList, review: checkReview, proof: checkProofReasons, resume: checkResume, tuning: checkTuning, shows: checkShows, update: checkUpdate }[one](check)
+  if (process.env.ONLY) for (const one of process.env.ONLY.split(',')) await { client: checkClient, decide: checkDecide, stopped: checkStopped, away: checkAway, blind: checkBlind, reader: checkReader, progress: checkProgress, choices: checkChoices, recall: checkRecall, spend: checkSpend, list: checkList, review: checkReview, proof: checkProofReasons, resume: checkResume, tuning: checkTuning, shows: checkShows, update: checkUpdate, elsewhere: checkAskedElsewhere }[one](check)
   else {
   checkIcon(check); await checkClient(check)
   const press = async key => { await send('Input.dispatchKeyEvent', { type: 'keyDown', key }); await run('__step(3)'); await send('Input.dispatchKeyEvent', { type: 'keyUp', key }) }
@@ -2130,6 +2137,7 @@ if (mode === 'smoke') {
   await checkResume(check)
   await checkShows(check)
   await checkUpdate(check)
+  await checkAskedElsewhere(check)
   await checkAway(check)
   await checkBlind(check)
   await checkReader(check)
