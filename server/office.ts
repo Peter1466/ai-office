@@ -294,9 +294,9 @@ function jobNeeds(live, asking, now, hideAnswers) {
   })
 }
 
-// What Paseo holds matters only while a Codex step is unfinished; nothing back means it has not said
+// What Paseo holds matters only while a step is unfinished; nothing back means it has not said. A Claude chat says itself that it waits
 function readRequests(s, record, people, roster) {
-  if (s.tool !== 'codex' || !record) return undefined
+  if (!record || (s.tool !== 'codex' && !settings().decide)) return undefined
   const started = people.flatMap(p => [...p.t.pending.values()].map(d => d.at))
   if (!started.length) return []
   // An answer from before the step began says nothing about it
@@ -417,7 +417,7 @@ function readOffice(asked, isCounting = false) {
       if (!file) { addHeld('missing'); continue }
       const record = records.get(s.sessionId), people = [leadOf(s, file, '')]
       const found = unanswered(needsOf({ session: s, record, name: nick(s.name), people, now, requests: readRequests(s, record, people, roster.fresh) }))
-      needs.push(...found.map(n => ({ ...n, place: record ? null : placeOf(s), isOther: !isShown(s), ...(!isShown(s) && { answer: 'none' }) })))
+      needs.push(...found.map(n => ({ ...n, place: record ? null : placeOf(s), isOther: !isShown(s), ...(!isShown(s) && { answer: 'none', permission: null }) })))
     } catch (error) { warnOnce(s.sessionId, 'a chat could not be read', error); addHeld('failed') }
   }
   // Agents known only through Paseo: a desk when shown, and what they wait on either way

@@ -145,8 +145,8 @@ export class Transcript {
     // Shown as what is happening, but not a step of its own: the commands inside are counted
     if (row.type === 'step-started') {
       this.isBusy = true; this.said = null; this.isEnded = false; this.isDone = false
-      const { id, kind, text, name, isEscalated, command } = row, peek = command ? peekAt('Bash', { command }) : undefined
-      return this.pending.set(id, { kind, text, at, id, state: 'running', peek, name, input: {}, limit: OPEN_ENDED.has(name) ? Infinity : SHELL_LIMIT, isEscalated })
+      const { id, kind, text, name, isEscalated, isWidened, command } = row, peek = command ? peekAt('Bash', { command }) : undefined
+      return this.pending.set(id, { kind, text, at, id, state: 'running', peek, name, input: {}, limit: OPEN_ENDED.has(name) ? Infinity : SHELL_LIMIT, isEscalated, isWidened })
     }
     if (row.type === 'step-ended') return this.pending.delete(row.id)
     if (row.type === 'system' && row.subtype === 'turn_start') { this.isBusy = true; this.isDone = false; this.stopped = ''; return this.pending.clear() }

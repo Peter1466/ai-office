@@ -374,6 +374,26 @@ export function databaseOf(script = '', description = '') {
   return { kind, isWrite: calls.some(c => c.kind === kind && c.isWrite) }
 }
 
+// The script's words without quotes, so a command split by them still reads as one
+export const spellOut = script => commandsOf(script).map(c => c.words.join(' ')).join('\n')
+
+const DATABASE = /(?<![\w.-])(mysql\w*|mariadb[\w-]*|psql|pg_\w+|mongo\w*|redis-cli|sqlcmd|sqlplus|clickhouse[\w-]*|cqlsh)(?![\w.-])/gi
+const DATABASE_URL = /\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|jdbc:\w+):\/\/[^\s"']*/gi
+// A database reached from another machine, by code, or by an address the script does not spell out
+const UNTOLD = /\bconnect\(|\$\{?\w*(DATABASE|DB|MYSQL|PG|POSTGRES|MONGO|REDIS)\w*|\$\{?\w*(DSN|_URI)\b/i
+const isSafeHost = host => !!host && !host.includes('$') && (LOCAL.test(hostOf(host)) || kindOf(host) === 'staging')
+// Whether a command may touch a production database, reading included; everything not surely elsewhere counts
+export function canReachProduction(script) {
+  const isNamed = word => settings().databases.production.some(w => w && word.toLowerCase().includes(w.toLowerCase()))
+  if (script.split(/[\s"'=,;]+/).some(word => isNamed(word) && !isSafeHost(word))) return true
+  const hosts = [...script.matchAll(DATABASE_URL), ...script.matchAll(/[\w.-]{1,200}\.rds\.amazonaws\.com/g)].map(m => m[0])
+  if (UNTOLD.test(script) || !hosts.every(isSafeHost)) return true
+  const named = [...script.matchAll(DATABASE)]
+  if (!named.length) return false
+  const calls = callsOf(script)
+  return /\b(ssh|kubectl)\b/.test(script) || calls.length < named.length || calls.some(c => !isSafeHost(c.host))
+}
+
 export function describeTool(name, input = {}) {
   const at = (kind, text) => ({ kind, text: clip(mask(text)) })
   switch (name) {

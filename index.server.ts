@@ -1,5 +1,5 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
-import { answer, askCheck, askFix, dismiss } from "./server/answer";
+import { answer, askCheck, askFix, decide, dismiss } from "./server/answer";
 import { noteWatched } from "./server/github";
 import { setAlerts, stopNotify, syncNotify } from "./server/notify";
 import { countNeeds, officeState, officeSummary } from "./server/office";
@@ -8,7 +8,7 @@ import { watchPaseo } from "./server/roster";
 import { readSetup } from "./server/setup";
 import { addWorkflow } from "./server/workflow";
 import { checkArchive, readRemoveCommand, readWorktrees } from "./server/worktrees";
-import { answerRpc, askCheckRpc, askFixRpc, countRpc, dismissRpc, officeRpc, rememberRpc, removeCommandRpc, setAlertsRpc, setupRpc, summaryRpc, worktreesRpc } from "./shared/office";
+import { answerRpc, askCheckRpc, askFixRpc, countRpc, decideRpc, dismissRpc, officeRpc, rememberRpc, removeCommandRpc, setAlertsRpc, setupRpc, summaryRpc, worktreesRpc } from "./shared/office";
 
 export default function contribute(server: PluginServerContext) {
   server.handle(officeRpc, async ({ session, isPanel }, { paseo }) => {
@@ -24,6 +24,7 @@ export default function contribute(server: PluginServerContext) {
     return countNeeds();
   });
   server.handle(answerRpc, async (input, { paseo }) => answer(input, paseo));
+  server.handle(decideRpc, async (input, { paseo }) => decide(input, paseo));
   server.handle(askCheckRpc, async (input, { paseo }) => askCheck(input, paseo));
   server.handle(askFixRpc, async (input, { paseo }) => askFix(input, paseo));
   server.handle(setAlertsRpc, async (input) => setAlerts(input, server.notifications));

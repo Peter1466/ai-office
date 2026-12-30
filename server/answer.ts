@@ -1,5 +1,6 @@
 // @ts-nocheck
 // The only things the panel may send to an agent, each on a click and each checked again against Paseo first.
+import { noteDecided, readPermission } from './decide.ts'
 import { fixOf, isMergeUnsettled, rereadPr } from './github.ts'
 import { loadKept, saveKept } from './keep.ts'
 import { jobNeedsOf, officeState } from './office.ts'
@@ -85,12 +86,48 @@ export function answer({ needId, option, text }: { needId: string, option?: numb
     const need = officeState('all').needs.find(n => n.id === needId)
     if (!need) return 'gone'
     const reply = String(text ?? '').trim()
-    if (need.answer === 'none' || need.isOther || (need.answer === 'options' ? option === undefined : !reply || reply.length > 2000)) return 'refused'
+    if (!/^(options|text)$/.test(need.answer) || need.isOther || (need.answer === 'options' ? option === undefined : !reply || reply.length > 2000)) return 'refused'
     const agent = await findLiveAgent(paseo, need.agentId)
     if (!agent) return 'refused'
     const status = need.answer === 'options' ? await sendOption(agent, need, option) : await sendText(agent, reply)
     if (isSpent(status)) pruneOld(answered, Date.now()).set(needId, Date.now())
     return status
+  })
+}
+
+// Whether the request is gone from the chat; the call that answers it never says
+const LOOKS = 12, BETWEEN_LOOKS = 250
+async function isTaken(agent, request) {
+  for (let i = 0; i < LOOKS; i++) {
+    await new Promise(done => setTimeout(done, BETWEEN_LOOKS))
+    try { await agent.refresh() } catch { continue }
+    if (agent.pendingPermissions && !agent.pendingPermissions.some(r => r.id === request.id)) return true
+  }
+  return false
+}
+// Allows or denies this one time; what is sent carries no change to the command and no rule for later ones
+const DECISIONS = { allow: { behavior: 'allow' }, deny: { behavior: 'deny', message: 'The user denied this command.' } }
+export function decide({ needId, seal, decision, isConfirmed = false }, paseo) {
+  return sendOnce(needId, 'gone', async () => {
+    const response = Object.hasOwn(DECISIONS, decision) && DECISIONS[decision]
+    const need = officeState('all').needs.find(n => n.id === needId)
+    if (!need) return 'gone'
+    if (!response || need.answer !== 'decide' || need.isOther) return 'refused'
+    const agent = await findLiveAgent(paseo, need.agentId)
+    if (!agent) return 'refused'
+    const { tool, agentId, permission: { folder, command: logged } } = need, call = need.id.slice(need.person.length + 1)
+    const found = (agent.pendingPermissions || []).filter(r => (tool === 'codex' ? r.id : r.metadata?.toolUseId) === call)
+    if (!found.length) return 'gone'
+    // Read anew from what Paseo holds now, with every rule again
+    const [request] = found, permission = found.length === 1 ? readPermission(request, { tool, agentId, folder, logged }) : null
+    if (!permission) return 'refused'
+    if (permission.seal !== seal || permission.seal !== need.permission.seal) return 'changed'
+    if (decision === 'allow' && permission.isRisky && isConfirmed !== true) return 'confirm'
+    const sent = await deliver(() => agent.respondToPermission({ requestId: request.id, response: { ...response } }))
+    noteDecided(agentId, request, 'unsure')
+    if (sent !== 'sent' || !await isTaken(agent, request)) return 'unsure'
+    noteDecided(agentId, request, 'sent')
+    return 'sent'
   })
 }
 

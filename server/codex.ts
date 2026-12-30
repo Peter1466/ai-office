@@ -249,7 +249,9 @@ export function createReader() {
       if (p.type === 'custom_tool_call' || p.type === 'function_call') {
         const escalation = isAskingPerson && p.name !== 'apply_patch' && readEscalation(String(p.input ?? p.arguments ?? ''))
         const step = STEPS[p.name] || { name: 'Bash', kind: 'terminal', text: p.name === 'exec' ? 'Running a script' : 'Running a command' }
-        return [{ type: 'step-started', timestamp, id: p.call_id, ...step, ...(escalation && { isEscalated: true, command: escalation.command }) }]
+        // More rights for one command, which Paseo does not pass on
+        const isWidened = /\bwith_additional_permissions\b/.test(String(p.input ?? p.arguments ?? ''))
+        return [{ type: 'step-started', timestamp, id: p.call_id, ...step, ...(escalation && { isEscalated: true, command: escalation.command }), ...(isWidened && { isWidened }) }]
       }
       if (p.type !== 'custom_tool_call_output' && p.type !== 'function_call_output') return []
       if (!questions.delete(p.call_id)) return [{ type: 'step-ended', timestamp, id: p.call_id }]
