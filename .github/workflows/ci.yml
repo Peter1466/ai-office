@@ -2,8 +2,8 @@ name: CI
 
 on:
   pull_request:
-    # labeled and unlabeled, so that adding "no-release" runs the check again
-    types: [opened, synchronize, reopened, labeled, unlabeled]
+    # Not labeled: a label added at opening cancelled the first run, which left a failed "ok". The rules job reads labels live
+    types: [opened, synchronize, reopened, unlabeled]
   push:
     branches: [main]
 
@@ -17,7 +17,7 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 6
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -36,7 +36,6 @@ jobs:
             exit 1
           fi
       - run: npx tsc --noEmit
-      - run: node scripts/walls.mjs
       - name: No prop was lost or moved
         run: |
           if ! node scripts/inventory.mjs; then
@@ -47,13 +46,32 @@ jobs:
         run: node scripts/boot.mjs
         timeout-minutes: 2
 
-  # The server tests are most of the time, so each system runs them in three parts on separate runners
+  # Takes longer than the rest of check together, so it runs beside it
+  walls:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: node scripts/walls.mjs
+
+  # The server tests are most of the time, so each system runs them in parts on separate runners.
+  # macOS has two parts, as only five macOS jobs run at once
   tests:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15-intel, windows-2025]
+        os: [ubuntu-24.04, windows-2025]
         part: [1/3, 2/3, 3/3]
+        include:
+          - { os: macos-15, part: 1/2 }
+          - { os: macos-15, part: 2/2 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
@@ -70,17 +88,36 @@ jobs:
           TEST_SHARD: ${{ matrix.part }}
       # What is not split runs once on each system, beside the first part
       - run: node --test scripts/loop.test.mjs scripts/logs.test.mjs
-        if: matrix.part == '1/3'
+        if: startsWith(matrix.part, '1/')
       - name: It runs and contacts only what the README lists
-        if: matrix.part == '1/3'
+        if: startsWith(matrix.part, '1/')
         run: node --test scripts/reach.test.mjs
       - name: The office state matches its contract with no Claude data
-        if: matrix.part == '1/3'
+        if: startsWith(matrix.part, '1/')
         run: node scripts/check.mjs
       # On Linux the check job builds the page
       - name: The plugin loads its page
-        if: matrix.part == '1/3' && runner.os != 'Linux'
+        if: startsWith(matrix.part, '1/') && runner.os != 'Linux'
         run: node scripts/page.mjs
+
+  # Intel Macs often wait minutes for a machine, so they are tested on main only, before a release
+  intel:
+    if: ${{ github.event_name == 'push' }}
+    runs-on: macos-15-intel
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: node --test scripts/server.test.mjs scripts/loop.test.mjs scripts/logs.test.mjs
+      - run: node --test scripts/reach.test.mjs
+      - run: node scripts/check.mjs
+      - run: node scripts/page.mjs
 
   load:
     runs-on: ubuntu-24.04
@@ -160,16 +197,29 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           PRIVATE_NAMES: ${{ secrets.PRIVATE_NAMES }}
+      # The event holds the labels of when it happened, so one added since, or before a re-run, would be missed
+      - name: Read the labels as they are now
+        id: labels
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LABELS: repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}/labels
+        run: |
+          if names=$(gh api "$LABELS" --jq '.[].name'); then
+            if grep -qxF no-release <<< "$names"; then echo "skip=true" >> "$GITHUB_OUTPUT"; fi
+          else
+            echo "::warning::The labels could not be read, so those of when the run started count."
+          fi
       - name: Shipped changes raise the version
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}
         run: node scripts/release.mjs
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
-          SKIP_RELEASE: ${{ contains(github.event.pull_request.labels.*.name, 'no-release') }}
+          SKIP_RELEASE: ${{ contains(github.event.pull_request.labels.*.name, 'no-release') || steps.labels.outputs.skip == 'true' }}
 
   ok:
     if: ${{ always() }}
-    needs: [check, tests, load, rules]
+    needs: [check, walls, tests, load, rules]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
@@ -177,12 +227,12 @@ jobs:
       - name: Every job passed
         run: test "$PASSED" = true
         env:
-          PASSED: ${{ join(needs.*.result, ' ') == 'success success success success' }}
+          PASSED: ${{ join(needs.*.result, ' ') == 'success success success success success' }}
 
   release:
-    # Only after every check passed on main. A version that is already released is left alone
+    # Only after every check passed on main, Intel Macs included. A version that is already released is left alone
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-    needs: [ok]
+    needs: [ok, intel]
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     permissions:

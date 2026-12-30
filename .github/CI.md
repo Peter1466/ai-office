@@ -4,18 +4,34 @@ Runs on every pull request and on main (`.github/workflows/ci.yml`). Require the
 
 | Job | Fails when | Run it locally |
 |---|---|---|
-| `check` | install or typecheck fails, a generated file is stale, a walking route crosses the glass, a prop is lost, or the built page does not draw and open its panel | `npm run page`, `npx tsc --noEmit`, `node scripts/walls.mjs`, `node scripts/inventory.mjs`, `node scripts/boot.mjs` |
+| `check` | install or typecheck fails, a generated file is stale, a prop is lost, or the built page does not draw and open its panel | `npm run page`, `npx tsc --noEmit`, `node scripts/inventory.mjs`, `node scripts/boot.mjs` |
+| `walls` | a walking route or keyboard step crosses the glass | `node scripts/walls.mjs` |
 | `tests` | a test fails on Linux, macOS or Windows | `node --test scripts/server.test.mjs scripts/loop.test.mjs scripts/logs.test.mjs`, `node --test scripts/reach.test.mjs`, `node scripts/check.mjs` |
 | `load` | installing the checkout from git into a fresh daemon of the oldest supported Paseo does not reach "running" | `node scripts/load.mjs` |
 | `rules` | a key or private name is found, or shipped files changed without a new version and CHANGELOG.md section | `node scripts/scan.mjs`, `BASE=origin/main node scripts/release.mjs` |
 
 `load-newest` does the same on the newest published Paseo. It is not part of `ok`: a failure is a warning on the run and in its summary, and blocks nothing.
 
+`ok` passes only when every job it needs says `success`. A failed, cancelled or skipped one makes it red. A new job that must pass goes in its `needs` and adds one `success` to the string it compares.
+
 ## Test parts
 
-`tests` runs `server.test.mjs` in three parts per system, each on its own runner. To run one part, as CI does: `TEST_SHARD=2/3 node --test scripts/server.test.mjs`. A test must not depend on an earlier one, or it fails in its part. The list in `matrix.part` must hold every part, or the missing tests never run.
+`tests` runs `server.test.mjs` in three parts on Linux and Windows and two on macOS, each on its own runner. To run one part, as CI does: `TEST_SHARD=2/3 node --test scripts/server.test.mjs`. A test must not depend on an earlier one, or it fails in its part. The parts listed for a system in the matrix must all be there, or the missing tests never run.
 
 A test of speed compares a size with a quarter of it (`assertLinear`), not with a fixed time, as runners differ widely in speed.
+
+## Machines
+
+- **macOS before a merge is arm64 (`macos-15`).** Free for public repositories, as every standard runner is. At most five macOS jobs run at once on the free plan, across all runs, so it has two parts and not three.
+- **Intel Macs run on main only**, in `intel`, with all tests in one job. It is not part of `ok`, so it blocks no pull request, but `release` waits for it. A red run on main with only `intel` failed means the merge broke Intel Macs.
+- **A job that "was not acquired by Runner"** never ran. Use "Re-run failed jobs". Nothing retries by itself: that would need a token that may write to Actions.
+- If arm64 queues get long (they did on 29 December 2026), change the two `os` entries under `include` in `ci.yml`.
+
+The times and failures these choices rest on are in the pull request that made them.
+
+## Caching
+
+`check`, `walls`, `tests` and `intel` keep npm's downloads between runs (`cache: npm`, and `load` the same for the pinned Paseo). `npm ci` checks every package against the hash in the lockfile, so a changed download fails the install. A run of a pull request can't write the cache that main reads. `rules`, `load-newest` and `release` use no cache.
 
 ## The newest Claude Code and Codex
 
@@ -54,9 +70,9 @@ Add a repository secret `PRIVATE_NAMES`: one name per line (company, people, int
 
 ## Releases
 
-A pull request that changes a file listed under `files` in `package.json` needs a higher `version` and a `## x.y.z` section in `CHANGELOG.md`. If users will not notice the change, add the label `no-release`.
+A pull request that changes a file listed under `files` in `package.json` needs a higher `version` and a `## x.y.z` section in `CHANGELOG.md`. If users will not notice the change, add the label `no-release`, best when opening it (`gh pr create --label no-release`). Adding it later starts no run: use "Re-run failed jobs", which reads the labels as they are then. Removing a label does start a run.
 
-After a merge, the same checks run on `main`. When they pass and the version is new, the `release` job publishes `v<version>` on GitHub with that CHANGELOG.md section as its text. A merge that keeps the version publishes nothing.
+After a merge, the same checks run on `main`. When they pass, on Intel Macs too, and the version is new, the `release` job publishes `v<version>` on GitHub with that CHANGELOG.md section as its text. A merge that keeps the version publishes nothing.
 
 ## Upkeep
 
