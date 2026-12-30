@@ -18,7 +18,7 @@ const TOOL_LIMIT = 10 * MINUTE
 // These take as long as the work or the person they wait for
 const OPEN_ENDED = new Set(['Agent', 'Task', 'TaskOutput', 'Monitor', 'AskUserQuestion', 'ExitPlanMode', 'Workflow'])
 // Rows Claude keeps beside the chat; a new one can start with dozens, so they say nothing about the format
-const BOOKKEEPING = new Set(['agent-name', 'agent-setting', 'ai-title', 'api-request', 'api-request-blob', 'api-request-route', 'api-request-shape', 'artifact-autoreact-ledger',
+export const BOOKKEEPING = new Set(['agent-name', 'agent-setting', 'ai-title', 'api-request', 'api-request-blob', 'api-request-route', 'api-request-shape', 'artifact-autoreact-ledger',
   'artifact-comment-monitor', 'atis-latch', 'attachment', 'continued-in', 'cost-state', 'custom-title', 'file-history-delta', 'file-history-snapshot', 'frame-link', 'isolation-latch',
   'last-prompt', 'mode', 'permission-mode', 'pr-link', 'progress', 'queue-operation', 'relocated', 'session-owner', 'summary', 'system', 'tools-used'])
 const UNREAD_ROWS = 20
@@ -164,11 +164,11 @@ export class Transcript {
       for (const one of this.translate ? this.translate(row) : [row]) if (!one.isSidechain || isSidechainFile) this.take(one)
     } catch { /* not JSON, or not as expected */ }
   }
-  // Counts what could be a message and is not one in a shape known here, since the last that was
+  // Counts what could be a message and is not one in a shape known here, since the last that was. A tool's result says nothing of the agent's own rows
   parseRow(line) {
     let row
     try { row = JSON.parse(line) } catch (error) { this.strangeRows += line.trim() ? 1 : 0; throw error }
-    if (isTalk(row)) this.strangeRows = 0
+    if (isTalk(row)) { if (row.type !== 'user' || isUserRow(row)) this.strangeRows = 0 }
     else if (!BOOKKEEPING.has(row?.type)) this.strangeRows++
     return row
   }
@@ -212,6 +212,7 @@ export class Transcript {
     }
     if (row.type === 'plan') return this.steps.take(row.items, at)
     if (row.type === 'step-ended') return this.pending.delete(row.id)
+    if (row.type === 'asked-meanwhile') { this.ask = { text: row.text, at }; return this.note({ kind: 'say', text: clip(mask(plainWords(row.text)), 400), at }) }
     if (row.type === 'system' && row.subtype === 'turn_start') { this.isBusy = true; this.isDone = false; this.stopped = ''; return this.pending.clear() }
     if (row.type === 'call-started') return this.startTool(row.toolUseId, row.name, row.input, at)
     if (row.type === 'attachment' && row.attachment?.type === 'queued_command') return this.startTurn(isUserQueued(row.attachment))
