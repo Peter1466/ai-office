@@ -7,7 +7,7 @@ import { settings } from './settings.ts'
 import { mask } from './text.ts'
 
 // A tool stays off until a real allow and a real deny were tried with it
-export const decidable = { claude: false, codex: false }
+export const decidable = { claude: true, codex: true }
 
 const LONGEST = { command: 2000, folder: 500, says: 500 }
 // Anything newer in a request could change what is allowed, and is not shown
@@ -25,7 +25,10 @@ const CODEX_SHELL = /^(?:\/bin\/)?(?:zsh|bash|sh) -l?c (?:'([^']*)'|"([^"\\$`]*)
 const RISKS = [
   /\b(rm|rmdir|unlink(Sync)?|rmtree|rmSync|rimraf|dropdb|shred|mkfs\S*|dd|fdisk|diskutil|shutdown|reboot|halt|kill|pkill|killall|crontab|launchctl|systemctl)\b/, /\bfind\b[\s\S]*\s-(delete|exec\w*|ok\w*)\b/, /\bxargs\b/, /\bos\.remove\b/,
   /\b(sudo|doas|su|eval)\b/, /\bch(mod|own|grp)\b/, />\s*\/(dev|etc|usr|bin|sbin|System|Library)\//, /\|\s*(\S*\/)?(env\s+)?(ba|z|da|k|fi)?sh\b/, /\|\s*(\S*\/)?(python\d*|node|perl|ruby|php|osascript)\b/, /\b(curl|wget)\b[\s\S]*(\bsh\b|\bbash\b|\bzsh\b|\s-\w*[XdFT]|--(data|request|form|upload|json|post|method|body)\S*)/, /(<\(|\$\(|`)\s*(curl|wget)\b/,
-  /\bgit\b[\s\S]*\bpush\b[\s\S]*(\s-\w*[fd]|--(force|delete|mirror|prune)|\s\+|\s:|([\s:+]|heads\/)(main|master)(?![\w.\/-]))/, /\bgit\b[\s\S]*\b(reset|clean|restore|checkout|switch|rebase|merge|filter-branch|filter-repo|reflog|gc|update-ref|stash)\b/, /\bgit\b[\s\S]*\b(branch|tag|remote|worktree)\b[\s\S]*(\s-[dDfM]\b|--(delete|force)|\bremove\b|\bprune\b)/,
+  /\bgit\b[\s\S]*\bpush\b[\s\S]*(\s-\w*[fd]|--(force|delete|mirror|prune)|\s\+|\s:|([\s:+]|heads\/)(main|master)(?![\w.\/-]))/,
+  // A push that names no branch may go to main
+  /\bgit\b[^\n;&|]*\bpush\b([^\S\n]+-\S+)*([^\S\n]+[^\s;&|-][^\s;&|]*)?([^\S\n]+-\S+)*\s*($|[;&|\n)])/, /\bgit\b[\s\S]*\bpush\b[\s\S]*\s(--all|--branches|HEAD|@)(?![\w:.\/-])/,
+  /\bgit\b[\s\S]*\b(reset|clean|restore|checkout|switch|rebase|merge|filter-branch|filter-repo|reflog|gc|update-ref|stash)\b/, /\bgit\b[\s\S]*\b(branch|tag|remote|worktree)\b[\s\S]*(\s-[dDfM]\b|--(delete|force)|\bremove\b|\bprune\b)/,
   /\bgh\b[\s\S]*\b(merge|delete|close|release|api|secret|workflow|run)\b/, /\b(drop|delete|truncate|alter|update|insert|replace|grant|revoke|flushall|flushdb)\b/i,
   /\b(kubectl|oc)\b[\s\S]*\b(delete|apply|create|replace|patch|scale|drain|cordon|rollout|exec|edit|set)\b/, /\bhelm\b[\s\S]*\b(install|upgrade|uninstall|rollback|delete)\b/, /\b(terraform|tofu|terragrunt|pulumi|cdk)\b[\s\S]*\b(apply|destroy|import|state|up|deploy)\b/,
   /\b(aws|gcloud|az|doctl|heroku|flyctl|fly|vercel|netlify|wrangler|firebase)\b/, /\b(docker|podman)\b[\s\S]*\b(rm|rmi|prune|down|kill|stop|push)\b/,
