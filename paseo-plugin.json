@@ -7,7 +7,8 @@
     "docs/office.png",
     "docs/needs-you.png",
     "docs/card.png",
-    "docs/pull-requests.png"
+    "docs/pull-requests.png",
+    "docs/office.webp"
   ],
   "requirements": {
     "paseo": ">=0.22.4"
