@@ -56,3 +56,17 @@ export function readCheckout(folder) {
   kept.set(folder, { at: now, checkout })
   return checkout
 }
+
+// Which worktree of which repository a folder is in; that seldom changes, so it is looked up once a minute
+const PLACED_FOR = 60_000, MOST_PLACED = 5000
+const placed = new Map()
+export function findWorktree(folder) {
+  const now = Date.now(), known = placed.get(folder)
+  if (known && now - known.at < PLACED_FOR) return known.worktree
+  if (placed.size >= MOST_PLACED) placed.clear()
+  let worktree = null
+  // One repository can be reached by two names, such as /tmp and /private/tmp
+  try { const repo = findRepo(folder); worktree = repo && { root: repo.root, commonDir: fs.realpathSync(repo.commonDir) } } catch { /* no warning */ }
+  placed.set(folder, { at: now, worktree })
+  return worktree
+}

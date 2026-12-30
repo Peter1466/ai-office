@@ -65,7 +65,7 @@ function makeSession(rows, { status = 'idle', team = {}, name, id: fixed, cwd = 
     write(path.join(dir, id, 'subagents', `agent-${name}.meta.json`), JSON.stringify({ agentType: member.type || 'executor', description: member.task || 'Invented task' }))
     write(path.join(dir, id, 'subagents', `agent-${name}.jsonl`), lines(member.rows))
   }
-  return { id, file, add: (...more) => fs.appendFileSync(file, lines(more)), read: () => { const r = officeState(id); return { ...r, needs: r.needs.filter(n => n.person === id) } } }
+  return { id, file, add: (...more) => fs.appendFileSync(file, lines(more)), read: () => { const r = officeState(id); return { ...r, needs: r.needs.filter(n => n.person === id), warnings: r.warnings.filter(w => w.people.some(x => r.people.some(p => p.id === x))) } } }
 }
 async function until(session, check) {
   for (let i = 0; i < 100; i++) { const r = session.read(); if (check(r)) return r; await sleep(20) }
@@ -1708,7 +1708,7 @@ test('a blocked job in a live chat is listed only when the chat does not show th
   const jobs = path.join(process.env.CLAUDE_CONFIG_DIR, 'jobs')
   const job = (id, session) => write(path.join(jobs, id, 'state.json'), JSON.stringify({ state: 'blocked', name: 'Deploy', needs: 'Which region?', sessionId: session.id, updatedAt: ago(5) }))
   try {
-    const quiet = makeSession([asked('Deploy'), said('I need the region before I can deploy. Tell me which one.')], { status: 'idle' }), asking = replyAsked('Which region?', 5)
+    const quiet = makeSession([asked('Deploy'), said('The region is not set yet.')], { status: 'idle' }), asking = replyAsked('Which region?', 5)
     job('quiet', quiet); job('asking', asking)
     const found = () => officeState('all').needs.filter(n => n.kind === 'background').map(n => n.person)
     assert.deepEqual(found(), ['job:quiet'])
@@ -2100,6 +2100,8 @@ test('a turn a Codex chat was killed in is over once it is opened again', needsC
   await untilCodex(r => r.people.some(p => p.id === s.id))
   const p = personOf(codexRead(), s)
   assert.deepEqual([p.status, p.now, codexRead().needs.some(n => n.person === s.id)], ['idle', null, false])
+  await untilCodex(r => personOf(r, s).tokens)
+  assert.deepEqual(codexRead().ready.filter(r => r.person === s.id), [], 'it came to nothing')
 }))
 
 test('a stopped lsof takes no Codex chat away', needsCodex, () => withCodex(async () => {
@@ -2876,7 +2878,7 @@ test('a pull request GitHub stops answering about is kept, and marked old', need
   })
 })
 
-const QUESTIONLESS = 'Let me know which option you prefer.'
+const QUESTIONLESS = 'The second option is in place.'
 function startedAt(s, minutes) {
   const file = path.join(process.env.CLAUDE_CONFIG_DIR, 'sessions', s.id + '.json')
   write(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), startedAt: Date.now() - minutes * MINUTE }))
@@ -4114,8 +4116,257 @@ test('a chat that stopped early stays a day, to be seen', async () => {
   for (const [x, minutes] of [[s, 10], [old, 10]]) fs.utimesSync(x.file, new Date(ago(minutes)), new Date(ago(minutes)))
   const here = () => { const { people } = officeState('all'); return [s, old].map(x => people.some(p => p.id === x.id)) }
   assert.deepEqual(here(), [true, false])
-  fs.utimesSync(s.file, new Date(ago(25 * 60)), new Date(ago(25 * 60)))
-  assert.deepEqual(here(), [false, false])
+  const gone = makeSession([asked('Start', { ago: 26 * 60 }), failed('server_error', undefined, 25 * 60)])
+  await until(gone, r => r.people[0].tokens)
+  fs.utimesSync(gone.file, new Date(ago(25 * 60)), new Date(ago(25 * 60)))
+  assert.ok(!officeState('all').people.some(p => p.id === gone.id))
+})
+
+const { asks, finished, oddAsks } = await import(new URL('./endings.mjs', import.meta.url).href)
+const { findQuestion } = await load('text.ts')
+test('asks without a question mark are found, and no finished answer is taken for one', () => {
+  assert.ok(asks.length >= 40 && finished.length >= asks.length)
+  assert.deepEqual(finished.filter(text => findQuestion(text)), [])
+  const missed = asks.filter(text => !findQuestion(text))
+  assert.ok(missed.length <= asks.length / 10, `${missed.length} missed: ${missed.join('\n---\n')}`)
+  assert.ok(oddAsks.filter(text => !findQuestion(text)).length <= 25)
+  for (const [text, question] of Object.entries({
+    'Both work. Let me know which option you prefer.': 'Let me know which option you prefer.', '两种方案都可以。要我继续吗？': '要我继续吗？', 'الخطة جاهزة. أنتظر موافقتك.': 'أنتظر موافقتك.',
+    'Tell me which one to use. I already went ahead with the first.': undefined, 'Let me know if you need anything else.': undefined, 'Tell me if you want more.': undefined,
+  })) assert.equal(findQuestion(text)?.question, question, text)
+  const from = performance.now()
+  for (const word of ['tell me ', 'I need the ', 'please send, ', 'once you, ', 'خبرني، ', 'a', '？']) findQuestion(word.repeat(200_000 / word.length))
+  assert.ok(performance.now() - from < 2000, 'long answers are read quickly')
+})
+
+test('an ask without a question mark is in Needs you, a courtesy in Ready', async () => {
+  configure(BASE)
+  const ask = makeSession([asked('Start'), said('Both work. Tell me which one to use.')]), done = makeSession([asked('Start'), said('Both work. Let me know if you need anything else.')])
+  await untilReady(done)
+  await untilRead(ask)
+  assert.deepEqual([ask.read().needs.map(n => n.kind), readReady(ask).length], [['reply'], 0])
+  assert.deepEqual([done.read().needs, readReady(done).length], [[], 1])
+})
+
+// An answer as Claude logs one that ended for another reason
+const cut = (reason, text) => ({ ...said(text), message: { ...said(text).message, stop_reason: reason, content: text ? [{ type: 'text', text }] : [{ type: 'thinking', thinking: 'hm' }] } })
+const groupsOf = s => { const r = s.read(); return [r.needs.map(n => n.kind), readReady(s).length, r.people[0].stopped] }
+test('a turn that ended without a finished answer is still in one group', async () => {
+  configure(BASE)
+  const groups = {
+    'cut off at the token limit': [[asked('Start'), cut('max_tokens', 'The first half of')], [['stopped'], 0, 'error']],
+    'refused': [[asked('Start'), cut('refusal', '')], [['stopped'], 0, 'error']],
+    'too long a chat': [[asked('Start'), cut('model_context_window_exceeded', 'The first')], [['stopped'], 0, 'error']],
+    'no words': [[asked('Start'), cut('end_turn', '')], [[], 1, '']],
+    'last words without an end': [[asked('Start'), cut('stop_sequence', 'All of it.')], [[], 1, '']],
+    'ended by a step': [[asked('Start'), called('g1', 'Bash', { command: 'ls' }), result('g1')], [[], 1, '']],
+    'stopped by the person': [[asked('Start'), cut('stop_sequence', 'Half'), asked('[Request interrupted by user]')], [[], 0, '']],
+    'words Claude puts in itself': [[asked('Start'), asked('[Request interrupted by user]'), { ...said('No response requested.'), message: { ...said('No response requested.').message, model: '<synthetic>', stop_reason: 'stop_sequence' } }], [[], 0, '']],
+    'the same after work': [[asked('Start'), called('g2', 'Bash', { command: 'ls' }), result('g2'), { ...said('No response requested.'), message: { ...said('No response requested.').message, model: '<synthetic>', stop_reason: 'stop_sequence' } }], [[], 1, '']],
+  }
+  const chats = Object.entries(groups).map(([what, [rows, expected]]) => ({ what, expected, s: makeSession(rows) }))
+  for (const { s } of chats) await untilRead(s)
+  for (const { what, expected, s } of chats) assert.deepEqual(groupsOf(s), expected, what)
+  assert.deepEqual([3, 4, 8].map(i => readReady(chats[i].s)[0].text), ['Finished without a written answer', 'All of it.', 'Finished without a written answer'])
+  const longer = chats[0].s
+  longer.add({ ...asked('Go on from there'), isMeta: true })
+  assert.deepEqual(longer.read().needs, [], 'Claude goes on by itself')
+})
+
+test('a Codex turn that ended without words is ready, and one the person stopped is not', needsCodex, () => withCodex(async () => {
+  configure(BASE)
+  const done = makeThread([...prompted('Start demo'), codexRan('q1', 'ls', 0, 'x'), event('task_complete', { last_agent_message: null }, 1)])
+  const halted = makeThread([...prompted('Start demo'), codexRan('q2', 'ls', 0, 'x'), event('turn_aborted', { reason: 'interrupted' }, 1)])
+  const r = await untilCodex(r => r.ready.some(x => x.person === done.id))
+  assert.deepEqual([done, halted].map(s => r.ready.filter(x => x.person === s.id).length), [1, 0])
+}))
+
+test('a stopped lead is a need until its chat goes on, and each stop is a new one', async () => {
+  configure(BASE)
+  const s = makeSession([asked('Start'), failed('rate_limit', 'You have hit your limit PRIVATE', 3)]), counted = () => countNeeds().needs, before = counted()
+  const [need] = s.read().needs
+  assert.deepEqual([need.kind, need.answer, need.canDismiss, need.isOld, need.isOther, need.text], ['stopped', 'none', true, false, false, 'Stopped at a usage limit'])
+  assert.doesNotMatch(JSON.stringify(need), /PRIVATE/)
+  assert.deepEqual([s.read().people[0].status, s.read().people[0].stopped], ['idle', 'limit'])
+  assert.equal(dismiss({ needId: need.id }).status, 'sent')
+  assert.deepEqual([s.read().needs, counted()], [[], before - 1])
+  s.add(failed('server_error', undefined, 0))
+  const [again] = s.read().needs
+  assert.notEqual(again.id, need.id)
+  assert.deepEqual([again.kind, again.text, counted()], ['stopped', 'Stopped before it was done', before])
+  s.add(asked('Go on', { ago: 0 }))
+  assert.deepEqual([s.read().needs, counted()], [[], before - 1])
+})
+
+test('a stop that is not the lead\'s own end, or not of now, is no need', async () => {
+  configure(BASE)
+  const stop = failed('server_error')
+  const kinds = s => officeState('all').needs.filter(n => n.person === s.id || n.person.includes(s.id)).map(n => n.kind)
+  assert.deepEqual(kinds(makeSession([asked('Start'), stop], { status: 'busy' })), [], 'still trying')
+  assert.deepEqual(kinds(makeSession([asked('Start'), stop], { team: { one: { rows: [asked('Help'), called('z1', 'Read', { file_path: '/tmp/a' }, 0)] } } })), [], 'a teammate is still at it')
+  const countStops = () => officeState('all').needs.filter(n => n.kind === 'stopped').length, stops = countStops()
+  const team = makeSession([asked('Start'), said('Done.')], { team: { one: { rows: [asked('Help'), stop] } } })
+  assert.equal(team.read().people.find(p => !p.lead).stopped, 'error')
+  assert.equal(countStops(), stops, 'only a teammate stopped')
+  assert.deepEqual(kinds(makeSession([asked('Start'), stop, asked('[Request interrupted by user]')])), [], 'the person ended it')
+  assert.deepEqual(kinds(makeSession([asked('Start'), said('Shall I push?'), notification(), stop])), ['reply'], 'the question says more')
+  const hidden = makeSession([asked('Start'), stop], { name: 'Private work' })
+  assert.deepEqual(kinds(hidden), [], 'a chat that is not shown')
+  const old = makeSession([asked('Start', { ago: 27 * 60 }), failed('server_error', undefined, 25 * 60)])
+  assert.deepEqual(kinds(old), [], 'from before the chat was opened again')
+  inPaseo(old)
+  const before = countNeeds().needs
+  assert.deepEqual(old.read().needs.map(n => [n.kind, n.isOld]), [['stopped', true]])
+  assert.equal(before, countNeeds().needs)
+})
+
+test('a stop is announced once, in words that say nothing of the chat', async () => {
+  const sent = [], notifications = { send: async input => (sent.push(input), { status: 'sent' }) }
+  configure({ ...BASE, notify: true })
+  const passes = async () => { for (let i = 0; i < 3; i++) { await sleep(150); await notifyPass(notifications) } }
+  stopNotify()
+  await passes()
+  const already = sent.length, s = makeSession([asked('Start'), failed('server_error', 'PRIVATE')])
+  await passes()
+  assert.deepEqual(sent.slice(already).map(x => x.body).filter(x => x.includes('stopped before')), ['A Claude chat stopped before it was done'])
+  assert.doesNotMatch(JSON.stringify(sent), /PRIVATE|Demo/)
+  assert.ok(s)
+  configure(BASE); stopNotify()
+})
+
+test('a stop hides no blocked job of its chat, and clearing it clears no job', () => {
+  configure(BASE)
+  const jobs = path.join(process.env.CLAUDE_CONFIG_DIR, 'jobs'), s = makeSession([asked('Start'), failed('server_error')])
+  write(path.join(jobs, 'halted', 'state.json'), JSON.stringify({ state: 'blocked', name: 'Deploy', needs: 'Which region?', sessionId: s.id, updatedAt: ago(5) }))
+  try {
+    const isListed = () => officeState('all').needs.some(n => n.person === 'job:halted')
+    assert.ok(isListed())
+    assert.equal(dismiss({ needId: s.read().needs[0].id }).status, 'sent')
+    assert.ok(isListed())
+  } finally { fs.rmSync(jobs, { recursive: true, force: true }) }
+})
+
+test('no pull request is said to be of a closed chat while open Codex chats are not known', needsCodex, () => withCodex(async () => {
+  configure(BASE)
+  const { opened, views } = await load('scan.ts'), url = 'https://github.com/octo/held/pull/1'
+  opened.set('held', { urls: new Map([[url, 1]]), chat: { name: 'Demo held', tool: 'codex', cwd: '', seenAt: Date.now() } })
+  views.set(url, { pr: { url, number: 1, title: 'Held', state: 'open', checks: 'none', review: 'waiting', paths: [] }, askedAt: Date.now(), isBusy: false })
+  const isListed = () => codexRead().prs.some(pr => pr.url === url)
+  const s = makeThread(prompted('Start demo'))
+  await untilCodex(r => r.people.some(p => p.id === s.id) && isListed())
+  assert.ok(isListed())
+  write(path.join(HOME, 'codex-bin', 'lsof'), '#!/bin/sh\nkill -9 $$\n')
+  makeThread(prompted('Start demo'))
+  await untilCodex(() => !isListed())
+  assert.ok(!isListed())
+  opened.delete('held'); views.delete(url)
+}))
+
+test('what is ready and what looks wrong comes from every chat shown, whatever is in view', async () => {
+  configure(BASE)
+  const done = makeSession([asked('Start'), said(QUESTIONLESS)]), failing = makeSession([asked('Start'), ...EDIT(), ...check('go test ./...', 'Exit code 1\nFAIL', { isError: true }), said('Done.')])
+  const secret = makeSession([asked('Start'), said(QUESTIONLESS)], { name: 'Private work' }), seen = makeSession([asked('Start'), called('v9', 'Bash', { command: 'ls' })], { status: 'busy' })
+  const look = () => officeState(seen.id)
+  for (let i = 0; i < 400 && !(look().ready.some(r => r.person === done.id) && look().warnings.some(w => w.people[0] === failing.id)); i++) await sleep(20)
+  const r = look()
+  assert.ok(r.ready.some(x => x.person === done.id))
+  assert.match(r.warnings.find(w => w.kind === 'failing' && w.people[0] === failing.id).text, /^Lead.* in Demo stopped with a failed check/, 'who and which chat, as nobody of it is in view')
+  assert.deepEqual(r.people.map(p => p.id), [seen.id])
+  assert.ok(!JSON.stringify([r.ready, r.warnings]).includes(secret.id))
+})
+
+test('the same file changed by two chats in two worktrees is one quiet warning that names both branches', async () => {
+  configure(BASE)
+  const repo = makeRepo(), one = repo.add('one'), two = repo.add('two'), other = makeRepo()
+  const at = (folder, files, options = {}) => makeSession([asked('Start'), ...files.flatMap((f, i) => [called('e' + i, 'Edit', { file_path: path.join(folder, f) }), result('e' + i)]), called('n', 'Read', { file_path: '/tmp/x' })], { status: 'busy', cwd: folder, ...options })
+  const a = at(one, ['a', 'lib/b', 'only']), b = at(two, ['a', 'lib/b'])
+  const idle = at(repo.main, ['a'], { status: 'idle' }), far = at(other.main, ['a'])
+  const found = () => officeRpc.output.parse(officeState('all')).warnings.filter(w => w.kind === 'other-branch')
+  for (let i = 0; i < 400 && !(found().length && [a, b, idle, far].every(s => s.read().people[0].tokens)); i++) await sleep(20)
+  // The main folder's chat is not at work once its step is over
+  idle.add(result('n'), said('Done.'))
+  const [w, ...more] = found()
+  assert.deepEqual([w.people.toSorted(), more.length], [[a.id, b.id].toSorted(), 0])
+  assert.match(w.text, /^Lead.* in Demo on feat\/(one|two) and Lead.* in Demo on feat\/(one|two) both changed (a|b) and 1 more$/)
+  assert.match(w.text, /feat\/one/); assert.match(w.text, /feat\/two/)
+  assert.ok(!officeState('all').warnings.some(x => x.kind === 'same-file' && x.people.includes(a.id)))
+  // The main folder counts too, by whatever name its path is reached
+  const linked = at(other.add('three'), ['a'])
+  await until(linked, r => r.people[0].tokens)
+  assert.match(found().find(x => x.people.includes(far.id) && x.people.includes(linked.id))?.text || '', /on main/)
+  const c = at(one, ['a'])
+  await until(c, r => r.people[0].tokens)
+  assert.ok(officeState('all').warnings.some(x => x.kind === 'same-file' && x.people.includes(a.id) && x.people.includes(c.id)), 'the same folder is a clash')
+  assert.ok(!found().some(x => x.people.includes(a.id) && x.people.includes(c.id)))
+})
+
+test('two people of one chat in two worktrees raise no warning', async () => {
+  configure(BASE)
+  const repo = makeRepo(), member = folder => ({ rows: [called('m' + folder, 'Edit', { file_path: path.join(folder, 'a') }), result('m' + folder), called('n' + folder, 'Read', { file_path: '/tmp/x' })] })
+  const s = makeSession([asked('Start')], { status: 'busy', team: { east: member(repo.add('one')), west: member(repo.add('two')) } })
+  const r = await until(s, r => r.people.length === 3 && r.people.every(p => p.tokens))
+  assert.equal(r.people.length, 3)
+  assert.deepEqual(r.warnings, [])
+})
+
+test('a pull request stays on the list after its chat closed, by the rules of the chat', needsShell, async () => {
+  configure(BASE)
+  const { opened } = await load('scan.ts'), today = new Date().toISOString(), DAY = 24 * 60 * MINUTE
+  await withPulls({ 1: {}, 2: { state: 'MERGED', mergedAt: today }, 3: { state: 'MERGED', mergedAt: new Date(Date.now() - 2 * DAY).toISOString() }, 4: { state: 'CLOSED', closedAt: today } }, async ({ s, urls, pulls }) => {
+    assert.ok(officeState('all').prs.filter(pr => urls.includes(pr.url)).every(pr => !pr.isChatClosed))
+    const file = path.join(process.env.CLAUDE_CONFIG_DIR, 'sessions', s.id + '.json'), open = fs.readFileSync(file, 'utf8')
+    const mine = (view = 'all') => officeRpc.output.parse(officeState(view)).prs.filter(pr => urls.includes(pr.url)).map(pr => pr.number).toSorted()
+    assert.ok(pulls().every(pr => !pr.isChatClosed))
+    assert.doesNotMatch(officeSummary(s.id).text, /chat closed/)
+    assert.equal(pulls()[0].fix, 'checks')
+    fs.rmSync(file)
+    assert.deepEqual(mine(), [1, 2, 4])
+    const [first] = officeState('all').prs.filter(pr => pr.url === urls[0])
+    assert.deepEqual([first.isChatClosed, first.fix, first.fixPerson], [true, null, ''])
+    assert.match(officeSummary('all').text, /Merged today[^]*#2 [^\n]* \(chat closed\)\n/)
+    // Only the view of everybody has them
+    const other = makeSession([asked('Start')])
+    assert.deepEqual(mine(other.id), [])
+    // Kept over a reload, with the name that says whether it is shown
+    await sleep(2300)
+    const kept = JSON.parse(fs.readFileSync(process.env.AGENT_OFFICE_CACHE, 'utf8')).opened.find(([id]) => id === s.id)
+    assert.match(kept[2].name, /^Demo/)
+    const { chat } = opened.get(s.id)
+    configure({ ...BASE, show: ['nothing like it'] })
+    assert.deepEqual(mine(), [], 'its chat is not shown')
+    configure(BASE)
+    opened.get(s.id).chat = undefined
+    assert.deepEqual(mine(), [], 'nobody knows whose it is')
+    opened.get(s.id).chat = { ...chat, seenAt: Date.now() - 15 * DAY }
+    assert.deepEqual(mine(), [], 'two weeks are over')
+    opened.get(s.id).chat = { ...chat, seenAt: Date.now() - 13 * DAY }
+    assert.deepEqual(mine(), [1, 2, 4])
+    // A hidden chat that opened it too keeps it off the list
+    opened.set('copy', { urls: new Map([[urls[0], 1]]), chat: { ...chat, name: 'Private work' } })
+    assert.deepEqual(mine(), [2, 4])
+    opened.delete('copy')
+    // Given a hidden name while it was open
+    write(file, JSON.stringify({ ...JSON.parse(open), name: 'Private work' }))
+    assert.deepEqual(mine(), [])
+    fs.rmSync(file)
+    assert.deepEqual(mine(), [], 'the last name counts')
+    write(file, open)
+  })
+})
+
+test('at most thirty pull requests of closed chats are listed, the newest ones', needsShell, async () => {
+  configure(BASE)
+  const { opened } = await load('scan.ts')
+  await withPulls(Object.fromEntries(Array.from({ length: 32 }, (_, i) => [i + 1, GREEN])), async ({ s, urls }) => {
+    const { urls: found } = opened.get(s.id)
+    urls.forEach((url, i) => found.set(url, Date.now() + MINUTE + i))
+    officeState('all')
+    const file = path.join(process.env.CLAUDE_CONFIG_DIR, 'sessions', s.id + '.json'), open = fs.readFileSync(file, 'utf8')
+    fs.rmSync(file)
+    assert.deepEqual(officeState('all').prs.filter(pr => urls.includes(pr.url)).map(pr => pr.number), Array.from({ length: 30 }, (_, i) => 32 - i))
+    opened.delete(s.id)
+    write(file, open)
+  })
 })
 
 test('a Codex turn that ended on an error or a limit says so, and a stopped or finished one does not', needsCodex, () => withCodex(async () => {

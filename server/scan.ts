@@ -132,7 +132,7 @@ function restore() {
     const kept = JSON.parse(fs.readFileSync(CACHE, 'utf8'))
     if (kept.version !== 8) return
     for (const [file, v] of kept.scans) tallies.set(file, { ...newTally(), ...v, ...Object.fromEntries(MAPS.map(k => [k, new Map(v[k])])), asking: new Set(v.asking) })
-    for (const [id, urls] of kept.opened) opened.set(id, { urls: new Map(urls), isBusy: false, isRead: false, at: 0 })
+    for (const [id, urls, chat] of kept.opened) opened.set(id, { urls: new Map(urls), chat, isBusy: false, isRead: false, at: 0 })
     // Shown at once; unfinished ones are asked about again straight away, merged and closed ones at their usual pace
     for (const [url, pr, readAt] of kept.views) views.set(url, { pr, readAt, askedAt: pr.state === 'merged' || pr.state === 'closed' ? Date.now() : 0, isBusy: false })
   } catch { /* first run, or an unreadable cache: everything is read again */ }
@@ -144,7 +144,7 @@ export function save() {
       version: 8,
       // A half read line is read again next time, so the offset stops before it
       scans: [...tallies].map(([file, { rest, ...v }]) => [file, { ...v, offset: v.offset - rest.length, ...Object.fromEntries(MAPS.map(k => [k, [...v[k]]])), asking: [...v.asking] }]),
-      opened: [...opened].map(([id, v]) => [id, [...v.urls]]),
+      opened: [...opened].map(([id, v]) => [id, [...v.urls], v.chat]),
       views: [...views].filter(([, v]) => v.pr).map(([url, v]) => [url, v.pr, v.readAt]),
     }
     try {
@@ -200,4 +200,14 @@ export function openedBy(id, file, crew = []) {
     scanSession(state, file, crew).catch(() => {}).finally(() => { state.isBusy = false; state.at = Date.now() })
   }
   return state
+}
+
+// Which chat a pull request came from, kept for when that chat is closed. Told again now and then, so its last day is known
+const SEEN_EVERY = 60 * 60_000
+export function rememberChat({ sessionId, name, tool, cwd }, now) {
+  const state = opened.get(sessionId), was = state?.chat
+  if (!state?.urls.size) return
+  if (was?.name === name && now - was.seenAt < SEEN_EVERY) return
+  state.chat = { name, tool, cwd, seenAt: now }
+  save()
 }

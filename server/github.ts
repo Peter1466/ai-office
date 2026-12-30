@@ -97,6 +97,11 @@ export function sameFilesOf(pr, all) {
     return shared.length ? [{ number: o.number, files: shared.slice(0, 3).map(p => mask(path.basename(p))), total: shared.length }] : []
   })
 }
+// Whether one of a closed chat still belongs on the list: while it is open, and for the rest of the day it ended
+export function isCurrent(url, now) {
+  const pr = views.get(url)?.pr
+  return !pr || isUnmerged(pr) || pr.endedAt >= new Date(now).setHours(0, 0, 0, 0)
+}
 // The pull request that ends in this commit, the open one first and then the newest; only what was already read
 export function findPrByHead(head) {
   const found = [...views.values()].map(v => v.pr).filter(pr => head && pr?.head === head)

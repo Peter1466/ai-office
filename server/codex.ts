@@ -198,7 +198,7 @@ function readFailure({ error, reason }) {
   if (!error) return reason === 'budget_limited' ? 'limit' : ''
   return /usage_limit|spend_limit|session_budget/.test(JSON.stringify(error.codex_error_info ?? '')) ? 'limit' : 'error'
 }
-const endTurn = ({ payload, timestamp }) => ({ type: 'system', subtype: 'turn_duration', timestamp, stopped: readFailure(payload) })
+const endTurn = ({ payload, timestamp }) => ({ type: 'system', subtype: 'turn_duration', timestamp, stopped: readFailure(payload), isCancelled: payload.type === 'turn_aborted' && !readFailure(payload) })
 const parse = text => { try { return JSON.parse(text) } catch { return {} } }
 // Waiting on a teammate and briefing one are not commands
 const STEPS = { spawn_agent: { name: 'Agent', kind: 'team', text: 'Briefing a teammate' }, wait_agent: { name: 'TaskOutput', kind: 'team', text: 'Waiting for the team' } }
