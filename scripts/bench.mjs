@@ -112,7 +112,7 @@ async function checkClient(check) {
   const file = path.join(out, 'client.mjs')
   await build({ entryPoints: [path.join(root, 'index.client.tsx')], bundle: true, format: 'esm', platform: 'node', jsx: 'automatic', outfile: file, plugins: [standIn], nodePaths: [path.join(here, 'node_modules')] })
   const contribute = (await import(file + '?' + Date.now())).default
-  const calls = [], queries = [], app = globalThis.__app = { reading: { needs: 3 }, state: v => [typeof v === 'function' ? v() : v, () => {}], effect: () => {}, call: (name, input) => (calls.push([name, input]), { status: 'sent' }), query: options => (queries.push(options), { data: app.reading, refetch: () => {} }) }
+  const calls = [], queries = [], app = globalThis.__app = { reading: { needs: 3 }, state: v => [typeof v === 'function' ? v() : v, () => {}], effect: () => {}, call: (name, input) => (calls.push([name, input]), { status: 'sent' }), query: options => (queries.push(options), { data: app.reading, error: app.error, refetch: () => {} }) }
   const register = names => { const seen = {}; contribute(Object.fromEntries(names.map(n => [n, item => { seen[n] = item }]))); return seen }
   const every = ['addAgentPanel', 'addComposerPillItem', 'addScreen', 'addSidebarHeaderItem', 'addCommandCenterItem'], full = register(every)
   check('a screen, a sidebar row and a command are added', every.every(n => full[n]) && full.addCommandCenterItem.context === 'global' && full.addCommandCenterItem.title === 'Open AI Office')
@@ -127,6 +127,16 @@ async function checkClient(check) {
   check('the sidebar row and the pill say how many need you', row.trailing?.props.children === 3 && pill.label === 'Office · 3 need you')
   check('and share one query, every 10 s', queries.length === 2 && queries.every(q => q.refetchInterval === 10000 && String(q.queryKey) === String(queries[0].queryKey)))
   app.reading = { needs: 0 }; check('nothing trails the row at zero', !!full.addSidebarHeaderItem && !render(full.addSidebarHeaderItem).trailing)
+  // Before the first answer there is nothing to say; a count that fails is never shown as nothing
+  const unread = "The office can't be read", both = () => [render(full.addSidebarHeaderItem), render(full.addComposerPillItem)]
+  app.reading = undefined; const [early, earlyPill] = both()
+  check('before any answer the row and the pill say nothing', !early.trailing && earlyPill.label === 'Office' && !earlyPill.title)
+  app.error = new Error('no')
+  for (const [reading, when] of [[undefined, 'the first'], [{ needs: 3 }, 'a later']]) {
+    app.reading = reading; const [row, pill] = both()
+    check(`when ${when} count fails the row and the pill show "?" and say why`, row.trailing?.props.children === '?' && row.trailing.props.accessibilityLabel === unread && pill.label === 'Office · ?' && pill.title === unread)
+  }
+  app.error = undefined; app.reading = { needs: 0 }
   await queries[0]?.queryFn(); check('the count is all they ask for', JSON.stringify(calls.splice(0)) === '[["office.count",{}]]')
   app.reading = office(12); const reads = async item => { queries.length = 0; render(item); await queries[0]?.queryFn(); return JSON.stringify(calls.splice(0)[0]?.[1]) }
   const asRemembered = '{"session":"","isPanel":true}'
@@ -141,6 +151,9 @@ async function checkClient(check) {
   check('a listed pull request that needs a fix is asked about', await ask({ askFix: url }) === JSON.stringify([[['office.ask_fix', { url }]], [answer('fix:' + url, 'sent')]]))
   const stray = 'https://github.com/demo/demo/pull/999', quiet = reading.prs[0].url
   check('one that is not listed is not', await ask({ askFix: stray }) === JSON.stringify([[], [answer('fix:' + stray, 'gone')]]))
+  reading.prs[2].isChatClosed = true
+  check('nor one whose chat is closed', await ask({ askFix: url }) === JSON.stringify([[], [answer('fix:' + url, 'refused')]]))
+  reading.prs[2].isChatClosed = false
   check('nor one with nothing to fix', await ask({ askFix: quiet }) === JSON.stringify([[], [answer('fix:' + quiet, 'refused')]]))
   // With the effects run, as on mount: a panel is ready and the cache may still hold an earlier reading
   const plain = { state: app.state, effect: app.effect, query: app.query }
@@ -526,7 +539,7 @@ async function checkList(check) {
   await open('#virtual'); await run('__step(2)'); await recordRequests(); await post(listed()); await run('__step(10)'); await sent()
   check('the page takes no focus on load or on a reading', await focused() === 'BODY' && (await post(listed()), await focused()) === 'BODY')
   check('the list replaces the view and hides the Team tab', await run(`getComputedStyle(document.querySelector('#view')).visibility === 'hidden' && document.querySelector('#tabs [data-tab=team]').hidden`))
-  check('rows are grouped by project, the most urgent first, the lead above the team and home last', await rows() === 'p0,p3,p4,p5,p7,p1,p2,p6,p8,p9,p10,p11,gone' && await run(`[...document.querySelectorAll('#groups h2')].map(h => h.textContent).join() === 'shop,payments,docs-site'`))
+  check('rows are grouped by project, the most urgent first, the lead above the team and home last', await rows() === 'p0,p3,p4,p5,p7,p6,p1,p2,p8,p9,p10,p11,gone' && await run(`[...document.querySelectorAll('#groups h2')].map(h => h.textContent).join() === 'shop,payments,docs-site'`))
   check('a row is read out as name, state, time and task', await run(`document.querySelector('#groups [data-id=p3]').getAttribute('aria-label') === 'Opus Architect, needs you, 11 minutes, Review the data model, branch main'`))
   check('the list says nothing is out of order', await run(`document.querySelector('#sort').hidden`))
   await key('j'); check('J goes to the first row', await focused() === 'p0')
@@ -565,8 +578,8 @@ async function checkList(check) {
   const box = await run(`(() => { const r = document.querySelector('#groups [data-id=p9]').getBoundingClientRect(); return [r.x + 100, r.y + r.height / 2] })()`)
   await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: box[0], y: box[1] })
   const was = await top('p9'); await post(longer()); await run('__step(5)')
-  check('a row under the pointer keeps its place when a longer wait arrives', await top('p9') === was && await rows() === 'p0,p3,p4,p5,p7,p1,p2,p6,p8,p9,p10,p11,gone')
-  check('the count and a button say there is something new', await run(`document.querySelector('#tabs [data-tab=needs] span').textContent === '7' && !document.querySelector('#sort').hidden && document.querySelector('#groups [data-id=p11] em').textContent === 'Needs you'`))
+  check('a row under the pointer keeps its place when a longer wait arrives', await top('p9') === was && await rows() === 'p0,p3,p4,p5,p7,p6,p1,p2,p8,p9,p10,p11,gone')
+  check('the count and a button say there is something new', await run(`document.querySelector('#tabs [data-tab=needs] span').textContent === '8' && !document.querySelector('#sort').hidden && document.querySelector('#groups [data-id=p11] em').textContent === 'Needs you'`))
   await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 899 }); await post(longer()); await run('__step(5)')
   check('once the pointer leaves, the next reading sorts', (await rows()).startsWith('p8,p11,') && await run(`document.querySelector('#sort').hidden`))
   await post(listed()); await run(`document.querySelector('#groups [data-id=p9]').focus()`); const held = await top('p9')
@@ -754,6 +767,92 @@ async function checkStopped(check) {
   await shot('stopped-desk')
 }
 
+// Stops that need you, warnings that are only listed, rows from other chats and closed ones
+async function checkAway(check) {
+  const text = sel => run(`document.querySelector(${JSON.stringify(sel)})?.textContent || ''`), click = sel => run(`document.querySelector(${JSON.stringify(sel)}).click(); __step(10)`)
+  const sent = async () => { await delivered(); return run(`__sent.splice(0).join(' ')`) }, has = sel => run(`!!document.querySelector(${JSON.stringify(sel)})`)
+  const shot = async name => (await sleep(300), fs.writeFileSync(path.join(out, name + '.png'), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64')))
+  const size = (width, height) => send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: false })
+  const openTab = name => run(`const t = document.querySelector('#tabs [data-tab=${name}]'); if (t.getAttribute('aria-selected') !== 'true') t.click(); __step(30)`)
+  const badge = name => run(`(() => { const s = document.querySelector('#tabs [data-tab=${name}] span'); return s.hidden ? '' : s.textContent })()`)
+  const start = async data => { await open('#virtual'); await run('__step(2)'); await recordRequests(); await post(data); await run('__step(30)'); await sent() }
+  const sign = name => run(`(() => { const t = [...document.querySelectorAll('button.tag')].find(t => t.firstChild.textContent === ${JSON.stringify(name)}); return t.dataset.status + '|' + (t.children[1].hidden ? '' : t.children[1].textContent) })()`)
+  const lead = d => d.people[8], stop = d => d.needs.find(n => n.id === 'st8'), row = '#items [data-id=st8]'
+  // The reading may show whoever stopped as waiting on you, which the stop itself must not read as
+  const asked = () => { const d = projects(); Object.assign(lead(d), { status: 'waiting', blocker: { kind: 'you', text: 'Needs you', since: d.now - 60000 } }); return d }
+  await size(1400, 900); await start(asked()); await openTab('needs')
+  const mine = asked().needs.filter(n => !n.isOther && !n.isOld), count = mine.length, who = new Set(mine.map(n => n.person)).size
+  check('a stopped lead that needs you still says it stopped', await sign(lead(asked()).name) === 'stopped|Stopped: usage limit')
+  check('and is counted under need you only', await badge('needs') === String(count) && await text('#chips [data-status=waiting]') === `${who} need you` && await run(`document.querySelector('#chips [data-status=stopped]').hidden`))
+  check('its row is tagged Stopped in rust and says what the reading says', await text(row + ' .meta em') === 'Stopped' && await run(`getComputedStyle(document.querySelector('${row} .meta em')).backgroundColor`) === 'rgb(138, 59, 18)' && await text(row + ' .what') === stop(asked()).text)
+  check('with Open chat and Dismiss, and no reply box', await text(row + ' [data-role=open]') === 'Open chat' && await text(row + ' .drop') === 'Dismiss' && !(await has(row + ' input')))
+  await shot('new-needs-wide')
+  await run('__step(30)'); await click(row + ' .drop'); check('Dismiss is sent for it', (await sent()) === '{"dismiss":"st8"}')
+  const unheld = asked(); stop(unheld).agentId = ''; await post(unheld); await run('__step(30)')
+  check('without a chat to open it is shown at its desk', await text(row + ' [data-role=open]') === 'Show at desk')
+  const aged = asked(); stop(aged).isOld = true; await post(aged); await run('__step(10)')
+  check('one folded away for its age is counted as stopped instead', await text('#chips [data-status=stopped]') === '1 stopped' && await badge('needs') === String(count - 1))
+  await start({ ...asked(), isList: true })
+  check('the list says it stopped, and needs you first', await run(`(() => { const r = document.querySelector('#groups [data-id=p8]'); return r.dataset.status === 'stopped' && r.querySelector('em').textContent === 'Stopped: usage limit' && r.textContent.includes(${JSON.stringify(stop(asked()).text)}) })()`))
+
+  // Listed, never counted
+  const warned = () => { const d = projects(); d.warnings.find(w => w.kind === 'other-branch').at = d.now; d.warnings.sort((a, b) => b.at - a.at); return d }
+  await start(warned()); await openTab('warnings')
+  const kinds = () => run(`[...document.querySelectorAll('#items .item .meta em')].map(e => e.textContent).join()`)
+  check('the other-branch warning is listed last, newest or not', await kinds() === 'Stuck,Same file,Other branch')
+  check('and is not counted', await badge('warnings') === '2')
+  const tone = sel => run(`getComputedStyle(document.querySelector('${sel}')).backgroundColor`)
+  check('it looks quieter, with no red and no amber', !['rgb(179, 52, 31)', 'rgb(143, 91, 0)'].includes(await tone('#items .hush em')) && await run(`document.querySelector('#items .hush em').className === 'quiet' && getComputedStyle(document.querySelector('#items .hush .what')).color !== getComputedStyle(document.querySelector('#items .item:not(.hush) .what')).color`))
+  await shot('new-warnings-wide')
+  const alone = warned(); alone.warnings = alone.warnings.filter(w => w.kind === 'other-branch'); await post(alone); await run('__step(10)')
+  check('alone it leaves the tab without a count', await badge('warnings') === '' && await kinds() === 'Other branch')
+
+  // One chat in view, and rows about another
+  const whole = () => {
+    const d = projects(), gone = { id: 'r9', person: 'p9', agentId: '', who: 'Far builder', session: 'Payments page', text: 'The refund path is done.', at: d.now - 60000, isOld: false, tool: 'claude', provider: '', place: null }
+    d.ready.push(gone); d.needs = d.needs.filter(n => n.id !== 'st8')
+    d.warnings = [{ id: 'far', kind: 'stuck', text: 'Far builder has been on one step for 12 minutes', people: ['p9'], at: d.now }, { id: 'both', kind: 'same-file', text: 'Two changed total.js', people: ['p9', 'p1'], at: d.now - 60000 }]
+    return d
+  }
+  const one = () => { const d = whole(); d.selected = 'p0'; d.people = d.people.filter(p => p.session === 'p0'); d.needs = d.needs.filter(n => n.isOther || d.people.some(p => p.id === n.person)); return d }
+  const under = id => run(`(() => { let e = document.querySelector('${id}'); while (e && !e.classList.contains('group')) e = e.previousElementSibling; return e ? e.firstChild.textContent : '' })()`)
+  await start(one()); await openTab('needs')
+  const showOthers = () => run(`const g = [...document.querySelectorAll('#items .group')].find(g => g.firstChild.textContent === 'Other chats'); if (g && g.getAttribute('aria-expanded') === 'false') g.click(); __step(30)`)
+  await showOthers()
+  check('a finished turn from another chat is under Other chats', await under('[data-id=r9]') === 'Other chats' && await under('[data-id=r6]') === 'Ready to look at')
+  check('and is still not counted', await badge('needs') === String(one().needs.filter(n => !n.isOther && !n.isOld).length))
+  await run('__step(30)'); await click('[data-id=r9] [data-role=open]')
+  check('clicking it asks for everyone', (await sent()) === '{"session":"all"}')
+  await post(whole()); await run('__step(30)')
+  check('and shows its person', await text('#card h2') === whole().people[9].name && !(await run(`document.querySelector('#card').hidden`)))
+  await click('#card .close'); await openTab('needs')
+  check('with everyone in view it is not another chat', await under('[data-id=r9]') === 'Ready to look at')
+  await start(one()); await openTab('warnings')
+  const rows = () => run(`[...document.querySelectorAll('#items > *')].map(e => e.classList.contains('group') ? '# ' + e.firstChild.textContent : e.querySelector('.what').textContent).join(' / ')`)
+  check('a warning about another chat is under Other chats, one that touches this one is not', await rows() === 'Two changed total.js / # Other chats / Far builder has been on one step for 12 minutes' && await badge('warnings') === '2')
+  await run('__step(30)'); await click('#items .item'); check('one that touches this chat shows whoever is in it', (await sent()) === '' && await text('#card h2') === one().people[1].name); await click('#card .close'); await openTab('warnings')
+  await run('__step(30)'); await click('#items .group + .item'); check('clicking it asks for everyone too', (await sent()) === '{"session":"all"}')
+  await post(whole()); await run('__step(30)'); check('and shows its person', await text('#card h2') === whole().people[9].name)
+
+  // A closed chat cannot be asked anything
+  const closed = () => { const d = projects(); Object.assign(d.prs[2], { fix: 'checks', isChatClosed: true }); d.prs[4].isChatClosed = false; return d }
+  const pr = `[data-id="https://github.com/demo/demo/pull/103"]`, has103 = what => run(`!!document.querySelector('[data-id$="/103"] ${what}')`)
+  await start(closed()); await openTab('prs')
+  check('a pull request of a closed chat says so and offers no fix', (await run(`document.querySelector('[data-id$="/103"]').textContent`)).includes('Chat closed') && !(await has103('.check')))
+  await shot('new-prs-wide')
+  const reopened = closed(); reopened.prs[2].isChatClosed = false; await post(reopened); await run('__step(10)')
+  check('an open one still offers it and says nothing', await has103('.check') && !(await run(`document.querySelector('[data-id$="/103"]').textContent`)).includes('Chat closed'))
+
+  await size(400, 800)
+  for (const [tab, data] of [['needs', asked()], ['warnings', one()], ['prs', projects()]]) {
+    await start(data); await openTab(tab); if (tab === 'warnings') await shot('new-warnings-one-narrow'); else await shot(`new-${tab}-narrow`)
+    check(`nothing is wider than 400px on ${tab}`, await run(`document.documentElement.scrollWidth <= 400 && [...document.querySelectorAll('#items .item')].every(e => e.scrollWidth <= e.clientWidth + 1)`))
+  }
+  await start(one()); await openTab('needs'); await showOthers(); await shot('new-needs-one-narrow')
+  await start({ ...asked(), isList: true }); await shot('new-list-narrow')
+  await size(1400, 900)
+}
+
 // Without WebGL the list stands in, and the view you chose stays chosen
 async function checkBlind(check) {
   const sent = async () => { await delivered(); return run(`__sent.splice(0).join(' ')`) }
@@ -917,7 +1016,7 @@ if (mode === 'smoke') {
   await open('#virtual'); await run('__step(2)'); await feed(12); await run('__n.draws = 0; __step(90)'); check('reduced motion draws, but seldom', await run('__n.draws') > 0)
 } else if (mode === 'panel') {
   const check = (label, ok) => { console.log((ok ? 'ok    ' : 'FAIL  ') + label); if (!ok) errors.push(label) }
-  if (process.env.ONLY) for (const one of process.env.ONLY.split(',')) await { client: checkClient, decide: checkDecide, stopped: checkStopped, blind: checkBlind }[one](check)
+  if (process.env.ONLY) for (const one of process.env.ONLY.split(',')) await { client: checkClient, decide: checkDecide, stopped: checkStopped, away: checkAway, blind: checkBlind }[one](check)
   else {
   checkIcon(check); await checkClient(check)
   const press = async key => { await send('Input.dispatchKeyEvent', { type: 'keyDown', key }); await run('__step(3)'); await send('Input.dispatchKeyEvent', { type: 'keyUp', key }) }
@@ -1112,7 +1211,7 @@ if (mode === 'smoke') {
   await post(office(12, true)); await run('__step(10)'); await openTab('needs')
   check('no demo button while sessions exist', await run(`![...document.querySelectorAll('#items button')].some(b => b.textContent === 'See a demo')`))
   await post(office(0)); await run('__step(10)'); await click('#items .act'); await sent()
-  check('the demo fills the office and says it is one', await run(`!document.querySelector('#demo').hidden && document.querySelectorAll('button.tag').length === 12 && document.querySelectorAll('#items .item[data-person]').length === 6`))
+  check('the demo fills the office and says it is one', await run(`!document.querySelector('#demo').hidden && document.querySelectorAll('button.tag').length === 12 && document.querySelectorAll('#items .item[data-person]').length === 7`))
   await click('#items .item:nth-child(4)'); await click('#items .item .opts button'); await openTab('prs'); await click('#items button.item'); await openTab('today')
   check('nothing is sent from the demo', (await sent()) === '' && (await text('#demo span')) === 'Nothing is sent in a demo' && (await text('#items pre')).startsWith('Merged today'))
   await openTab('today'); await run(`document.querySelector('#demo button').click()`); await run('__step(10)')
@@ -1286,6 +1385,7 @@ if (mode === 'smoke') {
   await checkReview(check)
   await checkDecide(check)
   await checkStopped(check)
+  await checkAway(check)
   await checkBlind(check)
   }
 } else if (mode === 'readme') {

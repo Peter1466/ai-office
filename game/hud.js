@@ -127,7 +127,9 @@ export function writeHeader(d) {
   const n = s => s === 'waiting' && d.needs ? new Set(watched(d.needs).map(x => x.person)).size : d.people.filter(p => p.status === s && !isShellBusy(p) && !p.isUnreadable && !p.stopped).length
   for (const k of ['working', 'thinking', 'waiting', 'idle', 'done']) { const c = $(`#chips [data-status=${k}]`); c.hidden = !n(k); set(c, `${n(k)} ${k === 'waiting' && n(k) > 1 ? 'need you' : LABEL[k].toLowerCase()}`) }
   const shells = d.people.filter(isShellBusy).length, chip = $('#chips [data-status=shell]'); chip.hidden = !shells; set(chip, `${shells} ${shells > 1 ? 'commands' : 'command'} still running`)
-  const halted = d.people.filter(p => p.stopped).length, stop = $('#chips [data-status=stopped]'); stop.hidden = !halted; set(stop, `${halted} stopped`)
+  // One who is listed as needing you is counted there only
+  const told = new Set(watched(d.needs).filter(x => x.kind === 'stopped').map(x => x.person))
+  const halted = d.people.filter(p => p.stopped && !told.has(p.id)).length, stop = $('#chips [data-status=stopped]'); stop.hidden = !halted; set(stop, `${halted} stopped`)
   const title = d.selected === 'all' && !d.isHidden ? 'Everyone in the office' : d.sessions.find(s => s.id === d.selected)?.name || (d.isHidden ? 'Hidden by your show setting' : 'This session has ended')
   const counts = [`${d.people.length} in`, `${n('working') + n('thinking')} busy`, n('waiting') && `${n('waiting')} ${n('waiting') > 1 ? 'need' : 'needs'} you`, d.left && `${d.left} went home`].filter(Boolean).join(' · ')
   set($('#title'), title); set($('#counts'), d.left ? `${d.left} went home` : '')
@@ -205,7 +207,7 @@ function spreadTags(list) {
 export function tags(youTag, you, barista) {
   const list = [], isCrowd = workers.size > CROWD
   for (const w of workers.values()) {
-    const p = w.p; w.tag.dataset.status = isProdWrite(p) || p.blocker?.kind === 'you' ? 'waiting' : lookOf(p); set(w.tag.children[0], p.name)
+    const p = w.p; w.tag.dataset.status = isProdWrite(p) || p.blocker?.kind === 'you' && !isHalted(p) ? 'waiting' : lookOf(p); set(w.tag.children[0], p.name)
     // In a crowd only leads and whoever is in trouble keep their name; the others are a dot until pointed at
     w.tag.classList.toggle('tiny', isCrowd && !p.lead && w.tag.dataset.status !== 'waiting' && !p.stopped && p.blocker?.kind !== 'stuck' && w.id !== office.openId)
     list.push(placeTag(w.tag, w.body.pos, 1.95))

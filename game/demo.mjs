@@ -40,6 +40,7 @@ export const office = (count, isEmpty, at = Date.parse('2026-01-15T12:00:00Z')) 
 export function showcase(at) {
   const team = [['Lead · Opus', 'Add the checkout page'], ['Sonnet Builder', 'Build the cart API'], ['Sonnet Designer', 'Draw the empty states'], ['Opus Architect', 'Review the data model'], ['Sonnet Tester', 'Write the checkout tests'], ['Sonnet Security', 'Check the login flow'], ['Haiku Writer', 'Update the docs'], ['Sonnet Verifier', 'Run the release checks']]
   const demo = office(12, false, at); demo.sessions = [{ id: 's', name: 'Demo shop', project: 'shop' }]; demo.warnings = demo.warnings.slice(1, 3)
+  demo.warnings.push({ id: 'w6', kind: 'other-branch', text: 'items.js changed on feat/cart-api and on test/checkout', people: ['p1', 'p4'], at: demo.now - 9 * 60000 })
   demo.people.forEach((p, i) => { p.name = team[i % team.length][0] + (i < team.length ? '' : ' 2'); p.task = team[i % team.length][1] })
   // Two of them are Codex, which wears its own hoodie and reports no cost
   for (const [i, name] of [[6, 'GPT-6 Writer'], [9, 'GPT-6 Builder']]) Object.assign(demo.people[i], { tool: 'codex', name, model: 'gpt-6-astra', cost: undefined, canAskCheck: false })
@@ -52,6 +53,9 @@ export function showcase(at) {
     permission: { command, folder: '/demo/shop', says, isBackground: false, isOutsideSandbox: false, isRisky: false, seal: 'demo-' + i, ...patch } })
   demo.needs.splice(1, 0, command(3, 'npm test -- --coverage src/cart', 'Run the cart tests with coverage'),
     command(7, 'rm -rf dist && git push --force-with-lease origin feat/cart-api', 'Clear the old build and update the branch', { isBackground: true, isOutsideSandbox: true, isRisky: true }))
+  // The second lead ran into the usage limit, which is one more thing that needs you
+  Object.assign(demo.people[8], { stopped: 'limit', now: null })
+  demo.needs.splice(demo.needs.findIndex(n => n.isOther), 0, { ...demo.needs.find(n => n.kind === 'reply' && !n.isOther), id: 'st8', person: 'p8', agentId: 'agent-8', kind: 'stopped', text: 'Usage limit reached. It goes on when you tell it to.', context: '', options: [], answer: 'none', isOffer: false, canDismiss: true, at: demo.now - 8 * 60000 })
   for (const n of demo.needs) if (!n.isOther) { n.who = demo.people.find(p => p.id === n.person).name; n.session = 'Demo shop'; Object.assign(n, { tool: demo.people.find(p => p.id === n.person).tool, provider: demo.people.find(p => p.id === n.person).provider }) }
   // One of each thing the panel can show about a question, a chat and a pull request
   const others = demo.needs.filter(n => n.isOther)
@@ -71,10 +75,11 @@ export function showcase(at) {
   for (const p of demo.prs) if (p.state === 'open' || p.state === 'draft') Object.assign(p, { additions: 24 * (p.number - 100), deletions: 4 * (p.number - 100), changedFiles: p.number - 99 })
   for (const [i, other] of [[0, 103], [2, 101]]) demo.prs[i].sameFiles = [{ number: other, files: ['src/cart/total.js', 'src/cart/coupon.js'], total: 2 }]
   Object.assign(demo.prs[2], { fix: 'checks', fixPerson: 'p1' })
+  demo.prs[4].isChatClosed = true
   // Whoever has a question waits for the answer rather than going off to play
   for (const p of demo.people) if (demo.needs.some(n => n.person === p.id)) p.status = 'waiting'
   // Two turns that finished and wait to be looked at, one of them since yesterday
-  demo.ready = [[8, 'The cart API is built and its tests pass.', 6 * 60000, false], [11, 'The release checks all pass.', 30 * 3600000, true]].map(([i, text, ago, isOld]) => ({ id: 'r' + i, person: 'p' + i, agentId: 'agent-' + i, who: demo.people[i].name, session: 'Demo shop', text, at: demo.now - ago, isOld, tool: 'claude', provider: '', place: null }))
+  demo.ready = [[6, 'The checkout docs are up to date.', 6 * 60000, false], [11, 'The release checks all pass.', 30 * 3600000, true]].map(([i, text, ago, isOld]) => ({ id: 'r' + i, person: 'p' + i, agentId: 'agent-' + i, who: demo.people[i].name, session: 'Demo shop', text, at: demo.now - ago, isOld, tool: demo.people[i].tool || 'claude', provider: '', place: null }))
   for (const p of demo.people) p.checkout = { branch: 'main', folder: 'shop', isLinked: false }
   demo.people[1].checkout = { branch: 'feat/cart-api', folder: 'shop-cart', isLinked: true }
   demo.people[4].checkout = { branch: 'test/checkout', folder: 'shop-tests', isLinked: true }

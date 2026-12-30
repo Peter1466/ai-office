@@ -7,32 +7,37 @@ import { countRpc } from "./shared/office";
 
 const needsLabel = (needs: number) => `${needs} ${needs > 1 ? "need" : "needs"} you`;
 
+const UNREAD = "The office can't be read";
+
 // One query for the sidebar row and the pill, so the count is asked for once
 function useNeeds() {
   const readCount = useRpc(countRpc);
   const { data, error } = useQuery({ queryKey: ["office-count"], queryFn: () => readCount({}), refetchInterval: 10000, retry: false });
-  return error ? 0 : (data?.needs ?? 0);
+  // No answer yet is not a failure, and a failure is never shown as nothing
+  return { needs: data?.needs ?? 0, isUnread: !!error };
 }
 
 function OfficeRow({ theme, currentScreen, openScreen }: PluginSidebarItemProps) {
-  const needs = useNeeds();
+  const { needs, isUnread } = useNeeds();
+  const count = isUnread ? "?" : needs;
   return (
     <SidebarRow
       icon="Building2"
       active={currentScreen?.screenId === "office"}
       onPress={() => openScreen({ screenId: "office" })}
-      trailing={needs ? <Text accessibilityLabel={needsLabel(needs)} style={{ color: theme.colors.statusWarning, fontWeight: "700" }}>{needs}</Text> : null}
+      trailing={count ? <Text accessibilityLabel={isUnread ? UNREAD : needsLabel(needs)} style={{ color: theme.colors.statusWarning, fontWeight: "700" }}>{count}</Text> : null}
     />
   );
 }
 
 export default function contribute(client: PluginClientContext) {
   function OfficePill({ workspaceId, agentId }: PluginComposerPillItemProps) {
-    const needs = useNeeds();
+    const { needs, isUnread } = useNeeds();
     return (
       <ComposerPill
         icon="Building2"
-        label={needs ? `Office · ${needsLabel(needs)}` : "Office"}
+        label={isUnread ? "Office · ?" : needs ? `Office · ${needsLabel(needs)}` : "Office"}
+        title={isUnread ? UNREAD : undefined}
         onPress={() => {
           client
             .workspaceLayout(workspaceId)

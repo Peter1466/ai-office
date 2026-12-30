@@ -52,7 +52,7 @@ button.item{cursor:pointer}button.item:hover{background:#f7f0e0}button.item:focu
 .meta{display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--muted);white-space:nowrap;min-width:0}
 .meta b{color:var(--ink);overflow:hidden;text-overflow:ellipsis;flex:none;max-width:60%}.meta i{font-style:normal;overflow:hidden;text-overflow:ellipsis;min-width:0}.meta time{margin-left:auto}
 .meta em,.meta mark{font-style:normal;font-weight:700;border-radius:99px;padding:0 7px;color:#fff}
-.meta .ask{background:#b3341f}.meta .warn{background:#8f5b00}.meta mark{background:#f2b632;color:var(--ink)}
+.meta .ask{background:#b3341f}.meta .stop{background:#8a3b12}.meta .warn{background:#8f5b00}.meta mark{background:#f2b632;color:var(--ink)}
 .what,.ctx{display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden}.what{-webkit-line-clamp:3;font-weight:600;margin-top:4px}.ctx{-webkit-line-clamp:2;color:var(--muted);font-size:12px;margin-top:2px}
 .item.full .what,.item.full .ctx{display:block;-webkit-line-clamp:none}.opts small{display:block;font-weight:400;text-align:left}.opts button:has(small){border-radius:10px;text-align:left}.opts{display:flex;flex-wrap:wrap;gap:6px;margin-top:7px}.opts button,.reply button,.check{border:1px solid #2c5f9e;border-radius:99px;background:#fff;color:#2c5f9e;padding:3px 12px;cursor:pointer;font-weight:700;font-size:12px}
 .opts button:hover:enabled,.reply button:hover:enabled,.check:hover:enabled{background:#2c5f9e;color:#fff}.opts button:disabled,.reply button:disabled,.check:disabled{border-color:var(--line);color:var(--muted);cursor:default}
@@ -76,6 +76,7 @@ button.item{cursor:pointer}button.item:hover{background:#f7f0e0}button.item:focu
 .go{display:block;margin-top:5px;font-size:12px;font-weight:700;color:#2c5f9e}
 .group{display:flex;align-items:center;gap:6px;width:100%;border:0;border-bottom:1px solid var(--line);background:#f4ecdb;padding:7px 14px;cursor:pointer;font-weight:700;font-size:12px;color:var(--muted)}.group span{border-radius:99px;background:#fffdf8;padding:0 7px;font-size:11px}.group:after{content:'▸';margin-left:auto}.group[aria-expanded=true]:after{content:'▾'}.group:focus-visible{outline-offset:-3px}
 .item.other{padding:8px 14px}.other .what{-webkit-line-clamp:2;font-weight:500}.meta .quiet{background:#e8dfcc;color:var(--ink)}
+.item.hush .what{color:var(--muted);font-weight:500}
 /* The Worktrees tab: a verdict on each, and the command you may copy */
 .read{margin:0;padding:6px 14px 10px;border-bottom:1px solid var(--line);font-size:12px;color:var(--muted);overflow-wrap:anywhere}.project{margin:0;padding:6px 14px;background:#f4ecdb;border-bottom:1px solid var(--line);font-size:12px;color:var(--muted);unicode-bidi:plaintext}
 .tree:focus-visible{outline-offset:-3px}.tree .branch{display:block;margin-top:4px;font-size:12px;color:var(--muted);overflow-wrap:anywhere}.who{display:flex;flex-wrap:wrap;align-items:baseline;column-gap:10px}.who:empty{display:none}.who .go{display:inline;border:0;background:none;padding:0;cursor:pointer}.who .ctx{display:inline}
