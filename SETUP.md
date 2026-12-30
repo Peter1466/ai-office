@@ -87,11 +87,17 @@ Ask the user:
 
 After a yes, set `"workflow": true` in `~/.config/agent-office/settings.json`. Create the file if it is missing, and keep what is already in it. On Windows it is `%USERPROFILE%\.config\agent-office\settings.json`.
 
+After a yes to the workflow, and only if `codex` is installed, ask:
+
+> Should Codex also review Claude's work on bigger tasks, in every project? This sends your code, and anything Codex opens while reading, to OpenAI, and uses your Codex limits. If it can't run, the work goes on without it. To turn it off later, set `codexReview` to `false`.
+
+Skip this question if the user's Codex uses its own provider. After a yes, set `"codexReview": true` in the same file.
+
 Then ask:
 
 > Should the office send you a notification when an agent is stuck, stops with a failed check, or a chat outside Paseo asks you something?
 
-After a yes, set `"notify": true` in the same file. After a no to both, don't create the file.
+After a yes, set `"notify": true` in the same file. After a no to all, don't create the file.
 
 ## Without the command line
 

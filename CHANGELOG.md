@@ -4,6 +4,14 @@ To update: `paseo plugin update ai-office`
 
 **From 0.1.0:** run `paseo plugin update agent-office`. Your copy keeps the id `agent-office`, shows the new name, and keeps your settings. Only if you want the new id too: `paseo plugin remove agent-office`, then `paseo plugin install git:Peter1466/ai-office`.
 
+## 0.7.0
+
+- **Claude builds, Codex reviews:** turn on `codexReview` and, after its own review, your Claude Code chat asks Codex to review medium and large tasks, at most twice. It needs `workflow` and a signed-in Codex.
+- **It sends your code to OpenAI,** and it is off unless you turn it on.
+- **Never in the way:** if Codex cannot run, the work goes on and the report says why.
+- **On the lead's card:** approved, changes asked, no answer yet or why it was skipped.
+- **Check setup** has a row for it while it is on.
+
 ## 0.6.0
 
 - **Ready to look at:** Claude Code and Codex chats that finished an answer you haven't seen are listed under what needs you. They are never counted, and they clear when you write, open the chat or click **Looked at**.
