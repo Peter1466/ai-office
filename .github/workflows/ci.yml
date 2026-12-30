@@ -36,11 +36,6 @@ jobs:
             exit 1
           fi
       - run: npx tsc --noEmit
-      - run: node --test scripts/server.test.mjs scripts/loop.test.mjs
-      - name: It runs and contacts only what the README lists
-        run: node --test scripts/reach.test.mjs
-      - name: The office state matches its contract with no Claude data
-        run: node scripts/check.mjs
       - run: node scripts/walls.mjs
       - name: No prop was lost or moved
         run: |
@@ -52,13 +47,15 @@ jobs:
         run: node scripts/boot.mjs
         timeout-minutes: 2
 
-  platforms:
+  # The server tests are most of the time, so each system runs them in three parts on separate runners
+  tests:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15-intel, windows-2025]
+        os: [ubuntu-24.04, macos-15-intel, windows-2025]
+        part: [1/3, 2/3, 3/3]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 8
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -68,12 +65,21 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci --ignore-scripts --no-audit --no-fund
-      - run: node --test scripts/server.test.mjs scripts/loop.test.mjs
+      - run: node --test scripts/server.test.mjs
+        env:
+          TEST_SHARD: ${{ matrix.part }}
+      # What is not split runs once on each system, beside the first part
+      - run: node --test scripts/loop.test.mjs
+        if: matrix.part == '1/3'
       - name: It runs and contacts only what the README lists
+        if: matrix.part == '1/3'
         run: node --test scripts/reach.test.mjs
       - name: The office state matches its contract with no Claude data
+        if: matrix.part == '1/3'
         run: node scripts/check.mjs
+      # On Linux the check job builds the page
       - name: The plugin loads its page
+        if: matrix.part == '1/3' && runner.os != 'Linux'
         run: node scripts/page.mjs
 
   load:
@@ -163,7 +169,7 @@ jobs:
 
   ok:
     if: ${{ always() }}
-    needs: [check, platforms, load, rules]
+    needs: [check, tests, load, rules]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
