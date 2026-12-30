@@ -73,7 +73,9 @@ function sentencesOf(paragraph) {
     return out.map(([a, b]) => ({ text: line.slice(a, b), seen: seen.slice(a, b) })).filter(s => s.text.trim())
   })
 }
-const plain = s => s.trim().replace(/^([-*•]|\d+[.)]|#+)\s+/, '').replace(/^[*_]+|[*_]+$/g, '')
+// A sentence taken out of bold text keeps one half of the marks; a path such as src/** is left as it is
+const dropMarks = s => s.replace(/(?<![\w/*])\*\*(?=\S)([^\n]*?\S)\*\*(?![\w/*])/g, '$1').replace(/(?<![\w/*`])\*\*(?![\s/*])|(?<=[^\s/*`])\*\*(?![\w/*`])/g, '')
+const plain = s => dropMarks(s).trim().replace(/^([-*•]|\d+[.)]|#+)\s+/, '').replace(/^[*_]+|[*_]+$/g, '')
 const isList = p => p.split('\n').every(l => /^\s*([-*•]|\d+[.)]|[A-Da-d][.)]|\*\*(option )?[A-D1-9]\b)\s|^\s{2,}\S/i.test(l))
 const isAdvice = p => /^[*_\s]*(I(['’]d| would| recommend| suggest)\b|My (recommendation|pick|vote|suggestion|advice|default)\b|Recommend|Option\b|Either\b|If (you|not)\b)/i.test(p)
 
@@ -96,7 +98,7 @@ export function findQuestion(text) {
   const all = paragraphs.map(sentencesOf)
   const answer = (i, n) => {
     const around = [...all[i].filter((_, k) => k !== n).map(s => s.text.trim()), ...paragraphs.slice(i + 1)].join(' ')
-    return { question: plain(all[i][n].text), context: around || paragraphs[i - 1] || '' }
+    return { question: plain(all[i][n].text), context: dropMarks(around || paragraphs[i - 1] || '') }
   }
   const last = paragraphs.length - 1
   for (let i = last; i >= 0 && i >= last - 2; i--) {

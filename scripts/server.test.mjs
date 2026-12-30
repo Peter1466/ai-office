@@ -4132,11 +4132,28 @@ test('asks without a question mark are found, and no finished answer is taken fo
   assert.ok(oddAsks.filter(text => !findQuestion(text)).length <= 25)
   for (const [text, question] of Object.entries({
     'Both work. Let me know which option you prefer.': 'Let me know which option you prefer.', '两种方案都可以。要我继续吗？': '要我继续吗？', 'الخطة جاهزة. أنتظر موافقتك.': 'أنتظر موافقتك.',
+    'Click Merge on it, since only you can.': 'Click Merge on it, since only you can.', "Before it does, I need Robin's real name.": "Before it does, I need Robin's real name.", 'To finish my part, confirm the number before I send it.': 'To finish my part, confirm the number before I send it.',
+    'Nothing gets pushed until you choose.': 'Nothing gets pushed until you choose.', 'Say "merge" and I\'ll do it.': 'Say "merge" and I\'ll do it.', "Tell me when it's live.": "Tell me when it's live.", "If you agree, I'll merge it.": "If you agree, I'll merge it.", "Once you approve, I'll merge.": "Once you approve, I'll merge.",
     'Tell me which one to use. I already went ahead with the first.': undefined, 'Let me know if you need anything else.': undefined, 'Tell me if you want more.': undefined,
   })) assert.equal(findQuestion(text)?.question, question, text)
   const from = performance.now()
   for (const word of ['tell me ', 'I need the ', 'please send, ', 'once you, ', 'خبرني، ', 'a', '？']) findQuestion(word.repeat(200_000 / word.length))
   assert.ok(performance.now() - from < 2000, 'long answers are read quickly')
+})
+
+test('an ask cut out of bold text shows no stray marks, in the row or in Today', () => {
+  configure(BASE)
+  const shown = {
+    'Done.\n\n**Your call:** the limit is my number.': ['Your call: the limit is my number.', 'Done.'],
+    '**Should I merge it? It is green.**': ['Should I merge it?', 'It is green.'],
+    'It is **green. Should I merge** it?': ['Should I merge it?', 'It is green.'],
+    'Should I delete src/** and **/*.tmp?': ['Should I delete src/** and **/*.tmp?', ''],
+  }
+  for (const [text, [question, context]] of Object.entries(shown)) {
+    const s = makeSession([asked('Start'), said(text)]), [need] = s.read().needs
+    assert.deepEqual([need.text, need.context], [question, context])
+    assert.ok(officeSummary(s.id).text.includes(`: ${question}\n`), text)
+  }
 })
 
 test('an ask without a question mark is in Needs you, a courtesy in Ready', async () => {
