@@ -386,6 +386,7 @@ async function checkTuning(check) {
   check('without a list the model is text and there is no control', await isOff(box) && (await text('.role')).includes('big-5'))
   await tell({}, 'p1'); check('a list for somebody else changes nothing', await isOff(box))
   await tell(); check('with one, both controls show what is set', !await isOff(box) && await value(model) === 'big' && await value(effort) === 'low' && !(await text('.role')).includes('big-5'))
+  await tell({ model: 'small' }, 'p1'); check('a late list of another card does not take its place', !await isOff(box) && await value(model) === 'big')
   check('they are named, and older models are apart', await run(`[...document.querySelectorAll('#card .tuning label')].map(l => l.firstChild.textContent.trim()).join() + '|' + [...document.querySelectorAll('#card .tuning optgroup')].map(g => g.label + ':' + g.textContent).join()`) === 'Model,Effort|Older models:Old 4')
   await run(`window.__option = document.querySelector('#card ${model} option')`); await post(chat()); await tell(); check('a redraw leaves the list alone', await run(`__option.isConnected`))
   await pick(model, 'small'); check('a pick asks the panel for that chat only', await asked() === '{"tune":{"person":"p0","kind":"model","id":"small","turn":1}}')
