@@ -4,7 +4,7 @@ Your Claude Code and Codex agents, working in a 3D office you can watch. Claude 
 
 ![The office](docs/office.png)
 
-Every working agent is a person with a desk. Idle ones go home after 3 minutes and come back when they are needed. You see who is working, who is stuck, and what is waiting for you:
+Every working agent is a person with a desk; Nabil, who brings them coffee, is the office's coffee server, not an agent. Idle ones go home after 3 minutes and come back when they are needed. You see who is working, who is stuck, and what is waiting for you:
 
 - **In the sidebar:** an AI Office row counts what needs you and opens the office full screen. **Open AI Office** in the Command Center does the same.
 - **Other agents** that Paseo runs, such as OpenCode or Copilot, get a desk: working, waiting for you or stopped with an error. Answer them in their chat.

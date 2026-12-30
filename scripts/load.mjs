@@ -19,6 +19,14 @@ for (const name of run('git', ['ls-files', '-z', '-co', '--exclude-standard'], r
   if (!fs.statSync(path.join(root, name), { throwIfNoEntry: false })?.isFile()) continue
   fs.mkdirSync(path.dirname(path.join(repo, name)), { recursive: true }); fs.copyFileSync(path.join(root, name), path.join(repo, name))
 }
+const version = run(paseo, ['--version']).trim()
+const oldest = JSON.parse(fs.readFileSync(path.join(root, 'paseo-plugin.json'), 'utf8')).requirements.paseo.replace('>=', '')
+console.log(`note  Paseo ${version}, the plugin asks for ${oldest} or newer`)
+// The locked version in .github/paseo must move with the requirement
+if (process.env.IS_OLDEST && version !== oldest) {
+  console.log(`FAIL  this run must use Paseo ${oldest}`)
+  process.exit(1)
+}
 for (const args of [['init', '-q'], ['add', '-A'], ['-c', 'user.name=ci', '-c', 'user.email=ci@localhost', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'checkout']]) run('git', args, repo)
 
 let isRunning = false

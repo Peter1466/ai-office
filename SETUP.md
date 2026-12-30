@@ -7,12 +7,18 @@ You are setting up AI Office (https://github.com/Peter1466/ai-office) for the us
 ## 1. Check what is there
 
 ```bash
-claude --version      # one of these two, signed in: run `claude auth status`
-codex --version       # or `codex login status`
+claude --version      # you need one of these two, signed in
+claude auth status    # must show "loggedIn": true
+codex --version
+codex login status    # must not say "Not logged in"
 git --version         # Paseo downloads the office with git
 gh auth status        # optional, only for the PR list
 paseo --version       # needs 0.22.4 or newer
 ```
+
+- **No git:** give the user https://git-scm.com/downloads, wait, and check `git --version` again.
+- **Neither Claude Code nor Codex:** ask which they want and give them https://code.claude.com/docs/en/setup or https://developers.openai.com/codex/cli. Wait, then check again.
+- **Signed out:** ask the user to run `claude auth login` or `codex login` in their own terminal, then check again. Never sign in for them, and never ask for a password, code or key.
 
 On macOS, if `paseo` is not found but the app is installed, use `/Applications/Paseo.app/Contents/Resources/bin/paseo` in its place below. On Windows or Linux, if `paseo` is not found, ask the user whether the app is already installed.
 
@@ -26,7 +32,7 @@ Ask the user, then:
 
 - **macOS with Homebrew:** `brew install --cask paseo`
 - **macOS without Homebrew, Windows, Linux:** give the user https://paseo.sh/download, let them install it, and wait. Use only paseo.sh or github.com/getpaseo/paseo.
-- **A server with no screen:** `npm install -g @getpaseo/cli`, then ask the user to run `paseo` in their own terminal, because it asks questions.
+- **A server with no screen:** it needs Node 22.16 or newer (`node --version`; else https://nodejs.org/en/download). Then `npm install -g @getpaseo/cli`, and ask the user to run `paseo` in their own terminal, because it asks questions.
 
 Do not use `sudo` unless the user agrees.
 
@@ -39,6 +45,8 @@ paseo daemon status --json
 ```
 
 If it is not running after a minute, ask the user what Paseo shows. If the `paseo` command is still not available, go to "Without the command line" below.
+
+The same answer has a `providers` list. The entries with `"provider": "claude"` and `"provider": "codex"` need `"available": true` for whichever the user uses. It means Paseo found the command, not that it is signed in (step 1 checks that). If it is `false` although step 1 worked, tell the user that Paseo can't find it, so they can't start such a chat in Paseo yet, and ask them to restart Paseo. Then check again.
 
 ## 4. Turn plugins on
 
