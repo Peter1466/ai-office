@@ -12,7 +12,7 @@ const FOLDERS = ['server', 'shared', 'client', 'game']
 const ENTRIES = ['index.server.ts', 'index.client.tsx', 'office.html']
 // Built from game/ and office.html, and holds three.js, whose unused loaders do mention fetch
 const BUILT = 'client/page.ts'
-const RUNNER = 'server/run.ts', FETCHER = 'server/update.ts'
+const RUNNER = 'server/run.ts', FETCHER = 'server/update.ts', GIT = 'server/git.ts'
 const ADDRESS = 'https://raw.githubusercontent.com/Peter1466/ai-office/main/package.json'
 const MODULES = new Set(['node:crypto', 'node:fs', 'node:os', 'node:path', 'node:url', '@getpaseo/plugin', '@getpaseo/plugin/server', '@getpaseo/plugin/client', '@getpaseo/plugin/client/ui',
   '@tanstack/react-query', 'react', 'react-native', 'zod', 'three', 'three/examples/jsm/controls/OrbitControls.js', 'three/examples/jsm/geometries/RoundedBoxGeometry.js', 'three/examples/jsm/utils/BufferGeometryUtils.js'])
@@ -63,6 +63,8 @@ function findReach(file, source) {
     // A bare :// is what reading a command for its host looks for
     if (isText && node.text !== '://') for (const url of listAddresses(file, node.text)) report(`address ${url}`)
     if (isText && /^\s*\/\/[\w-]+\.[\w.-]+/.test(node.text)) report(`address ${node.text}`)
+    // Its questions are checked there, one by one
+    if (startsPrograms && !isRunner && file !== GIT && isText && node.text === 'git') report('git outside git.ts')
     if (isRunner && name === 'execFile' && !ts.isImportSpecifier(node.parent)) {
       const program = ts.isCallExpression(node.parent) && node.parent.expression === node ? node.parent.arguments[0]?.getText() : ''
       if (program !== 'program' && program !== 'ELSEWHERE[program]') report('execFile of a program that was not checked')
@@ -92,7 +94,7 @@ const read = file => fs.readFileSync(path.join(ROOT, file), 'utf8')
 
 test('the shipped source reaches only what is listed', () => {
   const files = listSources()
-  assert.ok(files.includes(RUNNER) && files.includes(FETCHER) && files.includes('game/main.js'))
+  assert.ok(files.includes(RUNNER) && files.includes(FETCHER) && files.includes(GIT) && files.includes('game/main.js'))
   assert.deepEqual(files.flatMap(file => findReach(file, read(file)).map(what => `${file}: ${what}`)), [])
 })
 
@@ -139,6 +141,8 @@ test('the scanner reports each way out it is shown', () => {
     ['game/a.js', 'load("//example.com/a.png")', /address/],
     ['game/a.js', 'load("https://example.com/a.png")', /address/],
     ['server/a.ts', 'const a = `see https://${host}/x`', /address/],
+    ['server/a.ts', "import { run } from './run.ts'\nrun('git', ['push'], {}, done)", /git outside/],
+    ['server/a.ts', "import { run as go } from './run.ts'\nconst program = `git`\ngo(program, [], {}, done)", /git outside/],
     [RUNNER, "execFile('curl', args, done)", /not checked/],
     [RUNNER, 'const go = execFile', /not checked/],
     [RUNNER, 'options.shell = true', /a shell/],
