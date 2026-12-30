@@ -4,6 +4,7 @@ import { show, closeCard } from './hud.js'
 import { drawDecision, drawUnsure, isOffered, watchDecisions } from './decide.js'
 import { focusOn, reframe } from './view.js'
 import { readButton, closeReader } from './reader.js'
+import { drawChoices } from './choices.js'
 import { readTrees, drawTreeRows, readTreesState, resetTrees, hasTrees } from './worktrees.js'
 
 const ASKS = { question: 'Question', plan: 'Plan to approve', permission: 'Permission', reply: 'Reply', background: 'Background agent', stopped: 'Stopped' }
@@ -213,9 +214,9 @@ const askSetup = () => { setup = office.isDemo ? { rows: DEMO_SETUP } : null; if
 // What the office found on this machine, one row for each thing it needs
 function setupRows() {
   const again = press('act', 'Check again', () => { askSetup(); draw() }), bar = el('div', 'bar'); bar.append(el('h2', '', 'Check setup'), again); again.dataset.role = 'again'
-  if (!setup) return [bar, el('p', 'empty', 'Checking…')]
-  if (setup.error) return [bar, el('p', 'empty', 'Could not check: ' + setup.error)]
-  return [bar, ...setup.rows.map(r => {
+  if (!setup) return [...drawChoices(), bar, el('p', 'empty', 'Checking…')]
+  if (setup.error) return [...drawChoices(), bar, el('p', 'empty', 'Could not check: ' + setup.error)]
+  return [...drawChoices(), bar, ...setup.rows.map(r => {
     const b = row(null, [el('em', r.state, FOUND[r.state]), el('b', '', r.title)], el('span', 'what', r.found), r.fix && el('span', 'ctx', r.fix))
     b.classList.add('full', 'setup'); return b
   })]
@@ -245,7 +246,7 @@ function draw() {
   for (const b of $('#tabs').children) { const t = b.dataset.tab, n = b.querySelector('span'); b.setAttribute('aria-selected', open && t === tab); if (n) { n.hidden = !counts[t]; set(n, String(counts[t])) } }
   const isToggled = $('#body').hidden === open; $('#body').hidden = !open; drawFold(open)
   $('#list').hidden = tab !== 'team'; const box = $('#items'); box.hidden = tab === 'team'
-  const list = all[tab], key = JSON.stringify([tab, list, tab === 'worktrees' && readTreesState(), tab === 'needs' && d.ready, report, setup, seenAt, d.selected, d.people.map(p => p.id), isOthersOpen, isAwayOpen, isOlderOpen, isReadyOpen, d.canOpen, office.isDemo, office.isList, office.isStale, (d.home || []).map(h => h.id), [...sent], emptyOffice(d), list && names(all.warnings.flatMap(w => w.people))])
+  const list = all[tab], key = JSON.stringify([tab, list, tab === 'worktrees' && readTreesState(), tab === 'setup' && d.choices, tab === 'needs' && d.ready, report, setup, seenAt, d.selected, d.people.map(p => p.id), isOthersOpen, isAwayOpen, isOlderOpen, isReadyOpen, d.canOpen, office.isDemo, office.isList, office.isStale, (d.home || []).map(h => h.id), [...sent], emptyOffice(d), list && names(all.warnings.flatMap(w => w.people))])
   if (tab !== 'team' && key !== drawn) {
     // Coming from another tab is not the rows moving under the pointer
     const isGuarded = tab === 'needs' || tab === drawnTab && (tab === 'prs' || tab === 'worktrees')

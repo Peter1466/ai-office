@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { getWanted, setWanted, watchWanted } from "./reading";
 import { View } from "react-native";
-import { answerRpc, askCheckRpc, askFixRpc, decideRpc, dismissRpc, officeRpc, readAnswerRpc, rememberRpc, removeCommandRpc, setAlertsRpc, setupRpc, summaryRpc, worktreesRpc } from "../shared/office";
+import { answerRpc, askCheckRpc, askCodexRpc, askFixRpc, chooseRpc, decideRpc, dismissRpc, officeRpc, readAnswerRpc, rememberRpc, removeCommandRpc, setupRpc, summaryRpc, worktreesRpc } from "../shared/office";
 import { page } from "./page";
 import { isWindowBehind, watchWindow } from "./web";
 
@@ -40,10 +40,11 @@ function OfficeView({ theme, navigation, agentId = "" }: Pick<PluginScreenProps,
   const readSummary = useRpc(summaryRpc);
   const sendAnswer = useRpc(answerRpc);
   const sendAskCheck = useRpc(askCheckRpc);
+  const sendAskCodex = useRpc(askCodexRpc);
   const sendDismiss = useRpc(dismissRpc);
   const sendAskFix = useRpc(askFixRpc);
   const sendDecide = useRpc(decideRpc);
-  const sendAlerts = useRpc(setAlertsRpc);
+  const sendChoice = useRpc(chooseRpc);
   const sendRemember = useRpc(rememberRpc);
   const readSetup = useRpc(setupRpc);
   const readWorktrees = useRpc(worktreesRpc);
@@ -150,6 +151,13 @@ function OfficeView({ theme, navigation, agentId = "" }: Pick<PluginScreenProps,
     if (!found.canAskCheck) return reply(key, found.status === "idle" ? "refused" : "busy");
     deliver(key, () => sendAskCheck({ person }));
   };
+  const askCodex = (person: string) => {
+    const key = `codex:${person}`;
+    const found = data?.people.find((p) => p.id === person);
+    if (error || !found) return reply(key, data && !error ? "gone" : "failed");
+    if (!found.canAskCodex) return reply(key, found.status === "idle" ? "refused" : "busy");
+    deliver(key, () => sendAskCodex({ person }));
+  };
 
   const askFix = (url: string) => {
     const key = `fix:${url}`;
@@ -159,10 +167,12 @@ function OfficeView({ theme, navigation, agentId = "" }: Pick<PluginScreenProps,
     deliver(key, () => sendAskFix({ url }));
   };
 
-  const setAlerts = (isOn: boolean) => {
-    if (!data) return reply("alerts", "failed");
-    if (!data.alerts.canChange) return reply("alerts", "refused");
-    deliver("alerts", () => sendAlerts({ isOn }));
+  const choose = ({ name, isOn }: { name?: unknown; isOn?: unknown }) => {
+    if (typeof name !== "string" || typeof isOn !== "boolean") return;
+    const key = `choice:${name}`;
+    if (!data) return reply(key, "failed");
+    if (!data.choices.canChange || !Object.hasOwn(data.choices.on, name)) return reply(key, "refused");
+    deliver(key, () => sendChoice({ name, isOn }));
   };
 
   const sendWorktrees = (isFresh: boolean) => {
@@ -242,7 +252,8 @@ function OfficeView({ theme, navigation, agentId = "" }: Pick<PluginScreenProps,
           if ("decide" in message && typeof message.decide === "object" && message.decide !== null) decide(message.decide);
           if ("askCheck" in message && typeof message.askCheck === "string") askCheck(message.askCheck);
           if ("askFix" in message && typeof message.askFix === "string") askFix(message.askFix);
-          if ("alerts" in message && typeof message.alerts === "boolean") setAlerts(message.alerts);
+          if ("askCodex" in message && typeof message.askCodex === "string") askCodex(message.askCodex);
+          if ("choose" in message && typeof message.choose === "object" && message.choose !== null) choose(message.choose);
           if ("remember" in message && typeof message.remember === "object" && message.remember !== null) remember(message.remember);
           if ("dismiss" in message && typeof message.dismiss === "string") dismiss(message.dismiss);
         }}

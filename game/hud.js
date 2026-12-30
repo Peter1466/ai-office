@@ -1,9 +1,10 @@
 // The text around the 3D view: name tags, the side card, the team list and the header.
 import * as THREE from 'three'
 import { fit, screenHeight } from './screen.js'
-import { $, set, office, workers, LABEL, ago, canChat, openChat, watched, send, sendOnce, sent, SAID, statusOf, isTaken, sayAsk, placeLine, isShellBusy, labelOf, toolName, doubtLine, unreadLabel, maybeLine, orderChildren, findShown, sayCheckout, sayStopped, isHalted, lookOf } from './state.js'
+import { $, set, office, workers, LABEL, ago, canChat, openChat, watched, send, sendOnce, sent, statusOf, isTaken, sayAsk, placeLine, isShellBusy, labelOf, toolName, doubtLine, unreadLabel, maybeLine, orderChildren, findShown, hasModifier, sayCheckout, sayStopped, isHalted, lookOf } from './state.js'
 import { camera, renderer, frameAll, focusOn } from './view.js'
 import { openReader, closeReader } from './reader.js'
+import { flipChoice, sayChoice } from './choices.js'
 import { drawProgress, drawSteps, shortStep } from './progress.js'
 
 // The side card gets its own drawing at the sharpness of the display, not a stretched copy of the small one
@@ -93,6 +94,28 @@ function drawProof(p, data) {
   set(ask, sayAsk(status, 'Ask it to check'))
   ask.onclick = () => { if (sendOnce(key, { askCheck: p.id }, stamp)) detail() }
 }
+// The first click says where the changes go, and only the second one sends
+let codexAsked = ''
+function drawCodex(p) {
+  const line = $('#card .second'), [ask, back] = line.querySelectorAll('button'), key = 'codex:' + p.id, stamp = p.changedAt || 0, entry = sent.get(key)
+  // A click is spent once the office no longer offers it, so a new offer starts afresh
+  if (entry?.isSpent && p.canAskCodex) sent.delete(key); else if (entry && !p.canAskCodex) entry.isSpent = true
+  const status = statusOf(key, stamp)
+  line.hidden = !p.canAskCodex && !status
+  if (codexAsked === key && (line.hidden || isTaken(status))) codexAsked = ''
+  const isAsking = codexAsked === key
+  ask.disabled = office.isStale || isTaken(status); back.hidden = !isAsking; line.classList.toggle('asking', isAsking)
+  set(line.children[0], isAsking ? 'Codex reads the changes of this chat. This sends them to OpenAI.' : '')
+  set(ask, isAsking ? 'Send to OpenAI' : sayAsk(status, 'Ask Codex'))
+  ask.onclick = e => {
+    // The second click of a double click is not a yes
+    if (!isAsking) { if (e.detail < 2) codexAsked = key } else if (e.detail < 2 && sendOnce(key, { askCodex: p.id }, stamp)) codexAsked = ''
+    detail(); line.scrollIntoView({ block: 'nearest' })
+  }
+  // A held key repeats its click, and that is not a second yes
+  ask.onkeydown = e => { if (e.repeat || hasModifier(e)) e.preventDefault() }
+  back.onclick = () => { codexAsked = ''; detail(); ask.focus() }
+}
 // Written once for each reading, not on every frame
 export function postSign(w, p, d) { const sign = w.tag.children[1], trouble = signFor(p, d), text = trouble || workLine(p); w.tag.dataset.blocker = p.isUnreadable ? 'unread' : isHalted(p) ? 'stopped' : isMaybe(p) ? 'maybe' : p.blocker?.kind || (!text ? '' : !trouble ? 'work' : isShellBusy(p) ? 'shell' : 'check'); sign.hidden = !text; set(sign, text)
   const bar = w.tag.children[2]; if (shortStep(p)) drawSteps(bar, p); else bar.hidden = true
@@ -117,21 +140,14 @@ function signFor(p, d) {
 }
 const count = n => n < 1000 ? String(n) : n < 1e6 ? Math.round(n / 1000) + 'k' : (n / 1e6).toFixed(1) + 'M'
 const spent = p => p.cost || p.tokens && `${count(p.tokens.input + p.tokens.cached)} tokens in, ${count(p.tokens.output)} out`
-// Why the last click did not change the switch
-const ALERTS_SAID = { refused: 'Could not change the settings file', failed: SAID.failed, demo: SAID.demo }
 export function drawAlerts() {
-  const alerts = office.data.alerts, box = $('#alerts'); box.hidden = !alerts
-  if (!alerts) return set($('#why'), '')
-  // A click is spent once the reading shows another state
-  if (sent.has('alerts') && sent.get('alerts').stamp !== alerts.isOn) sent.delete('alerts')
-  box.setAttribute('aria-checked', alerts.isOn); box.disabled = office.isStale || !alerts.canChange
-  set($('#why'), alerts.canChange ? ALERTS_SAID[statusOf('alerts', alerts.isOn)] || '' : "Alerts can't be changed: check the settings file")
+  const { choices } = office.data, isOn = choices?.on.notify, box = $('#alerts'); box.hidden = isOn === undefined
+  if (box.hidden) return set($('#why'), '')
+  box.setAttribute('aria-checked', isOn); box.disabled = office.isStale || !choices.canChange
+  set($('#why'), choices.canChange ? sayChoice('notify') : "Alerts can't be changed: check the settings file")
 }
 // Not disabled while on its way, so the keyboard focus stays on it
-$('#alerts').onclick = () => {
-  const { isOn } = office.data.alerts; if (statusOf('alerts', isOn) === 'refused') sent.delete('alerts')
-  if (sendOnce('alerts', { alerts: !isOn }, isOn)) drawAlerts()
-}
+$('#alerts').onclick = () => { if (flipChoice('notify')) drawAlerts() }
 // Returns what the wall board shows above the pull requests
 export function writeHeader(d) {
   const n = s => s === 'waiting' && d.needs ? new Set(watched(d.needs).map(x => x.person)).size : d.people.filter(p => p.status === s && !isShellBusy(p) && !p.isUnreadable && !p.stopped).length
@@ -255,7 +271,7 @@ export function closeCard() {
 // Somebody who went home has a task, a last step, a place and maybe a review, and nothing that is happening now
 function drawAway(p, data) {
   $('#card .progress').hidden = true; set($('#card h2'), p.name); set($('#card em'), 'Went home'); set($('#card .role'), placeLine(p.place)); set($('#card .task'), p.task); set($('#card .doing'), p.last); set($('#card .facts'), `went home ${ago(data.now - p.at)} ago`)
-  for (const sel of ['.blocked', '.proof', '.context']) $('#card ' + sel).hidden = true
+  for (const sel of ['.blocked', '.proof', '.second', '.context']) $('#card ' + sel).hidden = true
   drawCheckout($('#card .branch'), p.checkout, p.place)
   drawReview(p, data.now); drawFiles({ id: p.id }); $('#card ol').replaceChildren()
 }
@@ -269,7 +285,7 @@ export function detail() {
   $('#card').classList.toggle('halted', !!p.stopped); $('#card').dataset.status = lookOf(p); set($('#card h2'), p.name); set($('#card em'), labelOf(p)); set($('#card .role'), [toolName(p), p.role, p.model.replace(/^claude-/, ''), placeLine(p.place)].filter(Boolean).join(' · ')); set($('#card .task'), p.task); drawCheckout($('#card .branch'), p.checkout, p.place)
   drawProgress($('#card .progress'), p); set($('#card .doing'), says(p)); set($('#card .facts'), [spent(p), p.busyMs && `${ago(p.busyMs)} working`, p.tool !== 'other' && `${p.tools} actions`, `here for ${ago(data.now - p.startedAt)}`, p.now && `this step ${ago(data.now - p.now.at)}`].filter(Boolean).join(' · '))
   const blocked = $('#card .blocked'); blocked.hidden = !p.blocker; if (p.blocker) set(blocked, /\d/.test(p.blocker.text) ? p.blocker.text : `${p.blocker.text} · ${since(data.now - p.blocker.since)}`)
-  drawProof(p, data); drawReview(p, data.now); drawFiles(p)
+  drawProof(p, data); drawReview(p, data.now); drawCodex(p); drawFiles(p)
   const chat = $('#card .context'); chat.hidden = !p.context; set(chat, chatLine(p.context))
   $('#card ol').replaceChildren(...p.log.slice().reverse().map(e => {
     const li = document.createElement('li'), s = document.createElement('span'), m = document.createElement('small')

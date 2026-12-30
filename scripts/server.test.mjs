@@ -21,8 +21,8 @@ process.env.CODEX_HOME = path.join(HOME, 'codex')
 process.env.AGENT_OFFICE_CACHE = path.join(HOME, 'cache', 'pulls.json')
 process.env.AGENT_OFFICE_SETTINGS = path.join(HOME, 'config', 'settings.json')
 const STANDING = '11111111-2222-3333-4444-555555555555'
-// PLAIN names no database hosts; BASE names them the way one RDS setup would
-const PLAIN = { show: ['demo'], nicknames: { demo: 'Demo' }, standingTeams: [STANDING], cannotMerge: ['acme/locked'] }
+// The switches a new user has on are off here, so each test turns on what it is about. PLAIN names no database hosts; BASE names them the way one RDS setup would
+const PLAIN = { show: ['demo'], nicknames: { demo: 'Demo' }, standingTeams: [STANDING], cannotMerge: ['acme/locked'], progress: false, replies: false, notify: false }
 const BASE = { ...PLAIN, databases: { production: ['rds.amazonaws.com'], staging: ['staging-'] } }
 // No test reaches the network: the version question is answered only by a fake
 globalThis.fetch = async () => { throw new Error('offline in tests') }
@@ -614,8 +614,8 @@ test('the workflow goes to new Claude chats only when it is turned on, and keeps
   const { addWorkflow } = await load('workflow.ts')
   const chat = { provider: 'claude', systemPrompt: 'Be brief.' }, own = path.join(path.dirname(process.env.AGENT_OFFICE_SETTINGS), 'WORKFLOW.md')
   try {
-    for (const off of [undefined, {}, { workflow: false }]) { configure(off); assert.equal(addWorkflow(chat), chat) }
-    configure({ workflow: true })
+    for (const off of [BASE, { ...BASE, workflow: false }]) { configure(off); assert.equal(addWorkflow(chat), chat) }
+    configure({ ...BASE, workflow: true })
     assert.match(addWorkflow(chat).systemPrompt, /^Be brief\.\n\n[^]*Make a worktree/)
     assert.equal(addWorkflow({ provider: 'codex' }).systemPrompt, undefined)
     write(own, 'My own steps.')
@@ -628,22 +628,21 @@ test('new Claude and Codex chats are asked to explain short and visual only when
   try {
     for (const provider of ['claude', 'codex']) {
       const chat = { provider, systemPrompt: 'Be brief.' }
-      for (const off of [undefined, {}, { explain: false }, { explain: 'yes' }]) { configure(off); assert.equal(addWorkflow(chat), chat) }
-      configure({ explain: true }); assert.equal(addWorkflow(chat).systemPrompt, 'Be brief.\n\n' + EXPLAIN)
+      for (const off of [BASE, { ...BASE, explain: false }, { ...BASE, explain: 'yes' }]) { configure(off); assert.equal(addWorkflow(chat), chat) }
+      configure({ ...BASE, explain: true }); assert.equal(addWorkflow(chat).systemPrompt, 'Be brief.\n\n' + EXPLAIN)
     }
     configure({ explain: true }); const other = { provider: 'opencode' }; assert.equal(addWorkflow(other), other)
-    configure({ explain: true, workflow: true }); assert.ok(addWorkflow({ provider: 'claude' }).systemPrompt.endsWith('\n\n' + EXPLAIN))
+    configure({ ...BASE, explain: true, workflow: true }); assert.ok(addWorkflow({ provider: 'claude' }).systemPrompt.endsWith('\n\n' + EXPLAIN))
     assert.equal(addWorkflow({ provider: 'codex' }).systemPrompt, EXPLAIN, 'the team workflow stays with Claude')
   } finally { configure(BASE) }
 })
-test('new chats are asked to announce their steps only when that is turned on', async () => {
+test('new chats are asked to announce their steps unless that is turned off', async () => {
   const { addWorkflow, EXPLAIN, PROGRESS } = await load('workflow.ts')
   try {
-    configure({ progress: true })
-    for (const provider of ['claude', 'codex']) assert.equal(addWorkflow({ provider }).systemPrompt, PROGRESS)
+    for (const on of [undefined, {}, { progress: true }]) { configure(on); for (const provider of ['claude', 'codex']) assert.equal(addWorkflow({ provider }).systemPrompt, PROGRESS) }
     const other = { provider: 'opencode' }; assert.equal(addWorkflow(other), other)
     configure({ progress: true, explain: true }); assert.equal(addWorkflow({ provider: 'codex' }).systemPrompt, EXPLAIN + '\n\n' + PROGRESS)
-    configure({ progress: 'yes' }); assert.equal(addWorkflow({ provider: 'claude' }).systemPrompt, undefined)
+    for (const off of [{ progress: false }, { progress: 'yes' }, '{nope']) { configure(off); assert.equal(addWorkflow({ provider: 'claude' }).systemPrompt, undefined) }
   } finally { configure(BASE) }
 })
 const stepsOf = s => officeRpc.output.parse(officeState(s.id)).people.find(p => p.id === s.id).steps
@@ -694,8 +693,8 @@ test('the Codex text is added only with both settings on, only for Claude, and a
   const own = path.join(path.dirname(process.env.AGENT_OFFICE_SETTINGS), 'WORKFLOW.md'), before = `Be brief.\n\n${readText('WORKFLOW.md')}`
   const promptWith = settings => { configure(settings); return addWorkflow(CLAUDE_CHAT).systemPrompt }
   try {
-    for (const off of [{ workflow: true }, { workflow: true, codexReview: false }, { workflow: true, codexReview: 'yes' }]) assert.equal(promptWith(off), before)
-    configure({ codexReview: true })
+    for (const off of [{ workflow: true }, { workflow: true, codexReview: false }, { workflow: true, codexReview: 'yes' }]) assert.equal(promptWith({ ...BASE, ...off }), before)
+    configure({ ...BASE, codexReview: true })
     assert.equal(addWorkflow(CLAUDE_CHAT), CLAUDE_CHAT)
     const on = promptWith(reviewing)
     assert.ok(on.startsWith(`${before}\n\n# Codex reviews before you report\n`))
@@ -1188,6 +1187,57 @@ test('a check can be asked for once per edit, only of an idle lead with a live a
   assert.equal((await askCheck({ person: s.id }, paseo)).status, 'refused')
 })
 
+const { askCodex } = await load('answer.ts')
+test('Codex can be asked about changed code once, only of an idle Claude lead in Paseo', async t => {
+  const work = async (rows, status = 'idle', isOutside) => {
+    const s = makeSession([asked('Start'), ...rows], { status })
+    if (!isOutside) inPaseo(s)
+    await until(s, r => r.people[0]?.tokens)
+    return { ...s, lead: () => officeState(s.id).people[0] }
+  }
+  assert.equal((await work([said('Nothing changed.')])).lead().canAskCodex, false, 'nothing to read')
+  assert.equal((await work(EDIT(), 'busy')).lead().canAskCodex, false)
+  assert.equal((await work(EDIT(), 'idle', true)).lead().canAskCodex, false)
+  const s = await work(EDIT())
+  assert.equal(s.lead().canAskCodex, true)
+  const busy = fakePaseo({ status: 'running' }); assert.equal((await askCodex({ person: s.id }, busy.paseo)).status, 'busy'); assert.equal(busy.sent.length, 0)
+  const { paseo, sent } = fakePaseo()
+  const twice = await Promise.all([askCodex({ person: s.id }, paseo), askCodex({ person: s.id }, paseo)])
+  assert.deepEqual(twice.map(r => r.status).sort(), ['refused', 'sent'])
+  assert.equal(sent.length, 1)
+  const file = /"([^"]+ask-codex\.md)"/.exec(sent[0].text)[1]
+  assert.deepEqual([sent[0].id, sent[0].options], ['agent-' + s.id, { activeTurnBehavior: 'queue' }])
+  assert.match(sent[0].text, /^Ask Codex for a second opinion .* Don't change any code/)
+  assert.ok(hasMode(file, 0o600))
+  assert.equal(s.lead().canAskCodex, false)
+  // One that ended without an answer can be asked for again, and an approval of what is there ends it
+  const folder = path.join(path.dirname(file), 'reviews', s.id, 'ask'), later = new Date(Date.now() + 5000)
+  t.after(() => fs.rmSync(path.dirname(folder), { recursive: true, force: true }))
+  write(path.join(folder, 'skipped.txt'), 'no-tokens\n'); fs.utimesSync(path.join(folder, 'skipped.txt'), later, later)
+  assert.equal(s.lead().canAskCodex, true)
+  fs.rmSync(path.join(folder, 'skipped.txt'))
+  write(path.join(folder, '1.brief.md'), 'x'); fs.utimesSync(path.join(folder, '1.brief.md'), later, later); assert.equal(s.lead().canAskCodex, false, 'under way')
+  write(path.join(folder, '1.answer.md'), 'APPROVED\n'); fs.utimesSync(path.join(folder, '1.answer.md'), later, later)
+  assert.deepEqual([s.lead().review.state, s.lead().canAskCodex], ['approved', false])
+  // A chat that answered without a review, for example because of the project's rules, can be asked again
+  const other = await work(EDIT()); await askCodex({ person: other.id }, fakePaseo().paseo); assert.equal(other.lead().canAskCodex, false)
+  const said2 = said('The rules of this project say no.'); said2.timestamp = later.toISOString(); other.add(said2)
+  await until(other, r => r.people[0]?.canAskCodex); assert.equal(other.lead().canAskCodex, true)
+})
+test('the steps of Ask Codex run read only with every switch off, and end in a question', needsShell, async () => {
+  const { fillAsk } = await load('workflow.ts'), text = fillAsk()
+  assert.deepEqual([...text.matchAll(/^#+ .*$/gm)].map(m => m[0]), ['# Ask Codex: a second opinion on the changes of this chat', '## 1. Can it run?', '## 2. Write the brief', '## 3. Run it', '## 4. Say what it found', '## When it does not run'])
+  assert.doesNotMatch(text, /\{\{|codexReview|undefined/)
+  const [check, run] = [...text.matchAll(/```sh\n([\s\S]*?)\n```/g)].map(m => m[1])
+  const env = { CLAUDE_CODE_SESSION_ID: 'ask-steps' }, fake = makeFakeCodex(), fill = script => script.replaceAll('TASK', 'task-a').replace('WORKTREE', fake.work)
+  const folder = fake.sh(fill(check), env).stdout.split('\n')[0]
+  assert.equal(fake.sh(fill(check), env).stdout, `${folder}\nno-git\n`)
+  write(path.join(folder, '1.brief.md'), 'x')
+  const ran = fake.sh(fill(run), env); assert.equal(ran.status, 0, ran.stderr)
+  assertReadOnly(fake.listAsked())
+  assert.equal(fs.readFileSync(path.join(folder, '1.answer.md'), 'utf8'), 'APPROVED\n')
+})
+
 test('a notification is sent once, only for what appears later and Paseo does not announce', async () => {
   const sent = [], notifications = { send: async input => (sent.push(input), { status: 'sent' }) }
   const before = questioning([QUESTION], { isOutside: true })
@@ -1505,12 +1555,13 @@ test('secrets in quotes, in URLs and in Go database names stay hidden', async ()
   }
 })
 
-test('a broken field keeps the others, and never turns the update check back on', async () => {
+test('a broken field keeps the others and turns no switch back on, nor holds one off', async () => {
   const { settings } = await load('settings.ts')
-  for (const broken of ['{nope', '[]', '{"checkUpdates":false,"show":"demo"}', '{"nicknames":1}']) {
+  for (const broken of ['{nope', '[]', '{"checkUpdates":false,"show":"demo"}', '{"checkUpdates":"no"}']) {
     configure(broken)
     assert.equal(settings().checkUpdates, false, broken)
   }
+  configure({ show: 'demo', checkUpdates: true }); assert.equal(settings().checkUpdates, true)
   configure({ show: 'demo', cannotMerge: ['a/b'] })
   assert.deepEqual([settings().show, settings().cannotMerge], [[], ['a/b']])
   configure(BASE)
@@ -2706,7 +2757,10 @@ test('a Codex chat is not offered the fix of its pull request', needsShell, () =
   assert.deepEqual(state.prs.filter(pr => pr.url === url).map(pr => [pr.checks, pr.fix]), [['fail', null]])
 }))
 
-const { setAlerts } = await load('notify.ts')
+const { choose } = await load('notify.ts')
+const { CHOICES, settings: readSettings } = await load('settings.ts')
+const setNotify = isOn => choose({ name: 'notify', isOn }, SILENT)
+const alertsNow = () => { const { canChange, on } = officeState('all').choices; return { isOn: on.notify, canChange } }
 const SILENT = { send: async () => ({ status: 'sent' }) }
 const settingsFile = process.env.AGENT_OFFICE_SETTINGS
 const onDisk = () => fs.readFileSync(settingsFile, 'utf8')
@@ -2723,34 +2777,58 @@ function restoreSettings() {
 test('the alerts switch changes only notify, keeps the rest, and works at once', t => {
   t.after(restoreSettings)
   const started = t.mock.method(globalThis, 'setInterval'), cleared = t.mock.method(globalThis, 'clearInterval')
-  const real = path.join(HOME, 'elsewhere', 'mine.json'), kept = { show: ['demo'], unknown: { deep: [1] }, checkUpdates: 'typo' }
+  const real = path.join(HOME, 'elsewhere', 'mine.json'), kept = { show: ['demo'], unknown: { deep: [1] }, checkUpdates: 'typo', notify: false }
   write(real, JSON.stringify(kept, null, '\t') + '\n')
   fs.chmodSync(real, 0o640)
   fs.rmSync(settingsFile, { force: true })
   fs.symlinkSync(real, settingsFile)
   stopNotify()
-  assert.deepEqual(officeState('all').alerts, { isOn: false, canChange: true })
-  assert.deepEqual(setAlerts({ isOn: true }, SILENT), { status: 'sent', isOn: true })
+  assert.deepEqual(alertsNow(), { isOn: false, canChange: true })
+  assert.deepEqual(setNotify(true), { status: 'sent' })
   assert.equal(started.mock.callCount(), 1)
   assert.equal(onDisk(), JSON.stringify({ ...kept, notify: true }, null, '\t') + '\n')
   assert.ok(fs.lstatSync(settingsFile).isSymbolicLink())
   assert.ok(hasMode(real, 0o640))
-  assert.deepEqual(officeState('all').alerts, { isOn: true, canChange: true })
+  assert.deepEqual(alertsNow(), { isOn: true, canChange: true })
   const before = cleared.mock.callCount()
-  assert.deepEqual(setAlerts({ isOn: false }, SILENT), { status: 'sent', isOn: false })
+  assert.deepEqual(setNotify(false), { status: 'sent' })
   assert.ok(cleared.mock.callCount() > before)
   assert.deepEqual(leftovers(path.dirname(real)), [])
+})
+
+test('a new user has progress, replies and alerts on, and a file that cannot be understood turns nothing on', t => {
+  t.after(restoreSettings)
+  const on = () => CHOICES.filter(name => readSettings()[name])
+  for (const plain of [undefined, {}]) { configure(plain); assert.deepEqual(on(), ['progress', 'replies', 'notify', 'checkUpdates']) }
+  // It may have said no to any of them
+  for (const broken of ['{nope', '[]', '']) { configure(broken); assert.deepEqual(on(), [], broken) }
+  configure({ replies: 'false', progress: 0 }); assert.deepEqual(on(), ['notify', 'checkUpdates'])
+  // Neither did a link to a file that is away for now
+  fs.rmSync(settingsFile); fs.symlinkSync(path.join(HOME, 'away.json'), settingsFile); assert.deepEqual(on(), []); fs.rmSync(settingsFile)
+  configure(Object.fromEntries(CHOICES.map(name => [name, false]))); assert.deepEqual(on(), [])
+})
+test('every switch changes its own name and no other can be written', t => {
+  t.after(restoreSettings)
+  for (const name of CHOICES) for (const isOn of [true, false]) {
+    configure({ show: ['a'] })
+    assert.deepEqual(choose({ name, isOn }, SILENT), { status: 'sent' })
+    assert.deepEqual(JSON.parse(onDisk()), { show: ['a'], [name]: isOn })
+    assert.equal(officeRpc.output.parse(officeState('all')).choices.on[name], isOn)
+  }
+  configure({ show: ['a'] })
+  for (const name of ['show', 'codexModel', '__proto__', 'constructor', '']) assert.equal(choose({ name, isOn: true }, SILENT).status, 'refused', name)
+  assert.deepEqual(JSON.parse(onDisk()), { show: ['a'] })
 })
 
 test('a settings file of one line stays one, and a missing one is made', t => {
   t.after(restoreSettings)
   configure('{"notify":false,"show":["a","b"]}')
-  setAlerts({ isOn: true }, SILENT)
+  setNotify(true)
   assert.equal(onDisk(), '{"notify":true,"show":["a","b"]}')
   fs.rmSync(settingsFile)
-  assert.deepEqual(officeState('all').alerts, { isOn: false, canChange: true })
-  assert.equal(setAlerts({ isOn: true }, SILENT).status, 'sent')
-  assert.deepEqual(JSON.parse(onDisk()), { notify: true })
+  assert.deepEqual(alertsNow(), { isOn: true, canChange: true })
+  assert.equal(setNotify(false).status, 'sent')
+  assert.deepEqual(JSON.parse(onDisk()), { notify: false })
   assert.ok(hasMode(settingsFile, 0o600))
 })
 
@@ -2758,24 +2836,24 @@ test('a settings file that cannot be written safely is left as it is', t => {
   t.after(restoreSettings)
   for (const broken of ['{nope', '[]', 'null', '"x"']) {
     configure(broken)
-    assert.equal(officeState('all').alerts.canChange, false, broken)
-    assert.equal(setAlerts({ isOn: true }, SILENT).status, 'refused', broken)
+    assert.equal(alertsNow().canChange, false, broken)
+    assert.equal(setNotify(true).status, 'refused', broken)
     assert.equal(onDisk(), broken)
   }
   configure('{}')
   fs.chmodSync(settingsFile, 0o400)
-  assert.equal(setAlerts({ isOn: true }, SILENT).status, 'refused')
+  assert.equal(setNotify(true).status, 'refused')
   assert.equal(onDisk(), '{}')
   fs.chmodSync(settingsFile, 0o600)
   fs.chmodSync(path.dirname(settingsFile), 0o500)
   // A folder cannot be made read-only this way on Windows
   if (process.platform !== 'win32') try {
-    assert.equal(officeState('all').alerts.canChange, false)
-    assert.equal(setAlerts({ isOn: true }, SILENT).status, 'refused')
+    assert.equal(alertsNow().canChange, false)
+    assert.equal(setNotify(true).status, 'refused')
   } finally { fs.chmodSync(path.dirname(settingsFile), 0o700) }
   fs.rmSync(settingsFile, { force: true })
   fs.symlinkSync(path.join(HOME, 'nowhere.json'), settingsFile)
-  assert.equal(setAlerts({ isOn: true }, SILENT).status, 'refused')
+  assert.equal(setNotify(true).status, 'refused')
   assert.ok(fs.lstatSync(settingsFile).isSymbolicLink())
 })
 
@@ -2787,7 +2865,7 @@ test('a settings file changed while being written keeps the other change', t => 
     write(file, ...rest)
     if (file.endsWith('.tmp')) write(settingsFile, '{"show":["theirs"]}')
   })
-  assert.deepEqual(setAlerts({ isOn: true }, SILENT), { status: 'failed', isOn: false })
+  assert.deepEqual(setNotify(true), { status: 'failed' })
   assert.equal(onDisk(), '{"show":["theirs"]}')
   assert.deepEqual(leftovers(path.dirname(settingsFile)), [])
 })

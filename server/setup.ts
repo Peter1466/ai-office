@@ -16,9 +16,9 @@ const LIMIT = 5000
 const HUNG = new Error('no answer in time')
 const SETTINGS = {
   none: ['There is no settings file, which is fine.', ''], ok: ['The settings file is read.', ''],
-  invalid: ['Your settings file is not valid JSON, so it is ignored.', 'Fix the JSON in the settings file.'],
-  unreadable: ['Your settings file cannot be read, so it is ignored.', 'Check the permissions of the settings file.'],
-  partial: ['Part of your settings file is not understood, so the default is used for it.', 'Compare the settings file with the README.'],
+  invalid: ['Your settings file is not valid JSON, so it is not used and every switch is off.', 'Fix the JSON in the settings file.'],
+  unreadable: ['Your settings file cannot be read, so every switch is off.', 'Check the permissions of the settings file.'],
+  partial: ['Part of your settings file is not understood, so it is not used. A switch in that part is off.', 'Compare the settings file with the README.'],
 }
 
 const makeRow = (id, title, state, found, fix = '') => ({ id, title, state, found, fix })

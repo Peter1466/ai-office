@@ -112,8 +112,8 @@ export const officeRpc = defineRpc({
       isChatClosed: z.boolean().default(false),
     })),
     isHidden: z.boolean().default(false),
-    // Alerts outside the office; canChange is false when the settings file cannot be written safely
-    alerts: z.object({ isOn: z.boolean(), canChange: z.boolean() }).default({ isOn: false, canChange: false }),
+    // The switches of the settings file by name; canChange is false when the file cannot be written safely
+    choices: z.object({ canChange: z.boolean(), on: z.record(z.string(), z.boolean()) }).default({ canChange: false, on: {} }),
     sessions: z.array(z.object({ id: z.string(), name: z.string(), project: z.string() })),
     people: z.array(z.object({
       id: z.string(), lead: z.boolean(), name: z.string(), role: z.string(), task: z.string(),
@@ -127,7 +127,7 @@ export const officeRpc = defineRpc({
       answer: longAnswer,
       tokens: z.object({ input: z.number(), cached: z.number(), output: z.number() }).optional(),
       cost: z.string().optional(), busyMs: z.number().optional(),
-      proof: proof.nullable().default(null), canAskCheck: z.boolean().default(false), context: context.nullable().default(null),
+      proof: proof.nullable().default(null), canAskCheck: z.boolean().default(false), canAskCodex: z.boolean().default(false), changedAt: z.number().default(0), context: context.nullable().default(null),
       review: review.nullable().default(null), checkout: checkout.nullable().default(null), steps: steps.nullable().default(null),
       files: z.array(file).default([]), fileCount: z.number().default(0),
       // The turn is over, but a command it started in the background still runs
@@ -163,6 +163,13 @@ export const askCheckRpc = defineRpc({
   output: z.object({ status: z.enum(["sent", "gone", "refused", "busy", "failed", "unsure"]) }),
 });
 
+// Asks a Claude chat, on the user's second click, to let Codex read its changes and say what it found
+export const askCodexRpc = defineRpc({
+  name: "office.ask_codex",
+  input: z.object({ person: z.string() }),
+  output: z.object({ status: z.enum(["sent", "gone", "refused", "busy", "failed", "unsure"]) }),
+});
+
 // Clears a reply or an old background job from the list, on the user's click; never something that holds a chat
 export const dismissRpc = defineRpc({
   name: "office.dismiss",
@@ -185,10 +192,11 @@ export const askFixRpc = defineRpc({
   output: z.object({ status: z.enum(["sent", "gone", "refused", "busy", "failed", "unsure"]) }),
 });
 
-export const setAlertsRpc = defineRpc({
-  name: "office.set_alerts",
-  input: z.object({ isOn: z.boolean() }),
-  output: z.object({ status: z.enum(["sent", "refused", "failed"]), isOn: z.boolean() }),
+// Turns one switch of the settings file on or off, on the user's click; the server knows which names count
+export const chooseRpc = defineRpc({
+  name: "office.choose",
+  input: z.object({ name: z.string().max(40), isOn: z.boolean() }),
+  output: z.object({ status: z.enum(["sent", "refused", "failed"]) }),
 });
 
 // The last finished answer of a chat, laid out for reading; asked for on a click, never part of the regular reading
