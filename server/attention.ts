@@ -85,7 +85,7 @@ export function needsOf({ session, record, name, people, now, requests = [], rea
   const lead = people[0]
   if (lead && !needs.some(n => n.person === lead.id)) {
     const q = lead.t.question(isTurnOver(lead, session))
-    if (q) { const { question, context } = findQuestion(q.text); add(lead, 'reply', q.at, q.at, plainWords(question), plainWords(context), [], settings().replies && lead.status === 'idle' ? 'text' : 'none') }
+    if (q) { const { question, context } = findQuestion(q.text) || { question: q.text, context: '' }; add(lead, 'reply', q.at, q.at, plainWords(question), plainWords(context), [], settings().replies && lead.status === 'idle' ? 'text' : 'none') }
   }
   // The end of a teammate wakes the lead, who may go on
   const why = lead && stopOf(lead)

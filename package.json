@@ -10,6 +10,7 @@
     "docs/needs-you.png",
     "docs/card.png",
     "docs/pull-requests.png",
+    "docs/office.webp",
     "index.client.tsx",
     "index.server.ts",
     "client/",

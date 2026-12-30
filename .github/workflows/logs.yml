@@ -1,0 +1,89 @@
+name: Logs
+
+# Reads the logs of the newest Claude Code and Codex with the office's own code. Not part of a pull request or a release
+on:
+  schedule:
+    - cron: '23 6 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: logs
+  cancel-in-progress: false
+
+jobs:
+  # Runs packages nobody here has read, so it gets no secret and no token beyond reading. While they run there is no network,
+  # and no way to more rights
+  read:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Install the newest versions
+        run: |
+          npm install --prefix "$RUNNER_TEMP/tools" --ignore-scripts --no-audit --no-fund @anthropic-ai/claude-code@latest @openai/codex@latest
+          command -v lsof || { sudo apt-get update && sudo apt-get install -y lsof; }
+      - name: Play the task and read the logs
+        timeout-minutes: 14
+        # Its own network with nothing but localhost in it, and a clean environment
+        run: |
+          touch "$RUNNER_TEMP/result.json"
+          sudo unshare --net -- bash -c 'ip link set lo up && exec setpriv --reuid="$1" --regid="$2" --clear-groups --no-new-privs env -i HOME="$3" PATH="$4" TMPDIR="$3" GITHUB_STEP_SUMMARY="$5" node --no-warnings scripts/logs/run.mjs "$3/tools" --out "$3/result.json"' \
+            _ "$(id -u)" "$(id -g)" "$RUNNER_TEMP" "$PATH" "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: result
+          path: ${{ runner.temp }}/result.json
+          retention-days: 7
+
+  # Holds the token that writes issues, and runs nothing but this repository's own script
+  tell:
+    needs: [read]
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        # Without a result the days since the last one still count
+        continue-on-error: true
+        with:
+          name: result
+          path: ${{ runner.temp }}/result
+      - name: Open, update or close the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUNS_URL: ${{ github.server_url }}/${{ github.repository }}/actions/workflows/logs.yml
+        run: |
+          mkdir -p "$RUNNER_TEMP/memory"
+          # What the last run knew: the last good versions, and since when there is no result
+          last=$(gh api "repos/$GH_REPO/actions/artifacts?name=log-memory&per_page=100" --jq '[.artifacts[] | select(.expired == false and .workflow_run.head_branch == "main" and .workflow_run.head_repository_id == .workflow_run.repository_id)] | max_by(.created_at) | .workflow_run.id // empty')
+          if [ -n "$last" ]; then gh run download "$last" --name log-memory --dir "$RUNNER_TEMP/memory"; fi
+          node scripts/logs/report.mjs "$RUNNER_TEMP/result/result.json" "$RUNNER_TEMP/memory/memory.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: log-memory
+          path: ${{ runner.temp }}/memory/memory.json
+          retention-days: 90
