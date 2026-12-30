@@ -4,6 +4,15 @@ To update: `paseo plugin update ai-office`
 
 **From 0.1.0:** run `paseo plugin update agent-office`. Your copy keeps the id `agent-office`, shows the new name, and keeps your settings. Only if you want the new id too: `paseo plugin remove agent-office`, then `paseo plugin install git:Peter1466/ai-office`.
 
+## 1.8.0
+
+- **What a whole chat used:** the card and the list show the tokens of a chat with all its helpers, also those who left, and the helpers' share. Claude Code and Codex.
+- **Costly to reopen:** a big Claude Code chat that has rested past its cache time says how much your next message will read again. No alerts.
+- **Continue:** a Claude chat in Paseo that stopped on an error or a usage limit has a button that tells it to go on, once for each stop. With two or more, **Continue all** names them and takes a second click. Before a usage limit resets, it shows the reset time instead, when the log says it. A chat Paseo closed after such a stop stays listed for a week.
+- **Was it checked, and why not:** when the office can't tell, it now says why, for example that a pipe hid the result or that the agent only looked at CI. The list shows it too. It recognizes more ways to run checks, and a check that only started in the background no longer counts as passed. **Ask it to check** now asks for each check on its own, so its result shows.
+
+After this update the office reads your logs once more, which can take a few seconds.
+
 ## 1.7.0
 
 - **Where you left off:** open somebody's card after a break and see what you asked last and what came of it. It takes the place of the empty screen of somebody at rest, comes from the chat's log and uses no tokens. Claude Code and Codex.

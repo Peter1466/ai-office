@@ -1,11 +1,13 @@
 // The text around the 3D view: name tags, the side card, the team list and the header.
 import * as THREE from 'three'
 import { fit, screenHeight } from './screen.js'
-import { $, set, office, workers, LABEL, ago, canChat, openChat, watched, send, sendOnce, sent, statusOf, isTaken, sayAsk, placeLine, isShellBusy, labelOf, toolName, doubtLine, unreadLabel, maybeLine, orderChildren, findShown, hasModifier, stripControls, sayCheckout, sayStopped, isHalted, lookOf } from './state.js'
+import { $, set, office, workers, LABEL, ago, canChat, openChat, watched, send, sendOnce, sent, statusOf, isTaken, sayAsk, placeLine, isShellBusy, labelOf, toolName, doubtLine, unreadLabel, maybeLine, orderChildren, findShown, hasModifier, stripControls, sayCheckout, sayStopped, isHalted, lookOf, count } from './state.js'
 import { camera, renderer, frameAll, focusOn } from './view.js'
 import { openReader, closeReader } from './reader.js'
 import { flipChoice, sayChoice } from './choices.js'
 import { drawProgress, drawSteps, shortStep } from './progress.js'
+import { sayHeld, sayCold } from './spend.js'
+import { drawCardResume } from './resume.js'
 
 // The side card gets its own drawing at the sharpness of the display, not a stretched copy of the small one
 export const cardScreen = { ctx: $('#screen').getContext('2d'), w: 640, h: 384, t: {} }
@@ -39,11 +41,26 @@ const JOBS = { 'qa-tester': 'QA', 'Team lead': 'lead' }
 const jobOf = role => JOBS[role] || role.replace(/^.*:/, '').replace(/-/g, ' ')
 const since = ms => { const m = Math.max(1, Math.round(ms / 60000)); return m < 60 ? m + 'm' : Math.floor(m / 60) + 'h' }
 const sayAge = (at, now) => now - at < 60000 ? 'just now' : `${since(now - at)} ago`
+const WHY = {
+  pipe: what => `Ran ${what}, but a pipe hid the result`,
+  loop: what => `Ran ${what}, but a loop or condition hid the result`,
+  after: what => `Ran ${what}, but a later command hid the result`,
+  script: what => `Ran ${what} among other commands, so its result isn't clear`,
+  mixed: what => `Ran ${what} with other commands. One failed, can't tell which`,
+  tried: what => `Ran ${what}, but the same command also changed files`,
+  empty: what => `Ran ${what}, but it may have run no tests`,
+  folder: what => `Ran ${what}, but can't tell in which folder`,
+  background: what => `Started ${what} in the background, no result yet`,
+  stopped: what => `${what} stopped before it gave a result`,
+  write: what => `Ran ${what}, but files may have changed since`,
+}
 // Whether a check ran after the last edit, in words that only say what the log shows
-function proofLine(p, now) {
+export function proofLine(p, now) {
   const proof = p.proof; if (!proof) return ''
   if (proof.state === 'passed') return 'Checked ' + sayAge(proof.checkedAt, now)
-  return { failed: 'Check failed', stale: 'Edited since the last check', none: 'No check seen', unknown: "Can't tell if this was checked" }[proof.state]
+  if (proof.state === 'unknown') return proof.what && WHY[proof.reason]?.(proof.what) || "Can't tell if this was checked"
+  if (proof.state === 'none' && proof.reason === 'ci') return 'No check seen, only looked at CI'
+  return { failed: 'Check failed', stale: 'Edited since the last check', none: 'No check seen' }[proof.state]
 }
 const SKIPPED = { off: 'it is turned off', 'no-git': 'not a git repository', 'not-installed': 'Codex is not installed', 'not-signed-in': 'Codex is not signed in', 'no-tokens': 'no tokens left', 'model-refused': 'the model was refused', 'too-long': 'it took too long', failed: 'it failed' }
 // What Codex's last review said; no answer is never called running
@@ -63,10 +80,8 @@ function drawReview(p, now) {
 }
 // A failed check is only worth a sign once the agent has stopped
 const hasStoppedOnFailure = p => p.proof?.state === 'failed' && p.status !== 'working' && p.status !== 'thinking'
-function chatLine(c) {
-  if (!c) return ''
-  const times = c.compactions === 1 ? 'once' : `${c.compactions} times`
-  return `${count(c.used)} tokens in this chat${c.compactions ? `, compacted ${times}` : ''}`
+function drawSpend(p, now) {
+  for (const [sel, text] of [['.context', sayHeld(p)], ['.cold', sayCold(p.cold, now)]]) { const line = $('#card ' + sel); line.hidden = !text; set(line, text) }
 }
 const short = path => path.split('/').slice(-3).join('/')
 function fileRow(f) {
@@ -154,7 +169,6 @@ function signFor(p, d) {
   const on = (b.on || []).map(id => d.people.find(q => q.id === id)).filter(Boolean)
   return on.length ? `Waiting for ${jobOf(on[0].role)}${on.length > 1 ? ' +' + (on.length - 1) : ''}` : 'Waiting'
 }
-const count = n => n < 1000 ? String(n) : n < 1e6 ? Math.round(n / 1000) + 'k' : (n / 1e6).toFixed(1) + 'M'
 const spent = p => p.cost || p.tokens && `${count(p.tokens.input + p.tokens.cached)} tokens in, ${count(p.tokens.output)} out`
 export function drawAlerts() {
   const { choices } = office.data, isOn = choices?.on.notify, box = $('#alerts'); box.hidden = isOn === undefined
@@ -201,7 +215,7 @@ function drawTeam(d) {
     const team = p.session || ''; if (!teams.has(team)) teams.set(team, []); teams.get(team).push([p, li])
     const [name, role, where, task, step, proof] = li.children
     li.disabled = false; li.dataset.status = lookOf(p); set(name, p.name); set(role, [toolName(p), p.role, labelOf(p)].filter(Boolean).join(' · ')); drawCheckout(where, p.checkout); set(task, p.task); set(step, says(p))
-    proof.dataset.state = p.proof?.state || ''; set(proof, proofLine(p, d.now)); proof.hidden = !p.proof || p.proof.state === 'unknown'
+    proof.dataset.state = p.proof?.state || ''; set(proof, proofLine(p, d.now)); proof.hidden = !p.proof
   }
   for (const h of d.home || []) {
     // With something to read, the card offers that and the chat
@@ -287,8 +301,8 @@ export function closeCard() {
 // Somebody who went home has a task, a last step, a place and maybe a review, and nothing that is happening now
 function drawAway(p, data) {
   $('#card .progress').hidden = true; set($('#card h2'), p.name); set($('#card em'), 'Went home'); set($('#card .role'), placeLine(p.place)); set($('#card .task'), p.task); set($('#card .doing'), p.last); set($('#card .facts'), `went home ${ago(data.now - p.at)} ago`)
-  for (const sel of ['.blocked', '.proof', '.second', '.context']) $('#card ' + sel).hidden = true
-  drawCheckout($('#card .branch'), p.checkout, p.place)
+  for (const sel of ['.blocked', '.proof', '.second', '.resume']) $('#card ' + sel).hidden = true
+  drawCheckout($('#card .branch'), p.checkout, p.place); drawSpend(p, data.now)
   drawRecall(p, data.now); drawReview(p, data.now); drawFiles({ id: p.id }); $('#card ol').replaceChildren()
 }
 export function detail() {
@@ -300,10 +314,10 @@ export function detail() {
   // The monitor would say the work is finished
   $('#card').classList.toggle('halted', !!p.stopped); $('#card').dataset.status = lookOf(p); set($('#card h2'), p.name); set($('#card em'), labelOf(p)); set($('#card .role'), [toolName(p), p.role, p.model.replace(/^claude-/, ''), placeLine(p.place)].filter(Boolean).join(' · ')); set($('#card .task'), p.task); drawCheckout($('#card .branch'), p.checkout, p.place)
   const isOver = drawRecall(p, data.now), saying = says(p)
-  drawProgress($('#card .progress'), p); set($('#card .doing'), isOver && saying === RESTING ? '' : saying); set($('#card .facts'), [spent(p), p.busyMs && `${ago(p.busyMs)} working`, p.tool !== 'other' && `${p.tools} actions`, `here for ${ago(data.now - p.startedAt)}`, p.now && `this step ${ago(data.now - p.now.at)}`].filter(Boolean).join(' · '))
+  drawProgress($('#card .progress'), p); set($('#card .doing'), isOver && saying === RESTING ? '' : saying); set($('#card .facts'), [p.lead ? p.cost : spent(p), p.busyMs && `${ago(p.busyMs)} working`, p.tool !== 'other' && `${p.tools} actions`, `here for ${ago(data.now - p.startedAt)}`, p.now && `this step ${ago(data.now - p.now.at)}`].filter(Boolean).join(' · '))
   const blocked = $('#card .blocked'); blocked.hidden = !p.blocker; if (p.blocker) set(blocked, /\d/.test(p.blocker.text) ? p.blocker.text : `${p.blocker.text} · ${since(data.now - p.blocker.since)}`)
-  drawProof(p, data); drawReview(p, data.now); drawCodex(p); drawFiles(p)
-  const chat = $('#card .context'); chat.hidden = !p.context; set(chat, chatLine(p.context))
+  drawProof(p, data); drawReview(p, data.now); drawCodex(p); drawCardResume(p.id, detail); drawFiles(p)
+  drawSpend(p, data.now)
   $('#card ol').replaceChildren(...p.log.slice().reverse().map(e => {
     const li = document.createElement('li'), s = document.createElement('span'), m = document.createElement('small')
     li.dataset.kind = e.kind; li.className = e.state || ''; s.textContent = e.text; li.title = new Date(e.at).toLocaleTimeString([], { hour12: false })

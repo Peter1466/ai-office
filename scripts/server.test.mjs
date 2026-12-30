@@ -967,6 +967,8 @@ test('files are listed from edits and from shell changes that can be put down to
 const proofOf = async (...rows) => (await leadOf(makeSession([asked('Start'), ...rows.flat()]))).proof
 // Most cases only care that nothing is claimed, so "unknown" reads as nothing here
 const stateOf = async (...rows) => { const s = (await proofOf(...rows))?.state; return !s || s === 'unknown' ? null : s }
+// The state, why, and the check's short name, as the page gets them
+const whyOf = async (...rows) => { const p = await proofOf(...rows); return [p.state, p.reason, p.what].filter(Boolean).join(' ') }
 const EDIT = () => edited('e' + Math.random(), '/tmp/demo/a.go', 20)
 const check = (command, out, extra, minutes = 10) => ran('c' + Math.random(), command, minutes, out, extra)
 
@@ -1004,12 +1006,17 @@ test('a hidden exit status is never read as passed', async () => {
 
 test('a background check counts when its result arrives', async () => {
   const start = [called('bg1', 'Bash', { command: 'make test', run_in_background: true }, 10), done('bg1', 'Command running in background with ID: b1', { tur: { backgroundTaskId: 'b1' } }, 10)]
-  assert.equal(await stateOf(EDIT(), start), 'none')
+  assert.equal(await whyOf(EDIT(), start), 'unknown background make test')
   assert.equal(await stateOf(EDIT(), start, notified('bg1', 'completed', 0, 8)), 'passed')
   assert.equal(await stateOf(EDIT(), start, notified('bg1', 'failed', 1, 8)), 'failed')
   assert.equal(await stateOf(EDIT(), start, edited('d5', '/tmp/demo/b.go', 9), notified('bg1', 'completed', 0, 8)), 'stale')
+  const unmarked = [start[0], { ...start[1], toolUseResult: undefined }], moved = [start[0], done('bg1', 'Command was moved to the background (ID: b1) so you can go on', {}, 10)]
+  for (const rows of [unmarked, moved]) assert.equal(await whyOf(EDIT(), rows), 'unknown background make test')
+  assert.equal(await stateOf(EDIT(), unmarked, notified('bg1', 'completed', 0, 8)), 'passed')
   const typed = { ...notified('bg1', 'completed', 0, 8), origin: { kind: 'human' } }
-  assert.equal(await stateOf(EDIT(), start, typed), 'none')
+  assert.equal(await whyOf(EDIT(), start, typed), 'unknown background make test')
+  assert.equal(await whyOf(EDIT(), start, notified('bg1', 'killed', 137, 8)), 'unknown stopped make test')
+  assert.equal(await whyOf(EDIT(), start, notified('bg1', 'failed', 124, 8)), 'unknown stopped make test')
 })
 
 test('a passing check by a teammate after the last edit proves the lead\'s work, and a failing one does not count', async () => {
@@ -1020,6 +1027,101 @@ test('a passing check by a teammate after the last edit proves the lead\'s work,
   assert.equal(await run('ok', undefined, 10), 'passed')
   assert.equal(await run('Exit code 1\nFAIL', { isError: true }, 10), 'none')
   assert.equal(await run('ok', undefined, 30), 'stale')
+})
+
+test('a check that cannot be told says why, with its short name', async () => {
+  for (const [command, why, out, extra] of [
+    ['go test ./... | tail -5', 'pipe go test'], ['go test ./... 2>&1 | grep -E "ok|FAIL"', 'pipe go test'], ['npm run lint | head', 'pipe npm run lint'],
+    ['go test ./...; echo exit=$?', 'script go test', 'exit=0'], ['go test ./... | tail -5; exit ${PIPESTATUS[0]}', 'script go test'], ['go test ./...; echo done', 'after go test'], ['go test ./... || true', 'after go test'], ['go test ./... &', 'background go test'],
+    ['for i in 1 2; do go test ./...; done', 'loop go test'], ['for i in 1 2; do go test ./... | tail -1; done', 'pipe go test'], ['test -f nothing || go test ./...', 'loop go test'], ['test -f nothing || (cd /tmp/demo && go test ./...)', 'loop go test'],
+    ['if test -f a.go; then cd /tmp/demo; go test ./...; fi', 'loop go test'], ['test -f a.go && exit 0; go test ./...', 'loop go test'],
+    ['go test $(go list ./... | grep -v slow)', 'script go test'], ['go vet ./...\ngo test ./...', 'after go vet'], ['go test ./... && git push 2>&1 | tail -3', 'script go test'],
+    ['go test ./... > /tmp/log & wait $!', 'script go test'], ['timeout 60 go test ./...', 'stopped go test', 'Exit code 124', { isError: true }],
+    ['go vet ./... && go test ./... | tail -1', 'pipe go vet, go test'], ['node --test x.mjs | tail -1', 'pipe node --test'],
+    ['go test ./... && git push', 'mixed go test', 'Exit code 1\nrejected', { isError: true }],
+    ["sed -i '' s/a/b/ a.go && go test ./...", 'tried go test', 'Exit code 1\nFAIL demo', { isError: true }],
+    ['go test -run Nope ./...', 'empty go test', 'ok  demo 0.1s [no tests to run]'],
+    ['cd $ELSEWHERE && go test ./...', 'folder go test'],
+  ]) assert.equal(await whyOf(EDIT(), check(command, out, extra)), 'unknown ' + why, command)
+  assert.equal(await whyOf(WORK(), inWork(check('go test ./...')), shell('w1', 'python3 fix.py > b.go', undefined, 5)), 'unknown write go test')
+  assert.equal(await whyOf(EDIT(), fail('go test ./...', 10), check('go test ./...; echo done', 'ok', {}, 5)), 'unknown after go test')
+})
+
+test('a wrapper around a check is read through, and its result still counts', async () => {
+  for (const command of ['env -u GOROOT go test ./...', 'env -u A -u B C=1 go test ./...', 'env --unset A go test ./...', 'env A=1 go test ./...', 'timeout -k 5 -s KILL 60 go test ./...', "bash -c 'go test ./...'", "cd /tmp/demo && bash -lc 'go vet ./... && go test ./...'"]) {
+    assert.equal(await stateOf(EDIT(), check(command)), 'passed', command)
+    assert.equal(await stateOf(EDIT(), check(command, 'Exit code 1\nno', { isError: true })), 'failed', command)
+    if (!command.includes("'")) assert.equal(await whyOf(EDIT(), check(command + ' | tail -3')), 'unknown pipe go test', command)
+  }
+  assert.equal(await stateOf(EDIT(), check('env -u go test ./...')), 'none')
+  assert.equal(await stateOf(EDIT(), check("bash run.sh -c 'go test ./...'")), 'none')
+  assert.equal(await whyOf(EDIT(), check("bash -c 'go test ./... | tail -3'")), 'unknown pipe go test')
+  assert.equal(await whyOf(EDIT(), check("bash -c 'go test ./...'; echo done")), 'none')
+})
+
+test('a pipe shows the result only where pipefail is on', async () => {
+  for (const command of ['set -o pipefail; go test ./... | tail -5', 'set -euo pipefail\ngo test ./... | grep ok | head -3', 'cd /tmp/demo && set -o pipefail && go test ./... | tee /tmp/log', "bash -o pipefail -c 'go test ./... | tail -5'", "bash -eo pipefail -c 'go test ./... | tail -5'", 'set -euo pipefail\nNOW=$(date)\ngo test ./... | tail -5',
+    'set -o pipefail\nlog() { echo hi; }\nlog start\ngo test ./... | tail -5', 'set -o pipefail\nARGS=()\ngo test ./... | tail -5', 'set -o pipefail\ncase $X in a) echo a;; esac\ngo test ./... | tail -5', '(set -o pipefail; log() { echo hi; }; go test ./... | tail -5)']) {
+    assert.equal(await stateOf(EDIT(), check(command)), 'passed', command)
+  }
+  for (const command of ['go test ./... | tail -5; set -o pipefail', 'set -o pipefail; set +o pipefail; go test ./... | tail -5', '(set -o pipefail); go test ./... | tail -5', '(set -o pipefail) && (go test ./... | tail -5)', 'echo "set -o pipefail"; go test ./... | tail -5',
+    'true || set -o pipefail; go test ./... | tail -5', "set -o pipefail; bash -c 'go test ./... | tail -5'"]) {
+    assert.equal(await whyOf(EDIT(), check(command)), 'unknown pipe go test', command)
+  }
+  assert.equal(await whyOf(EDIT(), check('set -o pipefail; go test ./... | tail -5; echo done')), 'unknown script go test')
+  const failing = command => whyOf(EDIT(), check(command, 'Exit code 1\nquiet', { isError: true }))
+  assert.equal(await failing('set -o pipefail; go test ./... | tail -5'), 'failed go test')
+  // The step before it may be the one that failed
+  assert.equal(await failing('set -euo pipefail\ngit fetch origin\ngo test ./... | tail -5'), 'unknown mixed go test')
+  // grep fails by itself when it finds nothing
+  assert.equal(await failing('set -o pipefail; go test ./... | grep nothing'), 'unknown mixed go test')
+})
+
+test('a loop or condition that ended before the check hides nothing', async () => {
+  for (const command of ['until curl -s localhost:3000; do sleep 1; done; npx playwright test', 'if [ -d web ]; then cd web; fi; npm test', 'cd /tmp/demo || { echo gone; exit 1; }; npm test', 'cd /tmp/demo || exit; npm test', 'cd /tmp/demo || exit $?; npm test', '! grep -q TODO a.go && npm test']) {
+    assert.equal(await stateOf(EDIT(), check(command)), 'passed', command)
+    if (!command.startsWith('!')) assert.equal(await stateOf(EDIT(), check(command, 'Exit code 1\nno', { isError: true })), 'failed', command)
+  }
+})
+
+test('a check in brackets, after "||" or inside "bash -c" passes only when it surely ran', async () => {
+  for (const command of ["test -f ok || bash -c 'go test ./...'", "! bash -c 'go test ./...'"]) assert.notEqual(await stateOf(EDIT(), check(command)), 'passed', command)
+  for (const command of ['! (go test ./...)', "(test -f ok) || bash -c 'go test ./...'", "test -f ok || (cd /tmp/demo && bash -c 'go test ./...')", '(test -f ok) || go test ./...', 'test -n $(which jq) || go test ./...', "! (bash -c 'go test ./...')"]) assert.notEqual(await stateOf(EDIT(), check(command)), 'passed', command)
+  assert.equal(await stateOf(EDIT(), check("go vet ./... && bash -c 'go test ./...'")), 'passed')
+})
+
+test('installing packages is no check', async () => {
+  assert.equal(await stateOf(EDIT(), check('npm ci')), 'none')
+  for (const command of ['npm run ci', 'yarn ci']) assert.equal(await stateOf(EDIT(), check(command)), 'passed', command)
+})
+
+test('sbt is a check, and one that ran no tests did not pass', async () => {
+  for (const command of ['sbt test', 'sbt -batch "jobs/testOnly com.demo.SumTest"', 'sbt compile']) {
+    assert.equal(await stateOf(EDIT(), check(command)), 'passed', command)
+    assert.equal(await stateOf(EDIT(), check(command, 'Exit code 1\n[error] no', { isError: true })), 'failed', command)
+  }
+  assert.equal(await whyOf(EDIT(), check('sbt "testOnly Nope"', '[info] No tests to run for Test / testOnly')), 'unknown empty sbt')
+  assert.equal(await stateOf(EDIT(), check('sbt run')), 'none')
+})
+
+test('looking at CI is never a pass', async () => {
+  for (const command of ['gh pr checks 4', 'gh run watch 12 --exit-status', 'cd /tmp/demo && gh pr view 4 --json statusCheckRollup']) assert.equal(await whyOf(EDIT(), check(command, 'all checks pass')), 'none ci', command)
+  assert.equal(await whyOf(EDIT(), check('gh pr view 4')), 'none')
+  assert.equal(await whyOf(EDIT(), check('echo "gh pr checks"')), 'none')
+  assert.equal(await whyOf(EDIT(), check('gh pr checks 4', 'pass', {}, 30)), 'none')
+  assert.equal(await whyOf(EDIT(), check('gh pr checks 4', "The user doesn't want to proceed", { isError: true })), 'none')
+  assert.equal(await whyOf(EDIT(), check('gh pr checks 4'), check('go test ./...')), 'passed go test')
+})
+
+test('a check of a teammate that cannot be told is not "no check seen"', async () => {
+  const run = async minutes => {
+    const s = makeSession([asked('Start'), ...edited('l1', '/tmp/demo/a.go', 20)], { team: { qa: { rows: [...ran('t1', 'go test ./... | tail -3', minutes)] } } })
+    await leadOf(s, p => p.proof); await sleep(300)
+    const { state, reason } = (await leadOf(s, p => p.proof)).proof
+    return `${state} ${reason}`
+  }
+  assert.equal(await run(10), 'unknown pipe')
+  assert.equal(await run(30), 'none ')
 })
 
 test('a turn that ends on a failed check warns once; a passing or unfinished one does not', async () => {
@@ -1058,6 +1160,90 @@ test('context is what the latest reply held, and what was held before the last c
   assert.equal((await leadOf(s, p => p.context.used === 25005)).context.used, 25005)
 })
 
+const HOUR = 60 * MINUTE, tokensOf = (input, read, made, output) => ({ input_tokens: input, cache_read_input_tokens: read, cache_creation_input_tokens: made, output_tokens: output })
+// Everybody of one chat at a desk or gone home, the lead first
+const leadIn = (r, id) => r.people.find(p => p.id === id) || r.home.find(h => h.id === id)
+const untilUsed = async (s, check = () => true) => leadIn(await until(s, r => leadIn(r, s.id)?.usage && check(leadIn(r, s.id))), s.id)
+
+test('a lead shows what the whole chat used: everyone who left, and a message copied into a helper once', async () => {
+  const call = usage => { const row = called('fork-1', 'Agent', { description: 'Look too' }, 30); return { ...row, message: { ...row.message, usage } } }
+  const usage = tokensOf(10, 100, 5, 5), old = text => said(text, { id: text, usage: tokensOf(1, 2, 3, 4), ago: 25 })
+  const s = makeSession([asked('Start'), call(usage)], { team: {
+    fork: { rows: [call(usage), result('fork-1', 'Go', false, 29), old('fork-own')] }, second: { rows: [old('second-own')] },
+  } })
+  // A team inside a workflow has a folder of its own
+  write(path.join(s.file.slice(0, -6), 'subagents', 'workflows', 'one', 'agent-deep.jsonl'), lines([old('deep-own')]))
+  // Nobody wrote for a while, so they have gone
+  for (const f of ['agent-fork', 'agent-second', 'workflows/one/agent-deep']) fs.utimesSync(path.join(s.file.slice(0, -6), 'subagents', f + '.jsonl'), new Date(ago(25)), new Date(ago(25)))
+  const lead = await untilUsed(s), { people } = s.read()
+  assert.deepEqual(lead.usage, { tokens: 150, byHelpers: 30, helpers: 3, isAtLeast: false })
+  assert.equal(people.filter(p => !p.lead).length, 0, 'all of them left')
+  // Its log is deleted, and what it used stays
+  fs.rmSync(path.join(s.file.slice(0, -6), 'subagents', 'agent-second.jsonl')); fs.rmSync(path.join(s.file.slice(0, -6), 'subagents', 'agent-second.meta.json'))
+  await sleep(5100)
+  s.add(said('more', { id: 'more', usage: tokensOf(0, 0, 0, 7), ago: 1 }))
+  assert.deepEqual((await untilUsed(s, p => p.usage.tokens !== 150)).usage, { tokens: 157, byHelpers: 30, helpers: 3, isAtLeast: false })
+})
+
+test('what a chat used is not said before every log was read, and is a least when one fails or has no counts', async () => {
+  const usage = tokensOf(1, 2, 3, 4), helper = { rows: [said('one', { id: 'h1', usage, ago: 20 })] }
+  const whole = makeSession([asked('Start'), said('a', { id: 'l1', usage })], { team: { a: helper } })
+  assert.equal(leadIn(whole.read(), whole.id).usage, null, 'nothing was read yet')
+  assert.equal((await untilUsed(whole)).usage.isAtLeast, false)
+  const gone = makeSession([asked('Start'), said('a', { id: 'l2', usage })], { team: { a: helper } })
+  fs.rmSync(path.join(gone.file.slice(0, -6), 'subagents', 'agent-a.jsonl'))
+  assert.deepEqual((await untilUsed(gone)).usage, { tokens: 10, byHelpers: 0, helpers: 0, isAtLeast: true })
+  const uncounted = makeSession([asked('Start'), said('a', { id: 'l3', usage })], { team: { a: { rows: [said('b', { ago: 20 })] } } })
+  assert.deepEqual((await untilUsed(uncounted)).usage, { tokens: 10, byHelpers: 0, helpers: 0, isAtLeast: true })
+  const failed = makeSession([asked('Start'), said('a', { id: 'l4', usage })], { team: { a: { rows: [said('b', { id: 'h4', usage: tokensOf(0, 0, 0, 0), ago: 20 })] } } })
+  assert.deepEqual((await untilUsed(failed)).usage, { tokens: 10, byHelpers: 0, helpers: 0, isAtLeast: false }, 'one that used nothing is counted')
+  const none = makeSession([asked('Start'), said('a')])
+  assert.equal((await leadOf(none)).usage, null, 'a chat without counts says nothing')
+})
+
+test('a total is summed once for each pass over the logs, not at every reading', async () => {
+  const { opened } = await load('scan.ts'), s = makeSession([asked('Start'), said('a', { id: 'once', usage: tokensOf(1, 2, 3, 4) })])
+  await untilUsed(s)
+  const kept = opened.get(s.id).use
+  for (let i = 0; i < 5; i++) assert.equal(leadIn(officeState(s.id), s.id).usage, kept)
+})
+
+test('a Claude chat at rest past its own cache time says what the next message reads again', async () => {
+  const made = (kept, read = 200_000) => ({ ...tokensOf(10, read, 1000, 50), cache_creation: { ephemeral_1h_input_tokens: 0, ephemeral_5m_input_tokens: 0, ...kept } })
+  const hour = { ephemeral_1h_input_tokens: 1000 }, five = { ephemeral_5m_input_tokens: 1000 }
+  const chat = (minutes, usage, more = [], options) => makeSession([asked('Start', { ago: minutes + 1 }), said('Done.', { id: `cold-${++made.count}`, usage, ago: minutes }), ...more], options)
+  made.count = 0
+  const coldOf = async s => (await untilUsed(s, () => true)).cold
+  const cold = await coldOf(chat(61, made(hour)))
+  assert.equal(cold.tokens, 201_010)
+  assert.ok(Math.abs(Date.now() - 61 * MINUTE - cold.since) < 5 * MINUTE)
+  assert.equal(await coldOf(chat(55, made(hour))), null, 'an hour is not over')
+  assert.ok(await coldOf(chat(6, made(five))), 'a cache of five minutes')
+  assert.equal(await coldOf(chat(4, made(five))), null, 'five minutes are not over')
+  assert.equal(await coldOf(chat(600, made(hour, 100_000))), null, 'a small chat')
+  assert.equal(await coldOf(chat(600, tokensOf(10, 200_000, 1000, 50))), null, 'a log that names no cache time')
+  assert.ok(await coldOf(chat(90, made(hour), [said('More.', { id: 'keeps', usage: made({}), ago: 80 })])), 'a reply that kept nothing new keeps the time before')
+  const boundary = { type: 'system', subtype: 'compact_boundary', timestamp: ago(80), compactMetadata: { trigger: 'auto', preTokens: 201_000, postTokens: 20_000 } }
+  assert.equal(await coldOf(chat(90, made(hour), [boundary])), null, 'a compacted chat is small again')
+  assert.equal(await coldOf(chat(90, made(hour), [], { status: 'busy' })), null, 'a busy chat')
+  const helped = chat(90, made(hour), [], { team: { on: { rows: [called('cold-step', 'Read', { file_path: '/tmp/demo/a' })] } } })
+  assert.equal(await coldOf(helped), null, 'a helper is at work')
+  const asks = chat(90, made(hour), [], { team: { asks: { rows: [called('cold-ask', 'AskUserQuestion', { questions: [{ question: 'Which?', options: [{ label: 'One' }] }] })] } } })
+  assert.deepEqual([await coldOf(asks), asks.read().people[1].status], [null, 'waiting'], 'a helper that waits is not done')
+  assert.equal(helped.read().people.find(p => !p.lead).cold, null)
+})
+
+test('a cold chat raises no need and no warning, and a reply just written ends it at once', async () => {
+  const usage = { ...tokensOf(10, 200_000, 1000, 50), cache_creation: { ephemeral_1h_input_tokens: 1000 } }
+  const s = makeSession([asked('Start', { ago: 130 }), said('Done.', { id: 'rest', usage, ago: 120 })])
+  const lead = await untilUsed(s), r = s.read()
+  assert.ok(lead.cold)
+  assert.deepEqual([r.needs, r.warnings, countNeeds().answers.filter(a => a.person === s.id)], [[], [], []])
+  // The next pass over the log is seconds away, and until then the old reply is not taken for the last
+  s.add(asked('And now?', { ago: 1 }), said('Yes.', { id: 'again', usage, ago: 0 }))
+  assert.equal(leadIn(s.read(), s.id).cold, null)
+})
+
 test('a check speaks only for the repository it ran in', async () => {
   for (const repo of ['one', 'two']) fs.mkdirSync(path.join(HOME, 'repos', repo, '.git'), { recursive: true })
   const at = repo => path.join(HOME, 'repos', repo)
@@ -1068,6 +1254,10 @@ test('a check speaks only for the repository it ran in', async () => {
   assert.equal(await stateOf(edit('two'), inRepo(`cd "${at('two')}" && go test ./...`)), 'passed')
   assert.equal(await stateOf(edit('two'), inRepo(`W="${at('two')}"; cd $W && go test ./...`)), 'passed')
   assert.equal(await stateOf(edit('one'), inRepo('cd $ELSEWHERE && go test ./...')), null)
+  // A folder entered in brackets is left with them
+  assert.equal(await stateOf(edit('two'), inRepo(`(cd "${at('two')}" && ls) && go test ./...`)), 'none')
+  assert.equal(await stateOf(edit('two'), inRepo(`(cd "${at('two')}" && ls) && (go test ./...)`)), 'none')
+  assert.equal(await stateOf(edit('two'), inRepo(`ls && (cd "${at('two')}" && go test ./...)`)), 'passed')
   assert.equal(await stateOf(edit('one'), inRepo('go test ./...'), edit('one').map(r => ({ ...r, timestamp: ago(5) })), inRepo('cd ../two && go test ./...', 2)), 'stale')
 })
 
@@ -1094,7 +1284,7 @@ function fakePaseo(snapshot = {}) {
   const sent = []
   const paseo = { agents: { ref: id => {
     const now = { status: 'idle', pendingPermissions: [], archivedAt: null, ...snapshot }
-    return { id, ...now, refresh: async () => ({ agent: now }),
+    return { id, ...now, refresh: async () => ({ agent: now }), queue: { list: async () => ({ held: false, items: snapshot.queue || [] }) },
       send: async (text, options) => { await sleep(5); sent.push({ id, text, options }) },
       respondToPermission: async options => { await sleep(5); sent.push({ id, ...options }) } }
   } } }
@@ -1182,7 +1372,7 @@ test('a check can be asked for once per edit, only of an idle lead with a live a
   const { paseo, sent } = fakePaseo()
   const twice = await Promise.all([askCheck({ person: s.id }, paseo), askCheck({ person: s.id }, paseo)])
   assert.deepEqual(twice.map(r => r.status).sort(), ['refused', 'sent'])
-  assert.deepEqual(sent, [{ id: 'agent-' + s.id, text: "Run this project's checks on the final version and show the output. Don't change anything else.", options: { activeTurnBehavior: 'queue' } }])
+  assert.deepEqual(sent, [{ id: 'agent-' + s.id, text: "Run this project's checks on the final version, each one on its own and without a pipe, so its result shows. Show the output. Don't change anything else.", options: { activeTurnBehavior: 'queue' } }])
   assert.equal(s.lead().canAskCheck, false)
   assert.equal((await askCheck({ person: s.id }, paseo)).status, 'refused')
 })
@@ -1427,6 +1617,7 @@ test('a quiet teammate with a step waiting stays, however long the log has been 
 
 // A repository outside the temporary folders, which only has to be named
 const WORK = () => edited('e' + Math.random(), '/repo/demo/a.go', 20)
+const inWork = rows => rows.map(r => ({ ...r, cwd: '/repo/demo' }))
 const at = (rows, minutes) => rows.map(r => ({ ...r, timestamp: ago(minutes) }))
 const fail = (command, minutes) => check(command, 'Exit code 1\n--- FAIL: TestX', { isError: true }, minutes)
 
@@ -1968,6 +2159,20 @@ test('without lsof a Codex chat shows while its log was written lately', needsCo
   assert.deepEqual(codexPeople().map(p => p.id), [fresh.id])
 }, { isWithoutLsof: true }))
 
+test('a Codex check answers from its exit code, or says why it cannot', needsCodex, () => withCodex(async () => {
+  configure(BASE)
+  const proofIn = async (command, code) => {
+    const s = makeThread([...prompted('Fix the sum demo'), changed('e1', '/tmp/demo-codex/sum.go', 4), codexRan('x1', command, code, 'words', 3)])
+    await untilCodex(r => r.people.find(p => p.id === s.id)?.proof)
+    const { state, reason, what } = codexPeople().find(p => p.id === s.id).proof
+    return [state, reason, what].filter(Boolean).join(' ')
+  }
+  assert.equal(await proofIn('go test ./... | tail -3', 0), 'unknown pipe go test')
+  assert.equal(await proofIn('env -u GOROOT go test ./...', 0), 'passed go test')
+  assert.equal(await proofIn('env -u GOROOT go test ./...', 1), 'failed go test')
+  assert.equal(await proofIn('gh pr checks 4', 0), 'none ci')
+}))
+
 test('a Codex log shows its steps once each, its files, its check, its tokens and its pull request', needsCodex, () => withCodex(async () => {
   configure(BASE)
   const script = (id, minutes) => codexRow('response_item', { type: 'custom_tool_call', name: 'exec', call_id: id, input: 'invented' }, minutes)
@@ -2016,6 +2221,27 @@ test('a Codex team is one room, and a teammate whose turn ended reads as done', 
   assert.equal(codexRead().sessions.filter(x => [lead.id, mate.id].includes(x.id)).length, 1)
   mate.add(event('task_complete', {}, 0))
   assert.equal(team(await untilCodex(r => team(r)[1]?.status === 'done'))[1].status, 'done')
+}))
+
+test('a Codex chat counts teammates who closed too, names a least when a log is packed, and is never cold', needsCodex, () => withCodex(async () => {
+  configure(BASE)
+  const lead = makeThread([...prompted('Start demo'), spent(300_000, 299_000, 100_000, 1000), event('task_complete', {}, 1)])
+  const spawn = { source: { subagent: { thread_spawn: { parent_thread_id: lead.id } } }, thread_source: 'subagent', session_id: lead.id }
+  const open = makeThread([event('task_started', {}), spent(50, 40, 30, 10), event('task_complete', {})], { meta: spawn }), left = makeThread([event('task_started', {}), spent(7, 6, 0, 1), event('task_complete', {})], { meta: spawn })
+  makeThread([...prompted('Start demo'), spent(9, 8, 0, 1)])
+  fs.rmSync(left.lock)
+  const find = r => leadIn(r, lead.id)
+  const seen = find(await untilCodex(r => find(r)?.usage))
+  assert.deepEqual([seen.usage, seen.cold], [{ tokens: 300_057, byHelpers: 57, helpers: 2, isAtLeast: false }, null])
+  assert.equal(codexRead().people.some(p => p.id === left.id), false)
+  // Moved away with its archived chat, it was still used
+  fs.renameSync(left.file, path.join(process.env.CODEX_HOME, 'moved.jsonl'))
+  await sleep(5100)
+  lead.add(spent(300_001, 1, 0, 0))
+  assert.deepEqual(find(await untilCodex(r => find(r)?.usage.tokens !== 300_057)).usage, { tokens: 300_058, byHelpers: 57, helpers: 2, isAtLeast: false })
+  write(open.file.replace(/[^/]*$/, 'rollout-2026-01-02T09-00-00-packed.jsonl.zst'), 'packed')
+  await sleep(5100)
+  assert.equal(find(await untilCodex(r => find(r)?.usage?.isAtLeast)).usage.isAtLeast, true)
 }))
 
 test('a Codex question shows its options but takes no answer from the panel yet', needsCodex, () => withCodex(async () => {
@@ -2449,7 +2675,7 @@ test('somebody waiting on the person shows that one state, with the question as 
 
 test('an edit with nothing sure to say about its check reads as unknown, and no edit as nothing', async () => {
   const unread = await proofOf(EDIT(), check('go test ./... | tail -3', 'ok', {}, 5))
-  assert.deepEqual([unread.state, unread.command, unread.checkedAt, unread.editedAt > 0], ['unknown', '', 0, true])
+  assert.deepEqual([unread.state, unread.command, unread.checkedAt, unread.editedAt > 0], ['unknown', 'go test ./...', 0, true])
   assert.equal(await proofOf(asked('Again')), null)
   const s = makeSession([asked('Start'), ...EDIT(), ...check('go test ./... | tail -3', 'ok', {}, 5)])
   inPaseo(s)
@@ -4665,6 +4891,16 @@ test('a pull request stays on the list after its chat closed, by the rules of th
   })
 })
 
+test('logs read by an earlier version are read again, and its pull requests stay', async () => {
+  const file = path.join(HOME, 'cache-before', 'pulls.json'), url = 'https://github.com/octo/kept/pull/1', now = Date.now()
+  const start = version => {
+    write(file, JSON.stringify({ version, scans: [['/tmp/a.jsonl', { offset: 5 }]], views: [], opened: [['one', [[url, 1]], { seenAt: now, isShown: true, show: '' }]] }))
+    const script = `const { tallies, opened } = await import(${JSON.stringify(pathToFileURL(path.join(SERVER, 'scan.ts')).href)}); console.log(tallies.size, opened.size)`
+    return spawnSync(process.execPath, ['--input-type=module', '-e', script], { env: { ...process.env, AGENT_OFFICE_CACHE: file }, encoding: 'utf8' }).stdout.trim()
+  }
+  assert.deepEqual([7, 8, 9, 10].map(start), ['0 0', '0 1', '0 1', '1 1'])
+})
+
 test('a cache of an earlier version loses the names of its chats, and entries end', () => {
   const file = path.join(HOME, 'cache-earlier', 'pulls.json'), url = 'https://github.com/octo/kept/pull/1', now = Date.now(), DAY = 24 * 60 * MINUTE
   const named = seenAt => ({ name: 'SECRETNAME', tool: 'codex', cwd: '/tmp/SECRETNAME', seenAt })
@@ -4923,3 +5159,145 @@ test('what is too long is cut and says so, and odd answers are laid out quickly'
   assert.doesNotMatch(JSON.stringify(layOut('a '.repeat(19_990) + 'ghp_' + 'Zq9xVb7Nm4'.repeat(4))), /Zq9/, 'a secret on the cut')
   for (const mark of ['*', '_', '`', '**a ', '__a ', '[', '[](', '| ', '|-', '# ', '- ', '-', '>', '> ', '1. a\n', '- a\n  - b\n', '```\n', '\n', ' ', '\\', '**a**\n', '| a |\n|-|\n', '~~~', '#']) assertLinear(40_000, n => layOut('x ' + mark.repeat(n / mark.length) + '\nx'), JSON.stringify(mark))
 })
+
+const { resume } = await load('resume.ts')
+const { readReset } = await load('reset.ts')
+const stopOf = id => officeState('all').needs.find(n => n.person === id && n.kind === 'stopped')
+const makeStopped = (error = 'server_error', text) => { const s = makeSession([asked('Start'), failed(error, text, 3)]); inPaseo(s); return s }
+test('a stopped chat in Paseo is told to go on once, whatever Paseo calls the stop', async () => {
+  configure(BASE)
+  for (const status of ['error', 'idle']) {
+    const s = makeStopped(), need = stopOf(s.id), { paseo, sent } = fakePaseo({ status })
+    assert.deepEqual(need.resume, { state: 'ready', at: 0 })
+    const twice = await Promise.all([resume({ needId: need.id }, paseo), resume({ needId: need.id }, paseo)])
+    assert.deepEqual(twice.map(r => r.status), ['sent', 'again'], status)
+    assert.equal(sent.length, 1)
+    assert.deepEqual([sent[0].id, sent[0].text, sent[0].options.activeTurnBehavior], ['agent-' + s.id, 'Continue where you stopped.', 'queue'])
+    assert.match(sent[0].options.messageId, /^ai-office-[0-9a-f]{32}$/)
+    assert.equal(stopOf(s.id).resume.state, 'sent')
+    // It went on, and stopped for the same reason: another stop, which can be continued too
+    s.add(asked('Continue where you stopped.', { ago: 2 }))
+    assert.equal((await resume({ needId: need.id }, paseo)).status, 'gone')
+    s.add(failed('server_error', undefined, 1))
+    assert.equal(stopOf(s.id).resume.state, 'ready')
+    assert.equal((await resume({ needId: stopOf(s.id).id }, paseo)).status, 'sent')
+    assert.notEqual(sent[1].options.messageId, sent[0].options.messageId)
+  }
+})
+test('a chat told to go on is not told again after a reload, also when the send never answered', async () => {
+  configure(BASE)
+  const s = makeStopped(), need = stopOf(s.id)
+  const { paseo } = fakePaseo(), ref = paseo.agents.ref
+  let hasBegun
+  const begun = new Promise(done => { hasBegun = done })
+  paseo.agents.ref = id => ({ ...ref(id), send: () => { hasBegun(); return new Promise(() => {}) } })
+  void resume({ needId: need.id }, paseo)
+  await begun
+  // Another process is what a reloaded plugin is: only the files are left
+  const code = `const { resume } = await import(${JSON.stringify(pathToFileURL(path.join(SERVER, 'resume.ts')).href)}); let sent = 0
+    const agent = { status: 'error', refresh: async () => {}, queue: { list: async () => ({ items: [] }) }, send: async () => { sent++ } }
+    const { status } = await resume({ needId: ${JSON.stringify(need.id)} }, { agents: { ref: () => agent } }); console.log(status, sent); process.exit(0)`
+  const { stdout } = spawnSync(process.execPath, ['--input-type=module', '-e', code], { encoding: 'utf8' })
+  assert.equal(stdout.trim(), 'again 0')
+})
+test('nothing is sent to a stopped chat that cannot take it, and the answer says why', async () => {
+  configure(BASE)
+  const s = makeStopped(), need = stopOf(s.id)
+  const cases = [[{ status: 'running' }, 'busy'], [{ status: 'initializing' }, 'busy'], [{ status: 'error', pendingPermissions: [permission()] }, 'asking'],
+    [{ status: 'error', queue: [{ id: 'mine' }] }, 'queued'], [{ status: 'unheard-of' }, 'refused'], [{ status: 'error', archivedAt: ago(1) }, 'refused']]
+  for (const [snapshot, status] of cases) {
+    const { paseo, sent } = fakePaseo(snapshot)
+    assert.deepEqual([(await resume({ needId: need.id }, paseo)).status, sent.length], [status, 0], status)
+  }
+  const deaf = { agents: { ref: () => ({ refresh: async () => { throw new Error('offline') } }) } }
+  assert.equal((await resume({ needId: need.id }, deaf)).status, 'failed')
+  assert.equal((await resume({ needId: 'nobody:stopped:1' }, fakePaseo().paseo)).status, 'gone')
+  // None of these used the stop up
+  assert.equal(stopOf(s.id).resume.state, 'ready')
+  assert.equal((await resume({ needId: need.id }, fakePaseo({ status: 'error' }).paseo)).status, 'sent')
+})
+test('a message Paseo keeps in its queue is taken back, and not called sent', async t => {
+  configure(BASE)
+  // The last one is slow to start, and only then refused
+  for (const [isLeft, status, state, startsFor = 0] of [[false, 'failed', 'ready'], [true, 'unsure', 'sent'], [false, 'failed', 'ready', 20]]) {
+    const s = makeStopped(), { paseo } = fakePaseo({ status: 'error' }), ref = paseo.agents.ref, items = [], back = []
+    let looks = 0; const queue = { list: async () => { if (items[0]) items[0].state = looks++ < startsFor ? 'dispatching' : 'queued'; return { held: true, items } }, withdraw: async id => { back.push(id); return { withdrawn: !isLeft && items[0].state === 'queued' } } }
+    paseo.agents.ref = id => ({ ...ref(id), send: async (_, { messageId }) => { items.push({ id: messageId, held: true }) }, queue })
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    let answer
+    const asking = resume({ needId: stopOf(s.id).id }, paseo).then(r => { answer = r })
+    while (!answer) { t.mock.timers.tick(250); await new Promise(setImmediate) }
+    await asking; t.mock.timers.reset()
+    assert.deepEqual([answer.status, stopOf(s.id).resume.state, back], [status, state, [items[0].id]])
+  }
+})
+test('a stopped chat that Paseo closed for being idle stays, and can be told to go on', async () => {
+  configure(BASE)
+  const close = (extra, rows = [failed('server_error', undefined, 3)]) => {
+    const s = makeSession([asked('Start'), ...rows])
+    inPaseo(s, { provider: 'claude', lastStatus: 'closed', lastError: 'x', title: 'demo', cwd: '/tmp/demo', createdAt: ago(90), ...extra })
+    return { ...s, end: () => fs.rmSync(path.join(process.env.CLAUDE_CONFIG_DIR, 'sessions', s.id + '.json')) }
+  }
+  // Still running although Paseo closed it: it is open in a terminal, and nothing may join it there
+  const s = close(), { paseo, sent } = fakePaseo({ status: 'closed' })
+  assert.equal(stopOf(s.id).resume.state, 'terminal')
+  assert.deepEqual([(await resume({ needId: stopOf(s.id).id }, paseo)).status, sent.length], ['refused', 0])
+  s.end()
+  // While a running chat's file is being written, nobody knows that this one is not running
+  const torn = path.join(process.env.CLAUDE_CONFIG_DIR, 'sessions', 'torn.json'); fs.writeFileSync(torn, '{')
+  assert.equal(stopOf(s.id).resume.state, 'terminal'); fs.rmSync(torn)
+  assert.deepEqual([stopOf(s.id).resume.state, officeState(s.id).people[0].doubt, officeState(s.id).people[0].canAskCheck], ['ready', '', false])
+  assert.deepEqual([(await resume({ needId: stopOf(s.id).id }, paseo)).status, sent.length], ['sent', 1])
+  for (const [why, extra] of Object.entries({ finished: { lastError: undefined }, archived: { archivedAt: ago(1) }, internal: { internal: true }, helper: { labels: { 'paseo.parent-agent-id': 'a' } }, background: { background: true }, 'long ago': { updatedAt: ago(8 * 24 * 60) }, hidden: { title: 'private chat' } })) {
+    const other = close(extra); other.end()
+    assert.equal(stopOf(other.id), undefined, why)
+  }
+  const isListed = id => officeState('all').people.some(p => p.id === id)
+  // It went on in a terminal and finished there; Paseo keeps its error
+  const over = close({}, [failed('server_error', undefined, 3), said('Done')]); over.end()
+  assert.deepEqual([isListed(over.id), isListed(s.id)], [false, true])
+  const twice = close({ updatedAt: ago(5) }); twice.end()
+  write(path.join(process.env.PASEO_HOME, 'agents', 'demo', 'newer-' + twice.id + '.json'), JSON.stringify({ id: 'newer', updatedAt: ago(1), archivedAt: ago(1), persistence: { sessionId: twice.id } }))
+  assert.equal(isListed(twice.id), false, 'the newer one was archived')
+})
+test('a chat outside Paseo offers no Continue', async () => {
+  configure(BASE)
+  const s = makeSession([asked('Start'), failed('server_error')]), { paseo, sent } = fakePaseo()
+  assert.deepEqual(stopOf(s.id).resume, { state: 'terminal', at: 0 })
+  assert.deepEqual([(await resume({ needId: stopOf(s.id).id }, paseo)).status, sent.length], ['refused', 0])
+})
+test('before a usage limit resets the row says when, and nothing is sent', async () => {
+  configure(BASE)
+  const at = new Date(Date.now() + 2 * 60 * MINUTE); at.setMinutes(0, 0, 0)
+  const s = makeStopped('rate_limit', `You've hit your limit · resets ${at.getHours() % 12 || 12}${at.getHours() < 12 ? 'am' : 'pm'}`), { paseo, sent } = fakePaseo({ status: 'error' })
+  assert.deepEqual(stopOf(s.id).resume, { state: 'early', at: at.getTime() })
+  assert.deepEqual([(await resume({ needId: stopOf(s.id).id }, paseo)).status, sent.length], ['early', 0])
+  assert.equal(stopOf(makeStopped('rate_limit', 'You have hit your limit').id).resume.state, 'ready', 'not said')
+})
+test('the reset time is read in the words Claude uses, and only when it is sure', () => {
+  const at = new Date(2026, 0, 30, 14, 5).getTime(), here = Intl.DateTimeFormat().resolvedOptions().timeZone
+  const read = text => readReset(`You've hit your limit · resets ${text}`, at), on = (...date) => new Date(2026, ...date).getTime()
+  assert.equal(read('3pm'), on(0, 30, 15))
+  assert.equal(read(`3:45pm (${here})`), on(0, 30, 15, 45))
+  assert.equal(read('12am'), on(0, 31, 0))
+  assert.equal(read('2pm'), 0, 'it has just reset'); assert.equal(read('1pm'), on(0, 31, 13), 'past today')
+  assert.equal(read('Feb 2, 9am'), on(1, 2, 9)); assert.equal(read('Feb 2 at 9:30am'), on(1, 2, 9, 30))
+  assert.equal(read('3pm (Mars/Olympus)'), 0); assert.equal(read('Jun 2, 9am'), 0, 'no limit is that long'); assert.equal(read('soon'), 0)
+})
+test('a stopped Codex chat says why it has no Continue, and gets one once answering Codex is on', needsCodex, () => withCodex(async () => {
+  configure(BASE)
+  const { codexAnswers } = await load('attention.ts'), reset = Math.floor(Date.now() / 1000) + 3600
+  const full = event('token_count', { rate_limits: { primary: { used_percent: 100, resets_at: reset }, secondary: { used_percent: 40, resets_at: reset + 9999 } } }, 3)
+  const stop = info => event('task_complete', { last_agent_message: null, error: { message: 'x', codex_error_info: info } }, 2)
+  const limited = makeThread([...prompted('Start demo'), full, stop('usage_limit_exceeded')]), broken = makeThread([...prompted('Start demo'), full, stop('server_overloaded')])
+  for (const s of [limited, broken]) inPaseo(s)
+  await untilCodex(r => [limited, broken].every(s => r.needs.some(n => n.person === s.id)))
+  const { paseo, sent } = fakePaseo({ status: 'error' })
+  assert.deepEqual([stopOf(limited.id).resume, stopOf(broken.id).resume], [{ state: 'codex', at: reset * 1000 }, { state: 'codex', at: 0 }])
+  assert.deepEqual([(await resume({ needId: stopOf(broken.id).id }, paseo)).status, sent.length], ['refused', 0])
+  codexAnswers.isOn = true
+  try {
+    assert.deepEqual([stopOf(limited.id).resume.state, stopOf(broken.id).resume.state], ['early', 'ready'])
+    assert.deepEqual([(await resume({ needId: stopOf(broken.id).id }, paseo)).status, sent.length], ['sent', 1])
+  } finally { codexAnswers.isOn = false }
+}))

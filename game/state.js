@@ -8,6 +8,8 @@ export const ago = ms => { const s = Math.max(0, Math.round(ms / 1000)); return 
 export const waited = ms => { const m = Math.floor(ms / 60000); return m < 1 ? 'now' : m < 60 ? m + 'm' : m < 2880 ? Math.floor(m / 60) + 'h' : Math.floor(m / 1440) + 'd' }
 // Text from the server is drawn without control characters or ones that reorder a line
 export const stripControls = s => String(s ?? '').replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/g, '')
+// 999,600 is a million, not a thousand thousands
+export const count = n => n < 1000 ? String(n) : n < 999500 ? Math.round(n / 1000) + 'k' : n < 999950000 ? (n / 1e6).toFixed(1) + 'M' : (n / 1e9).toFixed(1) + 'B'
 export const sayCount = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`
 // The branch, and the folder of a linked worktree unless the place beside it already names it
 const listCheckout = (checkout, place) => [['branch', checkout?.branch], ['worktree', checkout?.isLinked && checkout.folder !== place?.folder && checkout.folder]]
@@ -50,8 +52,8 @@ export function send(message) {
 // What became of each thing sent on your click, so nothing is sent twice; a new stamp makes it askable again
 export const sent = new Map(), SAID = { sending: 'Sending…', sent: 'Sent', gone: 'Already answered', refused: 'Open the chat to answer', failed: 'Could not send. Try again', busy: 'It is working. Try again when it stops', unsure: 'It may have arrived. Open the chat', demo: 'Demo: nothing was sent' }
 export const statusOf = (key, stamp = 0) => sent.get(key)?.stamp === stamp ? sent.get(key).status : ''
-// A failed send and a busy agent can both be tried again
-export const isTaken = status => !!status && !['failed', 'busy', 'confirm'].includes(status)
+// What did not reach the chat can be tried again
+export const isTaken = status => !!status && !['failed', 'busy', 'asking', 'queued', 'early', 'confirm'].includes(status)
 export function sendOnce(key, message, stamp = 0) {
   // Nothing is sent on what may no longer be true
   if (office.isStale || isTaken(statusOf(key, stamp))) return false
@@ -64,7 +66,9 @@ const BUSY_SHOWN = 8000
 export function settle(key, status) {
   const entry = sent.get(key); if (!entry) return
   entry.status = status
-  if (status === 'busy' || status === 'changed') setTimeout(() => sent.get(key) === entry && sent.delete(key), BUSY_SHOWN)
+  // A stop that is over is off the list with the next reading; one that is still there can be continued
+  const isPassing = status === 'busy' || status === 'changed' || key.startsWith('resume:') && /^(gone|refused)$/.test(status)
+  if (isPassing) setTimeout(() => sent.get(key) === entry && sent.delete(key), BUSY_SHOWN)
 }
 // Needs of the watched teams; other chats and old ones are listed apart and interrupt nobody
 export const watched = needs => (needs || []).filter(n => !n.isOther && !n.isOld)

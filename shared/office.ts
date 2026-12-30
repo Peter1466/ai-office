@@ -25,6 +25,9 @@ const permission = z.object({
   isBackground: z.boolean().default(false), isOutsideSandbox: z.boolean().default(false), isRisky: z.boolean().default(false), seal: z.string(),
 });
 
+// Whether a stopped chat can be told to go on: "early" is before its limit resets, at that time; "sent" was asked before
+const resume = z.object({ state: z.enum(["ready", "early", "sent", "codex", "terminal"]), at: z.number().default(0) });
+
 // Something only you can answer; agentId is the Paseo chat to open, empty when the session has none
 const need = z.object({
   tool, provider: z.string().default(""),
@@ -38,10 +41,15 @@ const need = z.object({
   // An offer ("Want me to…?") counts, below real questions; an old one is folded away and not counted
   isOffer: z.boolean().default(false), isOld: z.boolean().default(false), canDismiss: z.boolean().default(false),
   place: place.nullable().default(null),
+  resume: resume.nullable().default(null),
 });
 
 // Whether a check (test, build, lint) ran after the last edit; a fact from the log, never a judgement
-const proof = z.object({ state: z.enum(["passed", "failed", "stale", "none", "unknown"]), command: z.string(), checkedAt: z.number(), editedAt: z.number() });
+const proof = z.object({
+  state: z.enum(["passed", "failed", "stale", "none", "unknown"]), command: z.string(), checkedAt: z.number(), editedAt: z.number(),
+  // Why an unknown one can't be told, with the check's short name; the page owns the words
+  what: z.string().default(""), reason: z.enum(["", "pipe", "loop", "after", "script", "mixed", "tried", "empty", "folder", "background", "stopped", "write", "ci"]).default(""),
+});
 // What the review folder of a chat says about Codex's last review; the page owns the words
 const review = z.object({
   state: z.enum(["asked", "approved", "changes", "unclear", "skipped"]), round: z.number(), count: z.number().default(0),
@@ -54,6 +62,10 @@ const checkout = z.object({ branch: z.string(), folder: z.string(), isLinked: z.
 const file = z.object({ path: z.string(), at: z.number(), via: z.enum(["edit", "shell"]) });
 // Tokens held in the conversation now, and at the last time it was compacted
 const context = z.object({ used: z.number(), compactions: z.number(), tokensBeforeCompaction: z.number().optional() });
+// Tokens a whole chat used, as its logs say; helpers counts everyone who used any, also those who left. isAtLeast: a log could not be read
+const usage = z.object({ tokens: z.number(), byHelpers: z.number(), helpers: z.number(), isAtLeast: z.boolean() });
+// A chat at rest past its cache time, whose next message reads about this many tokens again
+const cold = z.object({ since: z.number(), tokens: z.number() });
 
 // How far somebody is, from the steps they announced or listed; left is a range from the pace of this task, in milliseconds
 const steps = z.object({ done: z.number(), total: z.number(), text: z.string(), left: z.object({ min: z.number(), max: z.number() }).nullable() });
@@ -84,7 +96,7 @@ export const officeRpc = defineRpc({
   output: z.object({
     now: z.number(), selected: z.string(), left: z.number(),
     // Leads who went home: no desk, still listed with their chat
-    home: z.array(z.object({ id: z.string(), name: z.string(), task: z.string(), agentId: z.string(), at: z.number(), last: z.string(), place: place.nullable().default(null), review: review.nullable().default(null), checkout: checkout.nullable().default(null), answer: longAnswer, recall, files: z.array(file).default([]) })).default([]),
+    home: z.array(z.object({ id: z.string(), name: z.string(), task: z.string(), agentId: z.string(), at: z.number(), last: z.string(), place: place.nullable().default(null), review: review.nullable().default(null), checkout: checkout.nullable().default(null), answer: longAnswer, recall, files: z.array(file).default([]), usage: usage.nullable().default(null), cold: cold.nullable().default(null), context: context.nullable().default(null) })).default([]),
     // Set when a newer version is published
     update: z.object({ current: z.string(), latest: z.string() }).nullable().default(null),
     // The view chosen last: the plain list, or the office
@@ -131,6 +143,8 @@ export const officeRpc = defineRpc({
       tokens: z.object({ input: z.number(), cached: z.number(), output: z.number() }).optional(),
       cost: z.string().optional(), busyMs: z.number().optional(),
       proof: proof.nullable().default(null), canAskCheck: z.boolean().default(false), canAskCodex: z.boolean().default(false), changedAt: z.number().default(0), context: context.nullable().default(null),
+      // Both only for a lead
+      usage: usage.nullable().default(null), cold: cold.nullable().default(null),
       review: review.nullable().default(null), checkout: checkout.nullable().default(null), steps: steps.nullable().default(null),
       files: z.array(file).default([]), fileCount: z.number().default(0),
       // The turn is over, but a command it started in the background still runs
@@ -171,6 +185,14 @@ export const askCodexRpc = defineRpc({
   name: "office.ask_codex",
   input: z.object({ person: z.string() }),
   output: z.object({ status: z.enum(["sent", "gone", "refused", "busy", "failed", "unsure"]) }),
+});
+
+// Tells a stopped chat, on the user's click, to go on; the words are fixed on the server, and each stop is answered once
+export const resumeRpc = defineRpc({
+  name: "office.resume",
+  input: z.object({ needId: z.string() }),
+  // "gone": it went on by itself; "again": asked before; "asking": it waits for an OK; "queued": a message already waits in the chat
+  output: z.object({ status: z.enum(["sent", "gone", "again", "early", "busy", "asking", "queued", "refused", "failed", "unsure"]) }),
 });
 
 // Clears a reply or an old background job from the list, on the user's click; never something that holds a chat

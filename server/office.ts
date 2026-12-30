@@ -16,12 +16,14 @@ import { isOtherProvider, listOthers, makeOther, OTHER, titleOf } from './others
 import { readRoster } from './roster.ts'
 import { filesOf, lastChangeOf, proofOf } from './proof.ts'
 import { readReview } from './review.ts'
+import { resumeOf } from './resume.ts'
 import { view } from './keep.ts'
 import { placeOf } from './place.ts'
-import { isAwaiting, opened, openedBy, rememberChats, tallies } from './scan.ts'
+import { isAwaiting, listMates, opened, openedBy, rememberChats, tallies } from './scan.ts'
 import { fingerprintShow, isShownName, isStandingTeam, listChoices, nicknameOf } from './settings.ts'
 import { writeSummary } from './summary.ts'
 import { newVersion } from './update.ts'
+import { readCold } from './usage.ts'
 import { follow, isLogGone, Transcript } from './transcript.ts'
 import { base, clip, mask, plainWords } from './text.ts'
 
@@ -42,7 +44,7 @@ const LOG_SIZE = 40
 // A background command left running this long no longer keeps its lead at a desk
 const SHELL_HOLDS = 24 * 60 * 60_000
 // A turn that is over, running, or waiting for the person; any other word is not known
-const STATUS = /^(busy|idle|shell)$|wait|input|permission/i
+const STATUS = /^(busy|idle|shell|paused)$|wait|input|permission/i
 const readStatus = (word, now) => now?.asks || /wait|input|permission/i.test(word) ? 'waiting' : word === 'busy' ? (now ? 'working' : 'thinking') : now && !STATUS.test(word) ? 'working' : 'idle'
 // Questions that hold a chat come first, then replies, then offers, then the old ones
 const rankOf = n => n.isOld ? 3 : !n.canDismiss ? 0 : n.isOffer ? 2 : 1
@@ -95,8 +97,24 @@ function codexChats() {
     })
   } catch (error) { warnCodex(error); return [] }
 }
+// Started by Paseo or by another chat, which decides itself whether it goes on
+const isHelper = r => !!(r.internal || r.background || r.labels?.['paseo.parent-agent-id'])
+// Paseo keeps its error also when the chat went on in a terminal; the log knows
+function isStoppedInLog(id) {
+  try { const file = sessionFile(id, isLogGone); return !!file && !!follow(file, false).stopped } catch { return false }
+}
+// Paseo closes a chat after an hour without work. One that stopped before it was done is still open to the person
+function pausedChats(records, live) {
+  const running = new Set(live.map(s => s.sessionId)), now = Date.now()
+  const isLeft = r => r.provider === 'claude' && r.lastStatus === 'closed' && r.lastError && !isHelper(r) && !r.isReplaced && now - Date.parse(r.updatedAt) < READY_KEPT
+  return [...records].filter(([id, r]) => isLeft(r) && !running.has(id) && isStoppedInLog(id))
+    .map(([sessionId, r]) => ({ sessionId, cwd: r.cwd || '', name: r.title || '', startedAt: Date.parse(r.createdAt) || 0, status: 'paused' }))
+}
 // Both tools' open chats, oldest first; a Codex one is busy while its log has an unfinished turn
-const liveSessions = (records = new Map()) => [...claudeSessions(), ...codexChats()].map(s => ({ ...s, title: records.get(s.sessionId)?.title || '' })).sort((a, b) => (a.startedAt || 0) - (b.startedAt || 0))
+const liveSessions = (records = new Map()) => {
+  const live = [...claudeSessions(), ...codexChats()]
+  return [...live, ...pausedChats(records, live)].map(s => ({ ...s, title: records.get(s.sessionId)?.title || '' })).sort((a, b) => (a.startedAt || 0) - (b.startedAt || 0))
+}
 // Every open chat, and whether its log can be read, for Check setup
 export const listChats = () => liveSessions(paseoRecords())
 export function checkChat(s) {
@@ -230,7 +248,7 @@ function listReady(p, { record, name, people, startedAt, hiddenUntil, now }) {
 
 // Paseo keeps one record per agent; the newest one that resumed a session speaks for it
 function paseoRecords() {
-  const root = path.join(PASEO, 'agents'), bySession = new Map()
+  const root = path.join(PASEO, 'agents'), bySession = new Map(), archived = new Map()
   let folders = []
   try { folders = fs.readdirSync(root) } catch { return bySession }
   for (const folder of folders) {
@@ -240,10 +258,13 @@ function paseoRecords() {
       if (!f.endsWith('.json')) continue
       try {
         const r = readJson(path.join(root, folder, f)), id = r.persistence?.sessionId
-        if (id && !r.archivedAt && !(bySession.get(id)?.updatedAt > r.updatedAt)) bySession.set(id, r)
+        if (id && r.archivedAt) { if (!(archived.get(id) > r.updatedAt)) archived.set(id, r.updatedAt); continue }
+        if (id && !(bySession.get(id)?.updatedAt > r.updatedAt)) bySession.set(id, r)
       } catch { /* being rewritten */ }
     }
   }
+  // A newer one was archived, so this older one does not speak for a chat that is closed
+  for (const [id, r] of bySession) r.isReplaced = archived.get(id) > r.updatedAt
   return bySession
 }
 
@@ -309,7 +330,7 @@ function jobNeeds(live, asking, now, hideAnswers) {
     const chats = live.filter(s => isJobOf(job, s.sessionId)), since = dismissedAt({ id: needId })
     // A dismissed job hides only what its chat had answered by then
     if (since) { for (const s of chats) hideAnswers(s.sessionId, since); return [] }
-    if (chats.some(s => asking.has(s.sessionId) || !/^(idle|shell)$/.test(s.status))) return []
+    if (chats.some(s => asking.has(s.sessionId) || !/^(idle|shell|paused)$/.test(s.status))) return []
     for (const s of chats) hideAnswers(s.sessionId, Infinity)
     return [{
       id: needId, person: key, agentId: '', who: 'Background job', session: nick(job.name), kind: 'background',
@@ -331,10 +352,7 @@ const isEscalated = p => [...p.t.pending.values()].some(d => d.isEscalated)
 
 const fileOf = p => tallies.get(p.t.file)
 // Every teammate the session has had, at a desk or not
-const teamTallies = (s, file) => {
-  const dir = path.join(file.slice(0, -6), 'subagents') + path.sep, crew = new Set(crewFiles(s))
-  return [...tallies].filter(([f, t]) => t.isRead && (f.startsWith(dir) || crew.has(f))).map(([, t]) => t)
-}
+const teamTallies = (s, file) => listMates(file, crewFiles(s))
 
 // The last review. Until every teammate's log was read once, nothing says it holds for their changes too
 function readTeamReview(s, read, people, logs) {
@@ -401,7 +419,7 @@ function readOffice(asked, isCounting = false, agentId = '') {
       const room = { session: s, record, name: nick(s.name, s.title), people: mine }
       const place = record ? null : placeOf(s)
       const requests = readRequests(s, record, mine, roster.fresh)
-      const asked = unanswered(needsOf({ ...room, now, requests, readAt: roster.fresh?.at })).map(n => ({ ...n, place }))
+      const asked = unanswered(needsOf({ ...room, now, requests, readAt: roster.fresh?.at })).map(n => ({ ...n, place, resume: resumeOf(n, s, record, mine[0].t.resetsAt, now) }))
       // An old reply raises no sign and keeps nobody at a desk
       const fresh = asked.filter(n => !n.isOld)
       for (const p of mine) {
@@ -436,6 +454,9 @@ function readOffice(asked, isCounting = false, agentId = '') {
         p.canAskCheck = p.lead && s.tool !== 'codex' && !!record && s.status === 'idle' && /^(stale|none|failed|unknown)$/.test(p.proof?.state || '') && !hasAskedCheck(p)
         // Something to read, and nobody of the team at work who could change it meanwhile
         const isAtRest = p.lead && s.status === 'idle' && !p.isShellRunning && !team.here.some(m => /^(working|thinking)$/.test(m.status))
+        // Until the log is read to its end, a reply just written would look like an old one
+        p.cold = isAtRest && !team.here.some(m => m.status === 'waiting') && s.tool !== 'codex' && !p.doubt && tally?.isRead && tally.offset >= p.t.offset ? readCold(tally, now) : null
+        p.usage = p.lead && !isCounting && !p.isUnreadable && opened.get(s.sessionId)?.use || null
         p.canAskCodex = isAtRest && s.tool !== 'codex' && !!record && p.changedAt > 0 && !(p.review?.state === 'approved' && !p.review.isEdited) && !hasAskedCodex(p)
       }
       const cost = record?.sessionMetrics?.find(m => m.label === 'Cost')?.value
@@ -487,7 +508,7 @@ function readOffice(asked, isCounting = false, agentId = '') {
   const warnings = isCounting ? [] : warningsOf(everyone, fileOf, now)
   const flagged = new Set([...needs.filter(n => !n.isOld), ...warnings].flatMap(x => x.people || x.person))
   const gone = new Set(people.filter(p => isResting(p, { want, people, flagged, tally: fileOf(p), now })))
-  const homeOf = (p, at) => ({ id: p.id, name: p.name, task: p.task, agentId: p.agentId, at, last: p.lastAction?.text || '', place: p.place, review: p.review || null, checkout: p.checkout, answer: p.answer || null, recall: p.recall || null, files: p.files || [] })
+  const homeOf = (p, at) => ({ id: p.id, name: p.name, task: p.task, agentId: p.agentId, at, last: p.lastAction?.text || '', place: p.place, review: p.review || null, checkout: p.checkout, answer: p.answer || null, recall: p.recall || null, files: p.files || [], usage: p.usage || null, cold: p.cold || null, context: p.context || null })
   const home = [...[...gone].map(p => homeOf(p, p.t.mtime)), ...wentHome.map(o => homeOf(o.person, o.at))]
   const listed = others.filter(o => o.isListed)
   const isOwn = n => n.person === want || n.person.startsWith(want + ':')

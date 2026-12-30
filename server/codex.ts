@@ -5,6 +5,7 @@ import path from 'node:path'
 import os from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { isAlive, readJson } from './claude.ts'
+import { isPlausibleReset } from './reset.ts'
 import { run } from './run.ts'
 import { clip, mask } from './text.ts'
 
@@ -50,14 +51,16 @@ function askOwners(ids) {
 // Logs sit in folders by date; older ones are compressed and left alone
 const logs = new Map()
 let listed = { at: 0, files: [] }
+function listLogs() {
+  if (Date.now() - listed.at > 1000) {
+    try { listed = { at: Date.now(), files: fs.readdirSync(path.join(CODEX, 'sessions'), { recursive: true }) } } catch { listed = { at: Date.now(), files: [] } }
+  }
+  return listed.files
+}
 function findLog(id) {
   if (logs.has(id) && fs.existsSync(logs.get(id))) return logs.get(id)
-  const root = path.join(CODEX, 'sessions')
-  if (Date.now() - listed.at > 1000) {
-    try { listed = { at: Date.now(), files: fs.readdirSync(root, { recursive: true }) } } catch { listed = { at: Date.now(), files: [] } }
-  }
-  const found = listed.files.find(f => f.endsWith(`-${id}.jsonl`))
-  if (found) logs.set(id, path.join(root, found))
+  const found = listLogs().find(f => f.endsWith(`-${id}.jsonl`))
+  if (found) logs.set(id, path.join(CODEX, 'sessions', found))
   return found && logs.get(id)
 }
 
@@ -89,6 +92,24 @@ function readMeta(file) {
     metas.set(file, meta)
     return meta
   } finally { fs.closeSync(fd) }
+}
+
+// The logs of every teammate a chat ever had, closed ones too; unsure when one that could be a teammate's can't be read
+export function listTeamLogs(id, file) {
+  if (!fs.existsSync(file)) return { files: [], isUnsure: true }
+  const dayOf = f => Date.parse(path.basename(f).slice(8, 18)), files = []
+  // Named after the local day they began, which a journey can set back by one
+  const since = dayOf(file) - 24 * 60 * 60_000, later = listLogs().filter(f => isCodexLog(f) && dayOf(f) >= since)
+  let isUnsure = !later.length
+  for (const f of later) {
+    const full = path.join(CODEX, 'sessions', f)
+    try {
+      const meta = f.endsWith('.jsonl') && readMeta(full)
+      if (!meta) isUnsure = true
+      else if (meta.lead === id) files.push(full)
+    } catch { isUnsure = true }
+  }
+  return { files, isUnsure }
 }
 
 // What the person first typed names a chat nothing else does; injected instructions are not logged as their messages
@@ -199,6 +220,8 @@ function readFailure({ error, reason }) {
   return /usage_limit|spend_limit|session_budget/.test(JSON.stringify(error.codex_error_info ?? '')) ? 'limit' : 'error'
 }
 const endTurn = ({ payload, timestamp }) => ({ type: 'system', subtype: 'turn_duration', timestamp, stopped: readFailure(payload), isCancelled: payload.type === 'turn_aborted' && !readFailure(payload) })
+// The latest reset among the limits that are used up
+const readResetsAt = (limits, at) => Math.max(0, ...[limits.primary, limits.secondary].filter(w => w?.used_percent >= 100).map(w => w.resets_at * 1000).filter(ms => isPlausibleReset(ms, at)))
 const parse = text => { try { return JSON.parse(text) } catch { return {} } }
 // Waiting on a teammate and briefing one are not commands
 const STEPS = { spawn_agent: { name: 'Agent', kind: 'team', text: 'Briefing a teammate' }, wait_agent: { name: 'TaskOutput', kind: 'team', text: 'Waiting for the team' } }
@@ -209,6 +232,7 @@ export function createReader() {
   // Only a chat set to ask the person can be waiting on them
   let model = '', folder = '', isAskingPerson = true
   const questions = new Set()
+  let resetsAt = 0
   // Every turn this can read ends items; one that ended without any, or a line of an unknown kind, is another format
   let hasItem = false, isStrange = false
   // Read from the middle of a log, the start of the turn may be in the part left out
@@ -261,8 +285,9 @@ export function createReader() {
     if (row.type !== 'event_msg') return []
     if (p.type === 'task_started') return [{ type: 'system', subtype: 'turn_start', timestamp }]
     isStrange ||= p.type === 'task_complete' && !hasItem
-    if (p.type === 'task_complete' || p.type === 'turn_aborted') return [endTurn(row)]
+    if (p.type === 'task_complete' || p.type === 'turn_aborted') return [{ ...endTurn(row), resetsAt }]
     if (p.type === 'token_count') {
+      if (p.rate_limits) resetsAt = readResetsAt(p.rate_limits, Date.parse(timestamp))
       const last = p.info?.last_token_usage, total = p.info?.total_token_usage
       if (!last) return []
       const cached = last.cached_input_tokens || 0

@@ -1,6 +1,6 @@
 // Runs the real page in headless Chrome: draw calls, frame rate and CPU, or repeatable screenshots.
 // node scripts/bench.mjs [perf|shots|list|smoke|panel|readme] [project root] [output folder]
-// ONLY=client,decide,stopped,blind,reader runs only those parts of panel
+// ONLY=client,decide,stopped,blind,reader,proof runs only those parts of panel
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -222,6 +222,11 @@ async function checkClient(check) {
   check('but not one the reading does not have, nor half of one', await ask({ choose: { name: 'show', isOn: true } }) === JSON.stringify([[], [answer('choice:show', 'refused')]]) && await ask({ choose: { name: 'notify', isOn: 'yes' } }) === '[[],[]]')
   reading.people[1].canAskCodex = false; check('Codex is not asked for somebody who cannot', await ask({ askCodex: 'p1' }) === JSON.stringify([[], [answer('codex:p1', reading.people[1].status === 'idle' ? 'refused' : 'busy')]]) && await ask({ askCodex: 'zz' }) === JSON.stringify([[], [answer('codex:zz', 'gone')]]))
   reading.people[1].canAskCodex = true; check('and only the id goes on for one who can', await ask({ askCodex: 'p1' }) === JSON.stringify([[['office.ask_codex', { person: 'p1' }]], [answer('codex:p1', 'sent')]]))
+  const stop = reading.needs[1], resumed = (status, id = stop.id) => JSON.stringify([[], [answer('resume:' + id, status)]])
+  stop.resume = { state: 'early', at: 1 }; check('a stop that is not ready is not continued, nor one that is gone', await ask({ resume: stop.id }) === resumed('refused') && await ask({ resume: 'zz' }) === resumed('gone', 'zz'))
+  stop.resume.state = 'ready'; check('a ready one passes on its id only', await ask({ resume: stop.id }) === JSON.stringify([[['office.resume', { needId: stop.id }]], [answer('resume:' + stop.id, 'sent')]]))
+  calls.length = 0; frame.onMessage({ resume: stop.id }); frame.onMessage({ resume: stop.id }); await new Promise(r => setImmediate(r))
+  check('and is sent once for two quick clicks', calls.length === 1)
   // An answer to read: only one the latest reading lists for that person, and its text comes back as it is
   const listed = person => ({ person, name: 'Demo', agentId: '', answer: { id: 'long', at: 1 } })
   reading.answers = [listed('p0')]; const page = { status: 'ready', at: 1, isCut: false, intro: [], sections: [] }, none = { at: 0, isCut: false, intro: [], sections: [] }
@@ -250,6 +255,8 @@ async function checkClient(check) {
   const behind = find(node); if (behind.ref) behind.ref.current = frame.ref.current; app.query = was
   calls.length = 0; posted.length = 0; behind.onMessage({ decide: chosen }); await new Promise(r => setImmediate(r))
   check('and none after a failed reading', calls.length === 0 && posted[0]?.answered.status === 'failed')
+  calls.length = 0; posted.length = 0; behind.onMessage({ resume: stop.id }); await new Promise(r => setImmediate(r))
+  check('nor is a chat continued then', calls.length === 0 && posted[0]?.answered.status === 'failed')
   reading.choices = { canChange: false, on: { notify: false } }; node = { type: full.addAgentPanel.Component, props }; while (typeof node.type === 'function') node = node.type(node.props)
   const locked = find(node); if (locked.ref) locked.ref.current = frame.ref.current
   posted.length = 0; calls.length = 0; locked.onMessage({ choose: { name: 'notify', isOn: true } })
@@ -309,6 +316,120 @@ async function checkRecall(check) {
   await run(`document.querySelector('#card .close').click(); document.querySelector('#switch').click(); __step(5)`)
   check('somebody is found by a file they changed', await found('ledger') === 'p1'); d.home = [{ id: 'gone', name: 'Lead', task: 'Old', agentId: '', at: now, last: '', files: [{ path: 'src/deep/invoice.ts', at: now, via: 'edit' }], recall: null }]; await post(d); await run('__step(5)'); check('also when they went home', await found('invoice') === 'gone'); check('a folder finds nobody until a slash is typed', await found('deep') === '' && await found('deep/ledger') === 'p1'); check('and by what they were asked', await found('total</b> right') === 'p0')
   await size(414, 800); await run(`document.querySelector('#find').value = ''; document.querySelector('#find').oninput(); document.querySelector('#groups [data-id=p0]').click(); __step(10)`); check('it fits a narrow panel', await run(`(() => { const r = document.querySelector('#card .recall').getBoundingClientRect(), c = document.querySelector('#card').getBoundingClientRect(); return r.left >= c.left && r.right <= c.right })()`)); await size(1400, 900)
+}
+
+// What a whole chat used, and what a chat that rested long reads again: on the card, the row and nowhere louder
+async function checkSpend(check) {
+  const text = sel => run(`document.querySelector(${JSON.stringify(sel)})?.textContent || ''`), isHidden = sel => run(`document.querySelector(${JSON.stringify(sel)}).hidden`), click = sel => run(`document.querySelector(${JSON.stringify(sel)}).click(); __step(10)`)
+  const shot = async name => (await sleep(300), fs.writeFileSync(path.join(out, name + '.png'), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64')))
+  const size = (width, height) => send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: false })
+  const now = office(12).now, used = { tokens: 9400000, byHelpers: 5828000, helpers: 7, isAtLeast: false }, cold = { since: now - 2 * 3600000, tokens: 320000 }, holds = { used: 310000, compactions: 1 }
+  const chat = (patch = {}) => { const d = office(12); Object.assign(d.people[0], { usage: used, context: holds, cold: null, ...patch }); return d }
+  const context = async patch => { await post(chat(patch)); await run('__step(5)'); return await isHidden('#card .context') ? '' : text('#card .context') }
+  const openTab = async () => { await run(`const t = document.querySelector('#tabs [data-tab=team]'); if (t.getAttribute('aria-selected') !== 'true') t.click(); __step(10)`) }
+  await size(1400, 900); await open('#virtual'); await run('__step(2)'); await recordRequests(); await post(chat()); await run('__step(10)'); await openTab(); await click('#list [data-id=p0]')
+  check('a lead card says what the chat used, its helpers, and what it holds', await context() === '9.4M tokens used, 62% by 7 helpers · holds 310k now, compacted once')
+  check('one helper is one', await context({ usage: { ...used, helpers: 1 } }) === '9.4M tokens used, 62% by 1 helper · holds 310k now, compacted once')
+  check('without helpers there is no share', await context({ usage: { ...used, helpers: 0, byHelpers: 0 } }) === '9.4M tokens used · holds 310k now, compacted once')
+  check('a tiny share is under 1%', (await context({ usage: { ...used, byHelpers: 1000 } })).includes(', under 1% by 7 helpers'))
+  check('a share is never 100%', (await context({ usage: { ...used, byHelpers: used.tokens - 1 } })).includes(', 99% by 7 helpers'))
+  check('a total with a log missing says At least', (await context({ usage: { ...used, isAtLeast: true } })).startsWith('At least 9.4M tokens used'))
+  check('999,600 tokens read as 1.0M', (await context({ usage: { ...used, tokens: 999600 } })).startsWith('1.0M tokens used'))
+  check('a thousand million is a B', (await context({ usage: { ...used, tokens: 6771903888 } })).startsWith('6.8B tokens used'))
+  check('without a total the card says what the chat holds', await context({ usage: null }) === 'Holds 310k tokens now, compacted once')
+  check('a total alone is shown', await context({ context: null }) === '9.4M tokens used, 62% by 7 helpers')
+  check('with neither there is no line', await context({ usage: null, context: null }) === '')
+  await context()
+  check('the facts of a lead keep the cost and leave the tokens to that line', (await text('#card .facts')).startsWith('$4.18 · ') && !(await text('#card .facts')).includes('tokens'))
+  await post(chat({ cost: undefined })); await run('__step(5)')
+  check('and without a cost show no tokens at all', !(await text('#card .facts')).includes('tokens'))
+  await post(chat({ cold })); await run('__step(5)')
+  check('a cold chat says what the next message reads', !await isHidden('#card .cold') && await text('#card .cold') === 'Last reply 2h ago. Your next message reads about 320k tokens again. For a new task, a new chat reads less.')
+  await shot('spend-card-wide')
+  await post(chat()); await run('__step(5)'); check('a chat that is not cold has no such line', await isHidden('#card .cold'))
+  await post(chat({ cold })); await run('__step(5)'); await click('#card .close'); await click('#list [data-id=p1]')
+  check('a helper card says what it holds and keeps its tokens', await text('#card .context') === 'Holds 310k tokens now, compacted once' && (await text('#card .facts')).includes('841k tokens in') && await isHidden('#card .cold'))
+  await click('#card .close')
+  // Nothing about a cold chat asks for you
+  const loud = () => run(`['#tabs', '#chips', '#counts', '#items', '#note'].map(s => document.querySelector(s).innerText).join('|')`)
+  await post(chat()); await run('__step(10)'); const calm = await loud(); await post(chat({ cold })); await run('__step(10)')
+  check('a cold chat adds no need, alert or chip', await loud() === calm)
+  const home = { id: 'gone', name: 'Lead', task: 'Old task', agentId: '', at: now - 3 * 3600000, last: 'Ran the tests', place: null, usage: used, context: holds, cold }
+  const listed = () => ({ ...chat({ cold }), home: [home], isList: true })
+  await post(listed()); await click('#switch')
+  const row = id => `#groups [data-id=${id}]`, line = 'Next message reads about 320k tokens again · 9.4M tokens used, 62% by 7 helpers'
+  const height = id => run(`document.querySelector('${row(id)}').offsetHeight`)
+  check('a lead row has the line, the cold part first, in full as its title', await text(row('p0') + ' .spend') === line && !await isHidden(row('p0') + ' .spend') && await run(`document.querySelector('${row('p0')} .spend').title`) === line)
+  check('and reads it out', (await run(`document.querySelector('${row('p0')}').getAttribute('aria-label')`)).endsWith(', ' + line))
+  check('a lead who went home has it too', await text(row('gone') + ' .spend') === line && !await isHidden(row('gone') + ' .spend'))
+  check('a helper row has no third line and keeps its height', await isHidden(row('p1') + ' .spend') && await height('p1') === 50 && await height('p0') > 60)
+  await shot('spend-list-wide')
+  await post({ ...chat({ usage: null, cold }), isList: true }); await run('__step(5)'); check('a row with only a cold chat says only that', await text(row('p0') + ' .spend') === 'Next message reads about 320k tokens again')
+  await post({ ...chat({ usage: null }), isList: true }); await run('__step(5)'); check('and one with neither is as before', await isHidden(row('p0') + ' .spend') && await height('p0') === 50)
+  // A row must not grow under the pointer, which would move the rows below it
+  const box = await run(`(() => { const b = document.querySelector('${row('p1')}').getBoundingClientRect(); return [b.x + 60, b.y + 20] })()`), point = (x, y) => send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y })
+  await point(...box); await post(listed()); await run('__step(5)'); const isStill = await isHidden(row('p0') + ' .spend')
+  await point(1, 899); await post(listed()); await run('__step(5)')
+  check('the line waits until nobody is on the rows', isStill && !await isHidden(row('p0') + ' .spend'))
+  await point(...box); const tall = await height('p0'), over = listed(); over.home = []; Object.assign(over.people[0], { usage: null, cold: null, steps: { done: 1, total: 3, text: 'Next', left: null } }); await post(over); await run('__step(5)')
+  check('and there an old line goes, while a new bar moves no row', await text(row('p0') + ' .spend') === '' && await height('p0') === tall)
+  await point(1, 899)
+  await post(listed()); await run(`__step(5); document.querySelector('${row('gone')}').click(); __step(10)`)
+  check('the card of a lead who went home shows both lines', !await isHidden('#card .context') && await text('#card .context') === '9.4M tokens used, 62% by 7 helpers · holds 310k now, compacted once' && !await isHidden('#card .cold') && (await text('#card .cold')).startsWith('Last reply 2h ago. '))
+  await click('#card .close')
+  await size(400, 800); await post(listed()); await run('__step(10)')
+  check('at 400 px the row line is cut, not the page', await run(`(() => { const b = document.querySelector('${row('p0')}'), s = b.querySelector('.spend'); return b.scrollWidth <= b.clientWidth && s.scrollWidth > s.clientWidth && s.getBoundingClientRect().right <= 400 && document.documentElement.scrollWidth <= 400 })()`))
+  await shot('spend-list-narrow')
+  await click(row('p0'))
+  check('and the card lines fit', await run(`(() => { const c = document.querySelector('#card'); return ['.context', '.cold'].every(s => { const e = c.querySelector(s); return !e.hidden && e.scrollWidth <= e.clientWidth && e.getBoundingClientRect().right <= c.getBoundingClientRect().right }) })()`))
+  await shot('spend-card-narrow')
+  await size(1400, 900); await visit(`http://127.0.0.1:${server.address().port}/?night#virtual`); await run('__step(2)'); await recordRequests(); await post(listed()); await run(`__step(10); document.querySelector('${row('p0')}').click(); __step(30)`)
+  await shot('spend-night')
+}
+
+// When the office can't tell whether a check ran, it says why, on the card and in the team list
+async function checkProofReasons(check) {
+  const text = sel => run(`document.querySelector(${JSON.stringify(sel)})?.textContent || ''`)
+  const size = (width, height) => send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
+  const shot = async name => (await run('window.__painted()'), fs.writeFileSync(path.join(out, name + '.png'), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64')))
+  const proved = (patch, who) => {
+    const d = office(12); d.needs = d.needs.filter(n => n.person !== 'p9')
+    Object.assign(d.people[9], { status: 'idle', now: null, lastAction: null, blocker: null, canAskCheck: true, proof: { state: 'unknown', command: 'go test ./...', what: 'go test', reason: 'pipe', checkedAt: 0, editedAt: 1, ...patch }, ...who })
+    return d
+  }
+  const say = async (patch) => { await post(proved(patch)); await run('__step(5)'); return text('#card .proof span') }
+  const row = '#list [data-id=p9] small', line = '#card .proof span'
+  const openRow = () => run(`const t = document.querySelector('#tabs [data-tab=team]'); if (t.getAttribute('aria-selected') !== 'true') t.click(); __step(10); document.querySelector('#list [data-id=p9]').click(); __step(30)`)
+  const isShown = sel => run(`(() => { const e = document.querySelector('${sel}'); return !e.hidden && e.offsetHeight > 0 })()`)
+  await size(1400, 900); await open('#virtual'); await run('__step(2)'); await post(proved()); await run('__step(10)'); await openRow()
+  const words = {
+    pipe: 'Ran go test, but a pipe hid the result', loop: 'Ran go test, but a loop or condition hid the result', after: 'Ran go test, but a later command hid the result',
+    script: "Ran go test among other commands, so its result isn't clear",
+    mixed: "Ran go test with other commands. One failed, can't tell which", tried: 'Ran go test, but the same command also changed files', empty: 'Ran go test, but it may have run no tests',
+    folder: "Ran go test, but can't tell in which folder", background: 'Started go test in the background, no result yet', stopped: 'go test stopped before it gave a result', write: 'Ran go test, but files may have changed since',
+  }
+  for (const [reason, said] of Object.entries(words)) { const got = await say({ reason }); check(`the card says "${said}" (${got})`, got === said) }
+  check('a check seen only on CI says so', await say({ state: 'none', reason: 'ci', command: '', what: '' }) === 'No check seen, only looked at CI')
+  for (const [name, patch] of [['no reason', { reason: '' }], ['an unlisted reason', { reason: 'other' }], ['no name for the check', { what: '' }]]) check(`with ${name} it only says it can't tell`, await say(patch) === "Can't tell if this was checked")
+  await say(); await shot('proof-wide')
+  check('the card keeps the whole command on hover, and the muted colour', await run(`document.querySelector('${line}').title === 'go test ./...' && getComputedStyle(document.querySelector('${line}')).color === 'rgb(100, 113, 111)'`))
+  check('an unknown check can be asked about', await isShown('#card .check') && await run(`!document.querySelector('#card .check').disabled`))
+  check('and puts no sign over anybody', await run(`(() => { const t = [...document.querySelectorAll('button.tag')].find(t => t.firstChild.textContent === 'Worker 9'); return t.children[1].hidden || t.dataset.blocker === 'work' })()`))
+  await run(`document.querySelector('#card .close').click(); document.querySelector('#list [data-id=p9]').scrollIntoView({ block: 'center' }); __step(10)`)
+  check('the team list says it too, in words', await text(row) === words.pipe && await isShown(row)); await shot('proof-list-wide')
+  await run(`document.querySelector('#switch').click()`); await run('__step(10)')
+  const listRow = '#groups [data-id=p9]', isSaid = async words => (await text(listRow + ' .does')).startsWith(words) && (await run(`document.querySelector('${listRow}').getAttribute('aria-label')`)).includes(words)
+  check('the list view shows it and reads it out', await isSaid(words.pipe)); await shot('proof-listview')
+  await post(proved({}, { status: 'working' })); await run('__step(5)')
+  check('but not for somebody at work', !(await isSaid(words.pipe)))
+  check('nor before a question', (await text('#groups [data-id=p4] .does')).startsWith('A task for worker 4'))
+  await post(proved()); await run(`document.querySelector('#switch').click()`); await run('__step(10)')
+  const long = 'x'.repeat(40), fits = (sel, box) => run(`(() => { const e = document.querySelector('${sel}'), r = e.getBoundingClientRect(), b = document.querySelector('${box}').getBoundingClientRect(); return e.offsetHeight > 0 && e.scrollWidth <= e.clientWidth + 1 && r.left >= b.left - 1 && r.right <= b.right + 1 && document.documentElement.scrollWidth <= 400 })()`)
+  await size(400, 800); await open('#virtual'); await run('__step(2)'); await post(proved({ what: long })); await run('__step(10)')
+  await run(`document.querySelector('#tabs [data-tab=team]').click(); __step(10); document.querySelector('#list [data-id=p9]').scrollIntoView({ block: 'center' }); __step(5)`)
+  check('a long name fits the list on a phone', await fits(row, '#list [data-id=p9]')); await shot('proof-list-narrow')
+  await openRow(); check('and the card', await fits(line, '#card')); await shot('proof-card-narrow')
+  await size(1400, 900)
 }
 
 // The switches sit above the setup check, and Codex is asked only on a second, separate click
@@ -1037,6 +1158,84 @@ async function checkDecide(check) {
   await size(1400, 900)
 }
 
+// A stopped chat is told to go on from its row or card, and several at once only after a second click
+async function checkResume(check) {
+  const sent = async () => { await delivered(); return run(`__sent.splice(0).join(' ')`) }
+  const text = sel => run(`document.querySelector(${JSON.stringify(sel)})?.textContent || ''`), click = sel => run(`document.querySelector(${JSON.stringify(sel)}).click(); __step(10)`)
+  const isThere = sel => run(`!!document.querySelector(${JSON.stringify(sel)})?.getClientRects().length`), isOff = sel => run(`document.querySelector(${JSON.stringify(sel)})?.disabled === true`)
+  const answered = async (id, status) => { await post({ answered: { key: 'resume:' + id, status } }); await run('__step(5)') }
+  const size = (width, height) => send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: false })
+  const shot = async name => (await sleep(300), fs.writeFileSync(path.join(out, name + '.png'), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64')))
+  const now = office(12).now, soon = now + 3600000, names = ['Demo shop', 'Payments page', 'Release notes', 'Docs cleanup']
+  const stops = (...states) => {
+    const d = office(12); d.needs = states.map((state, i) => ({ id: 's' + i, person: 'p' + i, agentId: 'agent-' + i, who: 'Worker ' + i, session: names[i], kind: 'stopped', text: 'The provider failed', context: '', options: [], answer: 'none', at: now - 60000, canDismiss: true, resume: { state, at: state === 'early' ? soon : 0 } }))
+    for (const n of d.needs) Object.assign(d.people.find(p => p.id === n.person), { stopped: 'error', status: 'idle', now: null, blocker: null })
+    return d
+  }
+  const fresh = async d => { await open('#virtual'); await run('__step(2)'); await recordRequests(); await post(d); await run('__step(10)'); await sent() }
+  const one = '#items [data-id=s0] [data-role=resume]', said = '#items [data-id=s0] .state', all = '#items [data-role=resume-all]', back = '#items [data-role=resume-back]', says = '#resume-says'
+  const sentence = 'This sends "Continue where you stopped." to: Demo shop, Payments page.'
+  const message = ids => ids.map(id => `{"resume":"${id}"}`).join(' ')
+  await size(1400, 900); await fresh(stops('ready'))
+  check('a stopped chat has Continue, and one alone has no bar', await text(one) === 'Continue' && !await isThere(all))
+  await run(`const b = document.querySelector('${one}'); b.click(); b.click(); __step(10)`)
+  check('two quick clicks send one message', await sent() === message(['s0']) && await isOff(one) && await text(said) === 'Sending…')
+  const results = { sent: 'Sent', gone: 'It already went on', asking: 'It waits for your OK. Open the chat', queued: 'A message is already waiting in the chat', refused: 'Open the chat to continue it', failed: 'Could not send. Try again', unsure: 'It may have arrived. Open the chat', again: 'Already asked to continue. Open the chat if nothing happens.', busy: 'It is working again' }
+  for (const [status, words] of Object.entries(results)) {
+    await answered('s0', status); const isAgain = ['asking', 'queued', 'failed', 'busy'].includes(status)
+    check(`the result ${status} is said, and ${isAgain ? 'it can be tried again' : 'the button is spent'}`, await text(said) === words && await isOff(one) !== isAgain && await run(`document.querySelector('${said}').getAttribute('role')`) === 'status')
+  }
+  await fresh(stops('ready')); await click(one); await answered('s0', 'gone'); const isSpent = await isOff(one)
+  for (let i = 0; i < 60 && await isOff(one); i++) { await sleep(200); await post(stops('ready')); await run('__step(5)') }
+  check('a stop that is still listed can be continued again after "It already went on"', isSpent && !await isOff(one) && await text(one) === 'Continue')
+  await fresh(stops('early', 'sent', 'codex', 'terminal'))
+  const clock = await run(`new Date(${soon}).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })`)
+  for (const [i, words] of [`The limit resets at ${clock}. Continue it after that, or open the chat to go on sooner.`, 'Already asked to continue. Open the chat if nothing happens.', "Codex chats can't be continued from here yet. Open the chat.", 'Continue it in its terminal.'].entries())
+    check(`no button, only words: ${words}`, (await text(`#items [data-id=s${i}]`)).includes(words) && !await isThere(`#items [data-id=s${i}] [data-role=resume]`))
+  const later = stops('early'); later.needs[0].resume.at = now + 3 * 86400000; await post(later); await run('__step(5)')
+  check('a reset on another day has its date', /resets at \d\d:\d\d on [^.]*\d[^.]*\. Continue/.test(await text('#items [data-id=s0]')))
+  const apart = stops('ready', 'early', 'ready', 'ready'); apart.needs[2].isOther = true; apart.needs[3].isOld = true; await fresh(apart)
+  check('the bar counts only watched chats that are ready now', !await isThere(all))
+  await fresh(stops('ready', 'ready'))
+  check('two ready ones have a bar', await text(all) === 'Continue all (2)' && !await isThere(back) && !await isThere(says))
+  await run(`document.querySelector('${all}').focus()`); await click(all)
+  check('the first click sends nothing and names the chats', await sent() === '' && await text(all) === 'Continue 2 chats' && await text(says) === sentence && await isThere(back))
+  check('the focus stays, and the button is described by the sentence', await run(`document.activeElement.dataset.role === 'resume-all' && document.activeElement.getAttribute('aria-describedby') === 'resume-says'`))
+  // Later than the guard for rows that just moved, so only the double-click rule can stop it
+  await run(`__step(30); document.querySelector('${all}').dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 })); __step(3)`); check('a double click is not a yes', await sent() === '' && await text(all) === 'Continue 2 chats')
+  await click(back); check('Not now goes back, with the focus on the first button', await sent() === '' && await text(all) === 'Continue all (2)' && !await isThere(says) && await run(`document.activeElement.dataset.role`) === 'resume-all')
+  // Chrome makes no click from a repeat sent this way, so the key event itself is asked whether it was stopped
+  const isStopped = more => run(`!document.querySelector('${all}').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...${JSON.stringify(more)} }))`)
+  check('a held key or a shortcut is not a yes, a plain press is', await isStopped({ repeat: true }) && await isStopped({ ctrlKey: true }) && !await isStopped({}))
+  const enter = () => send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' }), lift = () => send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 })
+  await run('__step(30)'); await enter(); await lift(); await run('__step(3)'); check('the keyboard asks too', await sent() === '' && await text(all) === 'Continue 2 chats')
+  await post(stops('ready', 'ready', 'ready')); await run('__step(5)')
+  check('one more stop starts it over', await sent() === '' && await text(all) === 'Continue all (3)' && !await isThere(says))
+  const swapped = stops('ready', 'ready', 'ready'); swapped.needs[2].id = 's9'; await click(all); await post(swapped); await run('__step(5)')
+  check('so does another stop in place of one', await text(all) === 'Continue all (3)' && !await isThere(says))
+  await post(stops('ready', 'ready')); await run('__step(5)'); await click(all); await shot('resume-wide'); await click(all)
+  check('the second click sends one message for each, and the bar goes', await sent() === message(['s0', 's1']) && !await isThere(all) && await run(`document.activeElement.dataset.id`) === 's0')
+  await fresh(stops('ready', 'early')); await click('#tabs [data-tab=team]'); await click('#list [data-id=p0]')
+  const card = '#card .resume button', line = '#card .resume span'
+  check('the card has the same button', await text(card) === 'Continue' && await isThere(card))
+  await run(`document.querySelector('${card}').focus()`); await post(stops('ready', 'early')); await run('__step(5)')
+  check('and a new reading keeps the focus on it', await run(`document.activeElement === document.querySelector('${card}')`))
+  await run(`const c = document.querySelector('${card}'); c.click(); c.click(); __step(10)`)
+  check('it sends one message and says so', await sent() === message(['s0']) && await isOff(card) && await text(line) === 'Sending…')
+  await answered('s0', 'failed'); check('a failed one can be tried again from the card', await text(line) === 'Could not send. Try again' && !await isOff(card))
+  await click('#card .close'); await click('#list [data-id=p1]'); check('before the reset the card has only the words', !await isThere(card) && (await text(line)).startsWith('The limit resets at '))
+  await click('#card .close'); await click('#list [data-id=p5]'); check('a card without a stop has none of it', !await isThere('#card .resume'))
+  await fresh(stops('ready', 'ready')); await post({ error: 'the plugin stopped' }); await run('__step(5)'); await sent(); await click(all); await click(one)
+  check('old news sends nothing', await sent() === '' && await isOff(one) && await isOff(all) && await text(all) === 'Continue all (2)')
+  await click('#tabs [data-tab=team]'); await click('#list [data-id=p0]'); check('nor from the card', await isOff(card))
+  await size(400, 800); await fresh({ ...stops('ready', 'ready', 'early', 'codex'), isList: true }); await run(`document.querySelector('#groups [data-id=p0]').click(); __step(10)`)
+  const fits = () => run(`document.documentElement.scrollWidth <= 400 && [...document.querySelectorAll('#card .resume, #items .go-all, #items .item')].every(e => e.scrollWidth <= e.clientWidth)`)
+  check('the card fits 400 px', await isThere(card) && await fits()); await shot('resume-card-narrow')
+  await click('#card .close'); await click('#tabs [data-tab=needs]'); await click(all)
+  check('so do the bar and the rows', await isThere(says) && await fits()); await shot('resume-narrow')
+  await size(1400, 900)
+}
+
 // A turn that did not finish is said everywhere, and never shown as finished
 async function checkStopped(check) {
   const text = sel => run(`document.querySelector(${JSON.stringify(sel)})?.textContent || ''`), click = sel => run(`document.querySelector(${JSON.stringify(sel)}).click(); __step(10)`)
@@ -1330,7 +1529,7 @@ if (mode === 'smoke') {
   await open('#virtual'); await run('__step(2)'); await feed(12); await run('__n.draws = 0; __step(90)'); check('reduced motion draws, but seldom', await run('__n.draws') > 0)
 } else if (mode === 'panel') {
   const check = (label, ok) => { console.log((ok ? 'ok    ' : 'FAIL  ') + label); if (!ok) errors.push(label) }
-  if (process.env.ONLY) for (const one of process.env.ONLY.split(',')) await { client: checkClient, decide: checkDecide, stopped: checkStopped, away: checkAway, blind: checkBlind, reader: checkReader, progress: checkProgress, choices: checkChoices, recall: checkRecall, list: checkList, review: checkReview }[one](check)
+  if (process.env.ONLY) for (const one of process.env.ONLY.split(',')) await { client: checkClient, decide: checkDecide, stopped: checkStopped, away: checkAway, blind: checkBlind, reader: checkReader, progress: checkProgress, choices: checkChoices, recall: checkRecall, spend: checkSpend, list: checkList, review: checkReview, proof: checkProofReasons, resume: checkResume }[one](check)
   else {
   checkIcon(check); await checkClient(check)
   const press = async key => { await send('Input.dispatchKeyEvent', { type: 'keyDown', key }); await run('__step(3)'); await send('Input.dispatchKeyEvent', { type: 'keyUp', key }) }
@@ -1346,7 +1545,7 @@ if (mode === 'smoke') {
   await click('#items .item:nth-child(1) .go'); check('a need with no chat shows the desk instead', (await sent()) === '' && !(await run(`document.querySelector('#card').hidden`)) && await run(`document.querySelector('#card .chat').hidden`))
   await press('Escape'); check('Esc closes the card first', await run(`document.querySelector('#card').hidden`) && await on() === 'needs')
   await press('Escape'); check('Esc then closes the panel', await on() === 'closed')
-  await checkWork(check); await checkProgress(check); await checkChoices(check); await checkRecall(check); await checkFold(check, { click, sent, press }); await open('#virtual'); await run('__step(2)'); await recordRequests(); await feed(12); await run('__step(300)'); await press('Escape')
+  await checkWork(check); await checkProgress(check); await checkChoices(check); await checkRecall(check); await checkSpend(check); await checkFold(check, { click, sent, press }); await open('#virtual'); await run('__step(2)'); await recordRequests(); await feed(12); await run('__step(300)'); await press('Escape')
   await press('p'); check('P opens pull requests', await on() === 'prs')
   await click('#items button.item'); check('a pull request asks for its GitHub page', (await sent()) === '{"url":"https://github.com/demo/demo/pull/102"}')
   await press('t'); check('T opens the team', await on() === 'team' && await run(`document.querySelectorAll('#list > button').length`) === 12)
@@ -1448,9 +1647,9 @@ if (mode === 'smoke') {
   check('a failed check signs only somebody who stopped', await sign(6) === 'Check failed' && await sign(9) === '' && await sign(1) === '')
   await click('#list [data-id=p0]'); check('the card lists the files and folds the rest', await text('#card .files h3') === '24 files changed' && await run(`document.querySelectorAll('#card .files > ul li').length === 5 && !document.querySelector('#card details').open && document.querySelectorAll('#card details li').length === 15`) && await text('#card details summary') === '19 more')
   await run(`document.querySelector('#card details').open = true`); await post(office(12)); await run('__step(5)'); check('the folded files stay open', await run(`document.querySelector('#card details').open`))
-  check('the card shows proof and chat size', await text('#card .proof span') === 'Checked 3m ago' && await run(`document.querySelector('#card .check').hidden && document.querySelector('#card .context').textContent === '310k tokens in this chat'`))
+  check('the card shows proof and chat size', await text('#card .proof span') === 'Checked 3m ago' && await run(`document.querySelector('#card .check').hidden && document.querySelector('#card .context').textContent === '9.4M tokens used, 62% by 7 helpers · holds 310k now'`))
   await click('#card .close'); await click('#list [data-id=p1]'); await sent()
-  check('compaction is counted', await text('#card .context') === '310k tokens in this chat, compacted once')
+  check('compaction is counted', await text('#card .context') === 'Holds 310k tokens now, compacted once')
   await click('#card .check'); await run(`document.querySelector('#card .check').click()`); check('a check is asked for once', (await sent()) === '{"askCheck":"p1"}' && !(await isOn('#card .check')))
   await answered('check:p1', 'refused'); check('a refused ask says so', await text('#card .check') === 'Open the chat to ask')
   const later = office(12); later.people[1].proof.editedAt += 1000; await post(later); await run('__step(5)'); check('a later edit can be asked about again', await isOn('#card .check'))
@@ -1601,7 +1800,7 @@ if (mode === 'smoke') {
   check('a pull request says how big it is', await text('#items .item:has(.size) .size') === '+120 -8, 4 files')
   check('and which other one changes the same files', await text('#items .same') === 'Same files as #103: a.js, b.js, c.js and 2 more')
   await post({ ...asked(), people: asked().people.map((p, i) => i === 3 ? { ...p, proof: { state: 'unknown', command: '', checkedAt: 0, editedAt: 1 } } : p) }); await run('__step(10)'); await openTab('team')
-  check("Can't tell is left off the team list", await run(`document.querySelector('#list [data-id=p3] small').hidden`))
+  check("Can't tell is said on the team list too", await text('#list [data-id=p3] small') === "Can't tell if this was checked" && await run(`!document.querySelector('#list [data-id=p3] small').hidden`))
   await click('#list [data-id=p3]'); check('and said on the card, with where the chat runs', await text('#card .proof span') === "Can't tell if this was checked" && (await text('#card .role')).endsWith('GoLand · shop'))
   await click('#card .close')
   // Codex people and what the office cannot be sure of about them
@@ -1698,8 +1897,10 @@ if (mode === 'smoke') {
   await checkList(check)
   await checkTrees(check)
   await checkReview(check)
+  await checkProofReasons(check)
   await checkDecide(check)
   await checkStopped(check)
+  await checkResume(check)
   await checkAway(check)
   await checkBlind(check)
   await checkReader(check)

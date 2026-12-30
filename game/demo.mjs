@@ -31,6 +31,7 @@ export const office = (count, isEmpty, at = Date.parse('2026-01-15T12:00:00Z')) 
     p.canAskCodex = !!p.lead && !!p.proof
     if (p.lead) p.recall = { asked: [{ text: 'Build the cart page, and make the total right when somebody uses a coupon.', at: now - 40 * 60000 }], answered: null }
     p.context = i % 4 === 3 ? null : { used: 310000, compactions: i % 4, tokensBeforeCompaction: i % 4 ? 780000 : undefined }
+    if (p.lead) p.usage = { tokens: 9400000, byHelpers: 5828000, helpers: 7, isAtLeast: false }
     // The lead's work went to Codex, which approved it
     p.review = i ? null : { state: 'approved', round: 2, count: 0, reason: '', at: now - 4 * 60000, isEdited: false }
     p.fileCount = i % 5 === 4 ? 0 : i ? 3 : 24
@@ -50,6 +51,8 @@ export function showcase(at) {
   Object.assign(demo.people[5], { tool: 'other', provider: 'OpenCode', name: 'OpenCode Security', model: '', tools: 0, log: [], now: null, lastAction: null, tokens: undefined, cost: undefined, busyMs: undefined, proof: null, canAskCheck: false, context: null, files: [], fileCount: 0 })
   // A second session, so the picture shows who leads whom
   Object.assign(demo.people[8], { lead: true, task: 'Payments page' }); demo.people[0].task = 'Demo shop checkout'
+  // It has rested long enough that its next message reads the chat again
+  Object.assign(demo.people[8], { usage: { tokens: 2100000, byHelpers: 640000, helpers: 3, isAtLeast: false }, cold: { since: demo.now - 2 * 3600000, tokens: demo.people[8].context.used } })
   // One ordinary command to allow or deny, and one that asks twice
   const command = (i, command, says, patch) => ({ ...demo.needs.find(n => n.person === 'p' + i), id: 'c' + i, agentId: 'agent-' + i, kind: 'permission', text: 'Run a command', context: '', options: [], descriptions: [], answer: 'decide', isOffer: false, canDismiss: false,
     permission: { command, folder: '/demo/shop', says, isBackground: false, isOutsideSandbox: false, isRisky: false, seal: 'demo-' + i, ...patch } })
@@ -73,7 +76,7 @@ export function showcase(at) {
   const builder = demo.people[1], step = (kind, text, peek) => ({ ...builder.now, kind, text, state: 'ok', peek })
   const test = { ...step('terminal', 'Running npm test -- src/cart', { title: 'npm test -- src/cart', lines: ['npm test -- src/cart'], out: ['PASS src/cart/total.test.js', 'PASS src/cart/coupon.test.js', 'Tests: 18 passed, 18 total'] }), state: 'running', at: demo.now - 42000 }
   Object.assign(builder, { now: test, lastAction: test, canAskCheck: false, log: [step('read', 'Reading src/cart/total.js'), step('code', 'Editing src/cart/items.js'), step('code', 'Editing src/cart/total.js'), test] })
-  demo.people[2].proof = { state: 'unknown', command: '', checkedAt: 0, editedAt: demo.now }
+  demo.people[2].proof = { state: 'unknown', command: 'npm test', what: 'npm test', reason: 'pipe', checkedAt: 0, editedAt: demo.now }
   for (const p of demo.prs) if (p.state === 'open' || p.state === 'draft') Object.assign(p, { additions: 24 * (p.number - 100), deletions: 4 * (p.number - 100), changedFiles: p.number - 99 })
   for (const [i, other] of [[0, 103], [2, 101]]) demo.prs[i].sameFiles = [{ number: other, files: ['src/cart/total.js', 'src/cart/coupon.js'], total: 2 }]
   Object.assign(demo.prs[2], { fix: 'checks', fixPerson: 'p1' })

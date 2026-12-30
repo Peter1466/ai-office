@@ -3,6 +3,7 @@
 import fs from 'node:fs'
 import { createReader, isCodexLog } from './codex.ts'
 import { describeTool, peekAt } from './describe.ts'
+import { readReset } from './reset.ts'
 import { Steps } from './steps.ts'
 import { clip, findQuestion, isCommandRow, isUserQueued, isUserRow, mask, readAsk, resultText, screenLines, plainWords } from './text.ts'
 
@@ -80,6 +81,8 @@ export class Transcript {
     this.steps = new Steps()
     // Why the last turn did not finish: "error" or "limit", and since when
     this.stopped = ''; this.stoppedAt = 0
+    // When the usage limit it stopped at resets; 0 when the log does not say
+    this.resetsAt = 0
     // The last thing done since the person wrote, which is what a turn without a written answer leaves
     this.workedAt = 0
     // Codex logs no busy flag, so its turns are followed here
@@ -193,7 +196,7 @@ export class Transcript {
     this.said = null; this.isEnded = false
   }
   // The same stop again, with nothing done in between, is still that stop. An answer from before is not what this turn came to
-  stop(why, at) { if (this.stopped !== why) this.stoppedAt = at; this.stopped = why; this.said = this.final = null; this.isEnded = false }
+  stop(why, at, resetsAt = 0) { if (this.stopped !== why) this.stoppedAt = at; this.stopped = why; this.resetsAt = why === 'limit' ? resetsAt : 0; this.said = this.final = null; this.isEnded = false }
   // What a turn that is over came to, in words or without any
   get outcome() { return this.final || (this.workedAt && !this.stopped ? this.said || { text: '', at: this.workedAt } : null) }
   question(isTurnOver) { return isTurnOver && this.said && findQuestion(this.said.text) ? this.said : this.ask }
@@ -230,7 +233,7 @@ export class Transcript {
           if (b === findLong(row)) this.long = this.said
         }
       }
-      if (row.isApiErrorMessage || CUT_OFF.has(row.message.stop_reason)) this.stop(readFailure(row), at)
+      if (row.isApiErrorMessage || CUT_OFF.has(row.message.stop_reason)) this.stop(readFailure(row), at, readReset(resultText(content), at))
     } else if (row.type === 'user') {
       this.lastAt = at
       const results = Array.isArray(content) ? content.filter(b => b.type === 'tool_result') : []
@@ -251,7 +254,7 @@ export class Transcript {
       if (isFromUser || typeof content === 'string') this.pending.clear()
     } else if (row.type === 'system' && row.subtype === 'turn_duration') {
       this.isBusy = false; this.isDone = true; this.pending.clear()
-      if (row.stopped) this.stop(row.stopped, at)
+      if (row.stopped) this.stop(row.stopped, at, row.resetsAt)
       // The person ended it, so it came to nothing they do not know
       if (row.isCancelled) { this.said = null; this.workedAt = 0 }
     }
