@@ -83,6 +83,7 @@ function codexChats(records) {
       // Paseo's title is the one the person sees on a chat it holds
       const name = records.get(s.sessionId)?.title || s.name
       try {
+        if (s.error) throw s.error
         const t = follow(s.file, false).dropTurnBefore(s.lockedAt)
         return { ...s, name, status: t.isBusy ? 'busy' : 'idle' }
       // Thrown again where the chat is read, so it still gets a row
@@ -105,8 +106,6 @@ export function checkChat(s) {
 }
 const logOf = s => s.tool === 'codex' ? s.file : sessionFile(s.sessionId, isLogGone)
 const crewFiles = s => (s.crew || []).map(c => c.jsonl)
-// Codex marks no teammate as finished, so its log says when its turn ended
-const crewOf = (s, file) => s.tool === 'codex' ? s.crew.map(c => ({ ...c, meta: { ...c.meta, finished: follow(c.jsonl, true).isDone } })) : listCrew(file)
 
 const bare = doing => { if (!doing) return null; const { name, input, limit, ...shown } = doing; return shown }
 const person = (t, extra) => ({
@@ -115,7 +114,7 @@ const person = (t, extra) => ({
 })
 
 // Whether somebody on a chat's team is still at it, however quiet their log
-const hasBusyMate = (session, people) => people.some(m => !m.lead && m.session === session && /^(working|thinking|waiting)$/.test(m.status))
+const hasBusyMate = (session, people) => people.some(m => !m.lead && m.session === session && (/^(working|thinking|waiting)$/.test(m.status) || m.doubt === 'failed'))
 
 // A lead with nothing running and nothing to show goes home, like anybody else
 function isResting(p, { want, people, flagged, tally, now }) {
@@ -149,25 +148,37 @@ const makeUnreadLead = (s, number, doubt) => person(new Transcript(''), {
   ...listLeadFields(s, number, ''), status: readStatus(String(s.status || 'idle'), undefined), startedAt: s.startedAt || 0, doubt, updatedAt: s.updatedAt || s.startedAt || 0,
 })
 
+// A teammate whose log failed says so, with what its file says of its age
+const markFailed = (t, stat) => t.isFailed && { status: 'idle', doubt: 'failed', isUnreadable: true, startedAt: stat.birthtimeMs, updatedAt: stat.mtimeMs }
+
 function teamOf(s, file, isWaiting) {
-  const crew = crewOf(s, file), here = []
+  // Each teammate is read alone, so one bad log does not take the team with it
+  const logs = new Map(), readMate = jsonl => {
+    if (!logs.has(jsonl)) try { logs.set(jsonl, follow(jsonl, true)) } catch (error) {
+      warnOnce(jsonl, 'a teammate could not be read', error)
+      logs.set(jsonl, Object.assign(new Transcript(''), { isFailed: true }))
+    }
+    return logs.get(jsonl)
+  }
+  // Codex marks no teammate as finished, so its log says when its turn ended
+  const crew = s.tool === 'codex' ? s.crew.map(c => ({ ...c, meta: { ...c.meta, finished: readMate(c.jsonl).isDone } })) : listCrew(file), here = []
   const now = Date.now(), typeOf = meta => (meta.agentType || 'agent').split(':').at(-1), hired = new Map(), desks = new Map()
   // A call still pending means the step is running or held, so it outlasts a quiet log
   const isQuietTooLong = (quiet, isPending) => quiet > (!isPending ? QUIET_MEANS_GONE : isWaiting ? Infinity : CALL_IS_LOST)
   const isOver = ({ meta, stat, jsonl }) => meta.finished || stat.mtimeMs < s.startedAt
-    || (now - stat.mtimeMs > QUIET_MEANS_GONE && isQuietTooLong(now - stat.mtimeMs, !!follow(jsonl, true).current()))
+    || (now - stat.mtimeMs > QUIET_MEANS_GONE && isQuietTooLong(now - stat.mtimeMs, !!readMate(jsonl).current()))
   // A standing job is held by whoever is on it now, or else by the last one who was
   for (const c of crew) if (isStandingMember(s.sessionId, c.meta)) { const job = jobOf(typeOf(c.meta)); desks.set(job, [...(desks.get(job) || []), c]) }
   for (const [job, all] of desks) {
     const busy = all.filter(c => !isOver(c)), holders = busy.length ? busy : all.slice(-1); hired.set(job, holders.length)
     holders.forEach(({ jsonl, meta, stat }, i) => {
-      const t = follow(jsonl, true), doing = t.current(), isResting = isOver({ meta, stat, jsonl })
+      const t = readMate(jsonl), doing = t.current(), isResting = isOver({ meta, stat, jsonl })
       // A teammate left idle goes home, and walks back in under the same id when the job has work
       if (isResting && !doing && now - stat.mtimeMs > STAYS_AFTER_DONE) return
       here.push(person(t, {
         id: `${s.sessionId}:${job}:${i}`, session: s.sessionId, lead: false, name: [modelName(t.model || meta.model, true), job, i > 0 && i + 1].filter(Boolean).join(' '), role: mask(typeOf(meta)),
         task: mask(isResting ? `Last job: ${meta.description || 'none'}` : meta.description || 'No task description'),
-        status: isResting ? 'idle' : doing?.asks ? 'waiting' : doing ? 'working' : 'thinking', ...(isResting && { now: null }),
+        status: isResting ? 'idle' : doing?.asks ? 'waiting' : doing ? 'working' : 'thinking', ...(isResting && { now: null }), ...markFailed(t, stat),
       }))
     })
   }
@@ -177,13 +188,13 @@ function teamOf(s, file, isWaiting) {
     const quiet = Date.now() - stat.mtimeMs
     const isFromEarlierRun = stat.mtimeMs < s.startedAt
     if (isFromEarlierRun || (meta.finished && quiet > STAYS_AFTER_DONE)) return
-    const t = follow(jsonl, true), now = t.current()
+    const t = readMate(jsonl), now = t.current()
     if (!meta.finished && isQuietTooLong(quiet, !!now)) return
     here.push(person(t, {
       id: base(jsonl).slice(0, -6), session: s.sessionId, lead: false,
       name: [modelName(t.model || meta.model, true), job, nth > 1 && nth].filter(Boolean).join(' '),
       role: mask(meta.name && meta.name !== type ? `${type} · ${meta.name}` : type), task: mask(meta.description || 'No task description'),
-      status: meta.finished ? 'done' : now?.asks ? 'waiting' : now ? 'working' : 'thinking',
+      status: meta.finished ? 'done' : now?.asks ? 'waiting' : now ? 'working' : 'thinking', ...markFailed(t, stat),
     }))
   })
   return { here }
@@ -316,16 +327,25 @@ function readOffice(asked, isCounting = false) {
   let isScanning = false
   const seats = chosen.length + others.filter(o => o.isHere).length
   const numberOf = i => seats > 1 ? ` ${i + 1}` : ''
+  // Nothing is read of it: its row says why, and its session file still says when it waits for you
+  const readUnread = (s, number, doubt) => {
+    const record = records.get(s.sessionId), place = record ? null : placeOf(s)
+    const lead = { ...makeUnreadLead(s, number, doubt), agentId: record?.id || '', isUnreadable: true, place }
+    const found = unanswered(needsOf({ session: s, record, name: nick(s.name), people: [lead], now })).map(n => ({ ...n, place }))
+    return { lead: { ...lead, blocker: found.length ? { kind: 'you', text: 'Needs you', since: found[0].at } : null }, found }
+  }
   for (const s of chosen) {
     const number = numberOf(chosen.indexOf(s))
-    // Nothing is read of it: its row says why, with what its session file says
-    const addUnread = doubt => people.push({ ...makeUnreadLead(s, number, doubt), agentId: records.get(s.sessionId)?.id || '', isUnreadable: true, place: records.has(s.sessionId) ? null : placeOf(s) })
+    const addUnread = doubt => {
+      const { lead, found } = readUnread(s, number, doubt)
+      people.push(lead); needs.push(...found.map(n => ({ ...n, isOther: false })))
+    }
     try {
       if (s.error) throw s.error
       const file = logOf(s)
       if (!file) {
         // Nothing was asked of it yet, so there is nothing to miss
-        if (s.promptedAt) addUnread('missing')
+        if (s.promptedAt || isHeld(s, records.get(s.sessionId))) addUnread('missing')
         continue
       }
       const record = records.get(s.sessionId), team = teamOf(s, file, isHeld(s, record))
@@ -371,14 +391,15 @@ function readOffice(asked, isCounting = false) {
   // Every other live chat can still be waiting on the person: its lead only, from the tail of its log
   for (const s of live) {
     if (chosen.includes(s)) continue
+    const addHeld = doubt => needs.push(...readUnread(s, '', doubt).found.map(n => ({ ...n, isOther: !isShown(s) })))
     try {
       if (s.error) throw s.error
       const file = logOf(s)
-      if (!file) continue
+      if (!file) { addHeld('missing'); continue }
       const record = records.get(s.sessionId), people = [leadOf(s, file, '')]
       const found = unanswered(needsOf({ session: s, record, name: nick(s.name), people, now, requests: readRequests(s, record, people, roster.fresh) }))
       needs.push(...found.map(n => ({ ...n, place: record ? null : placeOf(s), isOther: !isShown(s), ...(!isShown(s) && { answer: 'none' }) })))
-    } catch (error) { warnOnce(s.sessionId, 'a chat could not be read', error) }
+    } catch (error) { warnOnce(s.sessionId, 'a chat could not be read', error); addHeld('failed') }
   }
   // Agents known only through Paseo: a desk when shown, and what they wait on either way
   const seated = [], wentHome = []

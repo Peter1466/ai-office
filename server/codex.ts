@@ -72,7 +72,8 @@ function readMeta(file) {
       if (!got) break
       text += chunk.toString('utf8', 0, got)
     }
-    // Throws while the line is still being written, and is tried again
+    // Still being written, and tried again
+    if (!text.includes('\n')) return null
     const first = JSON.parse(text.slice(0, text.indexOf('\n')))
     // A chat that starts in an unknown way still shows, as one the office can't read
     const { cwd, source, thread_source, timestamp, session_id } = first.payload || {}
@@ -141,7 +142,12 @@ function openThreads() {
       if (!file) return []
       const stat = fs.statSync(file)
       if (isWithoutLsof && Date.now() - stat.mtimeMs > RECENTLY_WRITTEN) return []
-      return [{ id, pid, file, stat, meta: readMeta(file), lockedAt: fs.statSync(path.join(LOCKS, id + '.lock')).mtimeMs }]
+      const lockedAt = fs.statSync(path.join(LOCKS, id + '.lock')).mtimeMs
+      try {
+        const meta = readMeta(file)
+        return meta ? [{ id, pid, file, stat, meta, lockedAt }] : []
+      // A log that fails from the start still gets a row, which says so
+      } catch (error) { return [{ id, pid, file, stat, meta: { cwd: '', startedAt: stat.birthtimeMs, isOwnThread: true, lead: '' }, lockedAt, error }] }
     } catch { return [] }
   })
 }
@@ -150,8 +156,8 @@ export function liveSessions() {
   // Without lsof nothing tells an open chat from a closed one, so Windows lists none
   if (process.platform === 'win32') return []
   const threads = openThreads()
-  return threads.filter(t => t.meta.isOwnThread).map(({ id, pid, file, meta, lockedAt }) => ({
-    tool: 'codex', sessionId: id, pid, file, lockedAt, cwd: meta.cwd, startedAt: meta.startedAt, name: titleOf(id) || firstPromptOf(file) || path.basename(meta.cwd || '') || 'Codex chat',
+  return threads.filter(t => t.meta.isOwnThread).map(({ id, pid, file, meta, lockedAt, error }) => ({
+    tool: 'codex', sessionId: id, pid, file, lockedAt, error, cwd: meta.cwd, startedAt: meta.startedAt, name: titleOf(id) || firstPromptOf(file) || path.basename(meta.cwd || '') || 'Codex chat',
     crew: threads.filter(t => t.meta.lead === id).sort((a, b) => a.meta.startedAt - b.meta.startedAt).map(t => ({ jsonl: t.file, meta: t.meta.teammate, stat: t.stat })),
   }))
 }

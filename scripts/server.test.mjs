@@ -2895,3 +2895,49 @@ test('a log moved to another project folder is found again', () => {
   assert.equal(readRow(s).doubt, 'missing')
   assert.deepEqual([readRow(s).doubt, readRow(s).model !== ''], ['', true])
 })
+
+test('a teammate whose log fails says so, and takes nobody with it', needsModes, t => {
+  configure(BASE)
+  t.mock.method(console, 'warn', () => {})
+  const step = id => ({ rows: [called(id, 'Read', { file_path: '/tmp/demo/a' })] })
+  const s = makeSession([asked('Start'), said('They are on it.')], { team: { good: step('m1'), bad: step('m2') } })
+  const file = path.join(process.env.CLAUDE_CONFIG_DIR, 'projects', '-tmp-demo', s.id, 'subagents', 'agent-bad.jsonl')
+  fs.chmodSync(file, 0)
+  try {
+    const people = officeRpc.output.parse(officeState(s.id)).people
+    assert.deepEqual(people.map(p => [p.id, p.doubt, p.isUnreadable]), [[s.id, '', false], ...people.slice(1).map(p => [p.id, p.id === 'agent-bad' ? 'failed' : '', p.id === 'agent-bad'])])
+    assert.deepEqual(people.map(p => p.id).sort(), [s.id, 'agent-bad', 'agent-good'].sort())
+  } finally { fs.chmodSync(file, 0o600) }
+})
+
+test('a chat that waits for you still says so when its log fails or is not there', needsModes, t => {
+  configure(BASE)
+  t.mock.method(console, 'warn', () => {})
+  const failing = makeSession([asked('Start')], { status: 'waiting' }), lost = makeUnlogged({ status: 'waiting' }), other = makeSession([asked('Start')])
+  fs.chmodSync(failing.file, 0)
+  try {
+    for (const want of ['all', other.id]) {
+      const found = officeRpc.output.parse(officeState(want)).needs.filter(n => [failing.id, lost.id].includes(n.person))
+      assert.deepEqual(found.map(n => [n.person, n.text]).sort(), [[failing.id, 'This session is waiting for you'], [lost.id, 'This session is waiting for you']].sort(), want)
+    }
+    assert.deepEqual([failing, lost].map(s => [readRow(s).doubt, readRow(s).status]), [['failed', 'waiting'], ['missing', 'waiting']])
+  } finally {
+    fs.chmodSync(failing.file, 0o600)
+    for (const s of [failing, lost]) fs.rmSync(path.join(process.env.CLAUDE_CONFIG_DIR, 'sessions', s.id + '.json'))
+  }
+})
+
+test('a Codex log that fails from the start gets a row; a half-written first line does not yet', needsCodex, () => withCodex(async () => {
+  configure({ ...BASE, show: [] })
+  const warned = [], warn = console.warn
+  console.warn = text => warned.push(text)
+  const shut = makeThread(prompted('Start demo')), half = makeThread([]), garbled = makeThread([]), good = makeThread(prompted('Start demo'))
+  write(half.file, '{"type":"session_meta","pay')
+  write(garbled.file, 'not a log\n')
+  fs.chmodSync(shut.file, 0)
+  try {
+    const state = await untilCodex(r => [shut, garbled, good].every(s => r.people.some(p => p.id === s.id)))
+    assert.deepEqual([shut, garbled, half].map(s => state.people.find(p => p.id === s.id)?.doubt), ['failed', 'failed', undefined])
+    assert.ok(!state.sessions.some(x => x.id === half.id))
+  } finally { console.warn = warn; fs.chmodSync(shut.file, 0o600) }
+}))
