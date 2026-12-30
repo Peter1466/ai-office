@@ -169,6 +169,17 @@ export function liveSessions() {
   }))
 }
 
+// Has lsof asked again on the next look, since a closed chat may have been opened since
+export const forgetHolders = () => { if (!asked.isBusy) asked.names = '' }
+// Where the chats of Codex's own reviewers work, which have no desk, and whether any open chat could be missing
+export function readStrays() {
+  if (process.platform === 'win32') return { folders: [], isUnknown: fs.existsSync(CODEX) }
+  const ids = listLocks(), threads = openThreads(), leads = new Set(threads.filter(t => t.meta.isOwnThread).map(t => t.id))
+  const isHeld = id => isWithoutLsof || (owners.has(id) ? isAlive(owners.get(id)) : isNewLock(id))
+  const isAnswered = !ids.length || (!areHoldersUnknown() && !asked.isBusy && asked.names === ids.join())
+  return { folders: threads.filter(t => !t.meta.isOwnThread && !leads.has(t.meta.lead)).map(t => t.meta.cwd), isUnknown: !isAnswered || ids.filter(isHeld).length > threads.length }
+}
+
 const asFolder = cwd => String(cwd || '').startsWith('file:') ? fileURLToPath(cwd) : cwd
 // A login shell wraps the command in most rows
 const commandOf = command => !Array.isArray(command) ? String(command ?? '') : command.length === 3 && /^-l?c$/.test(command[1]) ? command[2] : command.join(' ')

@@ -97,6 +97,12 @@ export function sameFilesOf(pr, all) {
     return shared.length ? [{ number: o.number, files: shared.slice(0, 3).map(p => mask(path.basename(p))), total: shared.length }] : []
   })
 }
+// The pull request that ends in this commit, the open one first and then the newest; only what was already read
+export function findPrByHead(head) {
+  const found = [...views.values()].map(v => v.pr).filter(pr => head && pr?.head === head)
+  const [pr] = found.sort((a, b) => isUnmerged(b) - isUnmerged(a) || b.number - a.number || a.url.localeCompare(b.url))
+  return pr ? { number: pr.number, url: pr.url, state: pr.state } : null
+}
 // Whether GitHub has been heard from about this one, well or badly
 export const isSettled = url => !!views.get(url)?.pr || !!views.get(url)?.isSettled
 // gh failed or is missing and nothing was ever read, which is not the same as there being nothing
