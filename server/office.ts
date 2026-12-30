@@ -5,11 +5,12 @@ import path from 'node:path'
 import os from 'node:os'
 import { createHash } from 'node:crypto'
 import { dismissedAt, hasAskedCheck, hasAskedFix, isDismissed } from './answer.ts'
-import { CLAUDE, listCrew, liveSessions as claudeSessions, readJson, sessionFile } from './claude.ts'
-import { liveSessions as codexSessions } from './codex.ts'
+import { CLAUDE, areSessionsUnsure, listCrew, liveSessions as claudeSessions, readJson, sessionFile } from './claude.ts'
+import { readCheckout } from './checkout.ts'
+import { liveSessions as codexSessions, readStrays } from './codex.ts'
 import { blockerOf, isHeld, needsOf, warningsOf, OLD_AFTER } from './attention.ts'
 import { fixOf, isSettled, isUnreadable, prState, sameFilesOf } from './github.ts'
-import { listOthers, makeOther, OTHER, titleOf } from './others.ts'
+import { isOtherProvider, listOthers, makeOther, OTHER, titleOf } from './others.ts'
 import { readRoster } from './roster.ts'
 import { filesOf, lastChangeOf, proofOf } from './proof.ts'
 import { readReview } from './review.ts'
@@ -26,7 +27,7 @@ export { describeTool } from './describe.ts'
 export { readPr } from './github.ts'
 export { isPrCreate } from './scan.ts'
 
-const PASEO = process.env.PASEO_HOME || path.join(os.homedir(), '.paseo')
+export const PASEO = process.env.PASEO_HOME || path.join(os.homedir(), '.paseo')
 const STAYS_AFTER_DONE = 3 * 60_000
 const QUIET_MEANS_GONE = 15 * 60_000
 // An answer nobody looked at is listed this long
@@ -106,6 +107,8 @@ export function checkChat(s) {
   } catch { return 'unreadable' }
 }
 const logOf = s => s.tool === 'codex' ? s.file : sessionFile(s.sessionId, isLogGone)
+// The last folder somebody worked in, or the chat's when that one is in no repository
+const checkoutOf = (p, s) => readCheckout(p.t.cwd) || readCheckout(s.cwd)
 const crewFiles = s => (s.crew || []).map(c => c.jsonl)
 
 const bare = doing => { if (!doing) return null; const { name, input, limit, ...shown } = doing; return shown }
@@ -331,7 +334,7 @@ function readOffice(asked, isCounting = false) {
   // Nothing is read of it: its row says why, and its session file still says when it waits for you
   const readUnread = (s, number, doubt) => {
     const record = records.get(s.sessionId), place = record ? null : placeOf(s)
-    const lead = { ...makeUnreadLead(s, number, doubt), agentId: record?.id || '', isUnreadable: true, place }
+    const lead = { ...makeUnreadLead(s, number, doubt), agentId: record?.id || '', isUnreadable: true, place, checkout: isCounting ? null : readCheckout(s.cwd) }
     const found = unanswered(needsOf({ session: s, record, name: nick(s.name), people: [lead], now })).map(n => ({ ...n, place }))
     return { lead: { ...lead, blocker: found.length ? { kind: 'you', text: 'Needs you', since: found[0].at } : null }, found }
   }
@@ -368,6 +371,7 @@ function readOffice(asked, isCounting = false) {
         p.isUnreadable = p.t.isUnreadable || /^(missing|failed)$/.test(p.doubt || '')
         p.doubt ||= p.isUnreadable ? 'format' : ''
         p.place = place
+        p.checkout = isCounting ? null : checkoutOf(p, s)
         p.blocker = blockerOf(p, room, fresh, now)
         if (tally?.isRead) {
           // Only a terminal chat says "shell"; for the others the log tells
@@ -408,6 +412,7 @@ function readOffice(asked, isCounting = false) {
   const seated = [], wentHome = []
   for (const { agent, task, isListed, isHere } of others) {
     const other = makeOther(agent, { number: numberOf(chosen.length + seated.length), task, now })
+    other.person.checkout = isCounting ? null : readCheckout(agent.cwd)
     needs.push(...other.needs.map(n => ({ ...n, isOther: !isListed })))
     if (!isHere) continue
     // One that failed stays a day, to be seen
@@ -424,7 +429,7 @@ function readOffice(asked, isCounting = false) {
   const warnings = warningsOf(people, fileOf, now)
   const flagged = new Set([...needs.filter(n => !n.isOld), ...warnings].flatMap(x => x.people || x.person))
   const gone = new Set(people.filter(p => isResting(p, { want, people, flagged, tally: fileOf(p), now })))
-  const homeOf = (p, at) => ({ id: p.id, name: p.name, task: p.task, agentId: p.agentId, at, last: p.lastAction?.text || '', place: p.place, review: p.review || null })
+  const homeOf = (p, at) => ({ id: p.id, name: p.name, task: p.task, agentId: p.agentId, at, last: p.lastAction?.text || '', place: p.place, review: p.review || null, checkout: p.checkout })
   const home = [...[...gone].map(p => homeOf(p, p.t.mtime)), ...wentHome.map(o => homeOf(o.person, o.at))]
   const listed = others.filter(o => o.isListed)
   const isOwn = n => n.person === want || n.person.startsWith(want + ':')
@@ -451,6 +456,31 @@ function readOffice(asked, isCounting = false) {
   return { state, isScanning, isReading: isScanning || isReading, isUnread }
 }
 export const officeReading = readOffice
+
+// Where every open chat, its team and Paseo's other agents work, shown or not; isUnsure when somebody's folder can't be told
+export function listWorkplaces(agents) {
+  const records = paseoRecords(), live = liveSessions(records), strays = readStrays(), places = []
+  let isUnsure = areSessionsUnsure() || strays.isUnknown
+  const add = (place, folders) => { isUnsure ||= !folders.every(Boolean); places.push({ ...place, folders: folders.filter(Boolean) }) }
+  for (const s of live) {
+    const record = records.get(s.sessionId), chat = { chat: s.sessionId, person: s.sessionId, name: nick(s.name), agentId: record?.id || '', isHidden: !isShown(s) }
+    isUnsure ||= checkChat(s) === 'unreadable'
+    let folder = s.cwd, team = []
+    try {
+      const file = !s.error && logOf(s)
+      if (file) { folder = follow(file, false).cwd || s.cwd; team = teamOf(s, file, isHeld(s, record)).here }
+    } catch { isUnsure = true }
+    add(chat, [s.cwd, folder])
+    for (const p of team) add({ ...chat, person: p.id, name: p.name }, [p.t.cwd])
+  }
+  const isRead = a => live.some(s => [a.persistence?.sessionId, a.runtimeInfo?.sessionId].includes(s.sessionId) || records.get(s.sessionId)?.id === a.id)
+  for (const a of agents.filter(a => !isRead(a))) {
+    const raw = titleOf(a)
+    add({ chat: a.id, person: isOtherProvider(a.provider) ? OTHER + a.id : '', name: nick(raw), agentId: a.id, isHidden: !isShownName(raw) }, [a.cwd])
+  }
+  for (const folder of strays.folders) add({ chat: '', person: '', name: '', agentId: '', isHidden: true }, [folder])
+  return { places, isUnsure }
+}
 
 export const officeState = want => readOffice(want).state
 // What the panel's badge shows, over every chat

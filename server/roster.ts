@@ -15,16 +15,21 @@ export function watchPaseo(handle) {
   if (!handle) state = newState()
 }
 
-async function listAgents(handle) {
-  const agents = []
+async function listPages(ask) {
+  const all = []
   let cursor
   do {
-    const { entries, pageInfo } = await handle.agents.list({ page: { limit: PAGE, ...(cursor && { cursor }) } })
-    agents.push(...entries.map(e => e.agent))
+    const { entries, pageInfo } = await ask({ page: { limit: PAGE, ...(cursor && { cursor }) } })
+    all.push(...entries)
     cursor = pageInfo?.hasMore ? pageInfo.nextCursor : null
   } while (cursor)
-  return agents.filter(a => a.status !== 'closed' && !a.archivedAt)
+  return all
 }
+export async function listAgents(handle, options = {}) {
+  const entries = await listPages(page => handle.agents.list({ ...options, ...page }))
+  return entries.map(e => e.agent).filter(a => a.status !== 'closed' && !a.archivedAt)
+}
+export const listWorkspaces = handle => listPages(page => handle.workspaces.list({ includeBackground: true, ...page }))
 
 // "fresh" is for what an agent may do, nothing once a look hangs or fails; "listed" is only for who has a desk
 export function readRoster(now) {

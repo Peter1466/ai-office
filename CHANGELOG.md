@@ -4,6 +4,14 @@ To update: `paseo plugin update ai-office`
 
 **From 0.1.0:** run `paseo plugin update agent-office`. Your copy keeps the id `agent-office`, shows the new name, and keeps your settings. Only if you want the new id too: `paseo plugin remove agent-office`, then `paseo plugin install git:Peter1466/ai-office`.
 
+## 0.8.0
+
+- **Worktrees:** a new tab lists the worktrees of every project with a live chat or an open Paseo workspace, up to 100, with its branch, who works in it, its pull request, and what deleting it would lose. It says "Nothing to lose" only when it could read everything.
+- **Copy the remove command** for those. The office never deletes anything itself.
+- **Before you archive** a workspace in Paseo, it warns about a changed `.env` file, another worktree inside, or an unfinished rebase or merge.
+- **Branch and worktree** on every card and row, for Claude Code and Codex.
+- It now also runs `git`, only to read and never over the network.
+
 ## 0.7.0
 
 - **Claude builds, Codex reviews:** turn on `codexReview` and, after its own review, your Claude Code chat asks Codex to review medium and large tasks, at most twice. It needs `workflow` and a signed-in Codex.

@@ -3275,3 +3275,501 @@ test('Codex chats are unknown when lsof itself fails', needsCodex, () => withCod
   assert.equal(codex.state, 'unknown', codex.found)
   assert.doesNotMatch(codex.found, /chats? open:/)
 }))
+
+const { findRepo, isNetworkPath, readCheckout } = await load('checkout.ts')
+const { askGit } = await load('git.ts')
+const { checkArchive, quotePath, readRemoveCommand, readWorktrees } = await load('worktrees.ts')
+const { views } = await load('scan.ts')
+const { removeCommandRpc, worktreesRpc } = await import(new URL('../shared/office.ts', import.meta.url).href)
+// Real repositories, made with no settings but their own
+const GIT_HOME = path.join(HOME, 'git-home'), REAL_PATH = process.env.PATH
+fs.mkdirSync(GIT_HOME)
+function git(cwd, ...args) {
+  const clean = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^GIT_/i.test(name)))
+  const env = { ...clean, PATH: REAL_PATH, HOME: GIT_HOME, USERPROFILE: GIT_HOME, GIT_CONFIG_NOSYSTEM: '1', GIT_ALLOW_PROTOCOL: 'file' }
+  const made = spawnSync('git', ['-c', 'user.name=Demo', '-c', 'user.email=demo@localhost', '-c', 'commit.gpgsign=false', ...args], { cwd, env, encoding: 'utf8' })
+  assert.equal(made.status, 0, `git ${args.join(' ')}: ${made.stderr}${made.error || ''}`)
+  return made.stdout.trim()
+}
+// A repository whose main branch is on a remote, as of the last fetch
+function makeRepo({ hasRemote = true } = {}) {
+  const root = path.join(HOME, 'repos', String(++made)), main = path.join(root, 'demo')
+  for (const [name, text] of [['a', 'one\n'], ['lib/b', 'two\n'], ['.gitignore', 'node_modules/\n.env*\ndist/\n*.pyc\n']]) write(path.join(main, name), text)
+  git(main, 'init', '-qb', 'main'); git(main, 'config', 'core.autocrlf', 'false')
+  git(main, 'add', '.'); git(main, 'commit', '-qm', 'start')
+  if (hasRemote) git(main, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
+  const add = (name, folder = path.join(root, name)) => { git(main, 'worktree', 'add', '-q', '-b', 'feat/' + name, folder); return folder }
+  const commit = (folder, text = 'more\n') => { fs.appendFileSync(path.join(folder, 'a'), text); git(folder, 'commit', '-qam', 'more'); return git(folder, 'rev-parse', 'HEAD') }
+  return { root, main, add, commit }
+}
+const page = entries => async () => ({ entries, pageInfo: { hasMore: false, nextCursor: null } })
+const holding = ({ agents = [], workspaces = [] } = {}) => ({ agents: { list: page(agents.map(agent => ({ agent }))) }, workspaces: { list: page(workspaces) } })
+const inWorkspace = (id, folder, isPaseoOwnedWorktree, extra = {}) => ({ id, name: id, workspaceDirectory: folder, archivingAt: null, gitRuntime: { isPaseoOwnedWorktree }, ...extra })
+// Runs with only these chats open: one in each folder given
+async function withChats(folders, run) {
+  const was = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE }
+  configure(OPEN_BOOK)
+  fs.rmSync(path.join(process.env.CLAUDE_CONFIG_DIR, 'sessions'), { recursive: true, force: true })
+  fs.rmSync(process.env.CODEX_HOME, { recursive: true, force: true })
+  Object.assign(process.env, { HOME: GIT_HOME, USERPROFILE: GIT_HOME })
+  try { return await run(folders.map(cwd => makeSession([asked('Start', { cwd })], { cwd }))) } finally {
+    for (const [name, value] of Object.entries(was)) if (value === undefined) delete process.env[name]; else process.env[name] = value
+    fs.rmSync(path.join(process.env.CLAUDE_CONFIG_DIR, 'sessions'), { recursive: true, force: true })
+  }
+}
+async function readTrees(paseo = holding()) {
+  const reply = worktreesRpc.output.parse(await readWorktrees(paseo, true))
+  return { ...reply, of: folder => reply.rows.find(r => r.folder === path.basename(folder)) }
+}
+const NO_WORK = { changed: 0, unpushed: 0, stashes: 0, env: 0, ignored: 0 }
+const says = (row, verdict, work = {}, doubts = []) => assert.deepEqual([row?.verdict, row?.work, row && [...row.doubts].sort()], [verdict, { ...NO_WORK, ...work }, [...doubts].sort()], row?.folder)
+
+test('a project whose chats are over is still listed while Paseo has it open, unless "show" leaves it out', async () => {
+  const repo = makeRepo(), tree = repo.add('over'), listed = async workspaces => (await readTrees(holding({ workspaces }))).rows.length
+  await withChats([], async () => {
+    assert.equal(await listed([]), 0)
+    assert.equal(await listed([inWorkspace('w1', tree, false)]), 2)
+    assert.equal(await listed([inWorkspace('w1', tree, false, { archivingAt: 'now' })]), 0)
+    configure({ ...OPEN_BOOK, show: ['something else'] })
+    assert.equal(await listed([inWorkspace('w1', tree, false)]), 0)
+    configure({ ...OPEN_BOOK, show: ['w1'] })
+    assert.equal(await listed([inWorkspace('w1', tree, false)]), 2)
+  })
+})
+
+test('each worktree says what deleting it would lose, and "nothing" only when everything was read', async () => {
+  const repo = makeRepo(), gitDirOf = folder => git(folder, 'rev-parse', '--absolute-git-dir')
+  // How each one is left, and what is said of it
+  const cases = {
+    clean: [() => {}, 'nothing'],
+    known: [t => { write(path.join(t, 'node_modules', 'x', '.env'), 'x'); write(path.join(t, 'lib', 'b.pyc'), 'x') }, 'nothing'],
+    edited: [t => write(path.join(t, 'a'), 'changed\n'), 'work', { changed: 1 }],
+    staged: [t => { write(path.join(t, 'a'), 'changed\n'); git(t, 'add', 'a') }, 'work', { changed: 1 }],
+    untracked: [t => { write(path.join(t, 'new', 'one'), 'x'); write(path.join(t, 'new', 'two'), 'x') }, 'work', { changed: 2 }],
+    unpushed: [t => { repo.commit(t); repo.commit(t) }, 'work', { unpushed: 2 }],
+    stashed: [t => { write(path.join(t, 'a'), 'changed\n'); git(t, 'stash', '-q'); write(path.join(t, 'a'), 'again\n'); git(t, 'stash', 'push', '-qm', 'a: note') }, 'work', { stashes: 2 }],
+    secret: [t => { write(path.join(t, '.env'), 'x'); write(path.join(t, 'lib', '.env.local'), 'x') }, 'work', { env: 2 }],
+    ignored: [t => write(path.join(t, 'dist', 'x'), 'x'), 'unknown', { ignored: 1 }, ['ignored']],
+    venv: [t => write(path.join(t, '.env', 'x'), 'x'), 'unknown', { ignored: 1 }, ['ignored']],
+    both: [t => { write(path.join(t, 'a'), 'changed\n'); write(path.join(t, 'dist', 'x'), 'x') }, 'work', { changed: 1, ignored: 1 }, ['ignored']],
+    missing: [t => fs.rmSync(t, { recursive: true }), 'unknown', {}, ['missing']],
+    locked: [t => git(t, 'worktree', 'lock', t), 'unknown', {}, ['locked']],
+    detached: [t => git(t, 'checkout', '-q', '--detach'), 'unknown', {}, ['detached']],
+    // Committed off the branch, then switched back: nothing but this worktree names that commit
+    strayed: [t => { git(t, 'checkout', '-q', '--detach'); repo.commit(t, 'stray\n'); git(t, 'checkout', '-q', 'feat/strayed') }, 'unknown', {}, ['detached']],
+    // The branch's own log keeps what was amended or rebased away
+    amended: [t => { repo.commit(t, 'first\n'); git(t, 'commit', '-q', '--amend', '-m', 'again'); git(t, 'reset', '-q', '--hard', 'main') }, 'nothing'],
+    // The steps in between are replaced by the commit the rebase ended with
+    squashed: [t => {
+      repo.commit(t, 'first\n')
+      for (const text of ['second\n', 'third\n']) { fs.appendFileSync(path.join(t, 'a'), text); git(t, 'commit', '-qa', '--fixup', ':/more') }
+      git(t, '-c', 'sequence.editor=true', '-c', 'core.editor=true', 'rebase', '-q', '-i', '--autosquash', 'main'); git(t, 'update-ref', 'refs/remotes/origin/squashed', 'HEAD')
+      assert.equal(git(t, 'rev-list', '--count', 'main..HEAD'), '1')
+    }, 'nothing'],
+    // Only this worktree sees such a ref
+    kept: [t => { git(t, 'update-ref', 'refs/worktree/kept', git(t, 'commit-tree', '-m', 'kept', 'HEAD^{tree}')) }, 'unknown', {}, ['detached']],
+    packaged: [t => git(t, 'init', '-q', path.join(t, 'node_modules', 'tool')), 'unknown', {}, ['nested']],
+    scoped: [t => git(t, 'init', '-q', path.join(t, 'lib', 'node_modules', '@demo', 'tool')), 'unknown', {}, ['nested']],
+    assumed: [t => { git(t, 'update-index', '--assume-unchanged', 'a'); write(path.join(t, 'a'), 'changed\n') }, 'unknown', {}, ['hidden-edits']],
+    skipped: [t => { git(t, 'update-index', '--skip-worktree', 'a'); write(path.join(t, 'a'), 'changed\n') }, 'unknown', {}, ['hidden-edits']],
+    outer: [t => repo.add('inner', path.join(t, 'node_modules', 'inner')), 'unknown', {}, ['nested']],
+    // git status is silent about a repository made in a folder that has tracked files
+    tracked: [t => { git(path.join(t, 'lib'), 'init', '-q'); git(path.join(t, 'lib'), 'add', 'b'); git(path.join(t, 'lib'), 'commit', '-qm', 'inner') }, 'unknown', {}, ['nested']],
+    submodule: [t => { git(t, 'update-index', '--add', '--cacheinfo', `160000,${git(t, 'rev-parse', 'HEAD')},sub`); git(t, 'commit', '-qm', 'sub'); git(t, 'update-ref', 'refs/remotes/origin/sub', 'HEAD'); fs.mkdirSync(path.join(t, 'sub')) }, 'unknown', {}, ['submodule']],
+    // The .git file of the worktree is replaced by a repository of its own
+    replaced: [t => { fs.rmSync(path.join(t, '.git')); git(t, 'init', '-qb', 'feat/replaced'); git(t, 'add', '.'); git(t, 'commit', '-qm', 'start') }, 'unknown', {}, ['git']],
+  }
+  for (const name of ['rebase-merge', 'rebase-apply', 'MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'BISECT_LOG', 'sequencer', 'index.lock']) cases['op-' + name.replace('.', '-')] = [t => write(path.join(gitDirOf(t), name), ''), 'unknown', {}, ['operation']]
+  for (const [name, [leave]] of Object.entries(cases)) leave(repo.add(name))
+  await withChats([repo.main], async () => {
+    const { rows, left, of } = await readTrees()
+    assert.equal(left, 0)
+    for (const [name, [, ...said]] of Object.entries(cases)) says(of(name), ...said)
+    says(of(repo.main), 'main')
+    assert.deepEqual([rows[0].project, rows[0].branch, of('clean').branch, of('detached').branch], ['demo', 'main', 'feat/clean', ''])
+    assert.deepEqual(rows.filter(r => r.remove !== 'none').map(r => [r.folder, r.remove]), [['amended', 'copy'], ['clean', 'copy'], ['known', 'copy'], ['inner', 'copy'], ['squashed', 'copy']])
+    assert.doesNotMatch(JSON.stringify(rows), /b\.pyc|\.env\.local/, 'names of ignored files stay on the server')
+  })
+})
+
+test('a commit made while rebasing off any branch is not safe, and a finished rebase of a branch is', async () => {
+  const repo = makeRepo(), [stray, plain] = ['stray', 'plain'].map(name => repo.add(name))
+  git(repo.main, 'branch', 'theirs')
+  repo.commit(plain, 'plain\n')
+  git(repo.main, 'update-ref', 'refs/remotes/origin/theirs', repo.commit(stray, 'theirs\n')); git(stray, 'reset', '-q', '--hard', 'theirs')
+  git(repo.main, 'update-ref', 'refs/remotes/origin/main', repo.commit(repo.main, 'ours\n'))
+  const rebase = folder => {
+    assert.throws(() => git(folder, 'rebase', 'main'), /CONFLICT|could not apply/)
+    write(path.join(folder, 'a'), `one\n${path.basename(folder)}\n`); git(folder, 'add', 'a'); git(folder, '-c', 'core.editor=true', 'rebase', '--continue')
+  }
+  git(stray, 'checkout', '-q', '--detach', 'origin/theirs'); rebase(stray); git(stray, 'checkout', '-q', 'feat/stray')
+  rebase(plain); git(repo.main, 'update-ref', 'refs/remotes/origin/plain', git(plain, 'rev-parse', 'HEAD'))
+  await withChats([repo.main], async () => {
+    const { of } = await readTrees()
+    says(of(stray), 'unknown', {}, ['detached'])
+    says(of(plain), 'nothing')
+  })
+})
+
+test('a file a filter shortens for git may hold more than the commit, and a filter no file uses is no doubt', async () => {
+  const repo = makeRepo(), old = new Date('2025-01-01T00:00:00Z')
+  const use = (name, filter) => {
+    const folder = repo.add(name), file = path.join(folder, 'x.nb')
+    write(path.join(folder, '.gitattributes'), `*.nb filter=${filter}\n`); write(file, 'code\nOUT hours\n'); fs.utimesSync(file, old, old)
+    git(folder, 'add', '.'); git(folder, 'commit', '-qm', name); git(folder, 'update-ref', 'refs/remotes/origin/' + name, 'HEAD')
+    return folder
+  }
+  git(repo.main, 'config', 'filter.strip.clean', "sed '/^OUT/d'"); git(repo.main, 'config', 'filter.odd.name.clean', 'cat'); git(repo.main, 'config', 'filter.lfs.clean', 'cat')
+  const strip = use('strip', 'strip'), large = use('large', 'lfs')
+  await withChats([repo.main], async () => {
+    says((await readTrees()).of(strip), 'unknown', {}, ['hidden-edits'])
+    says((await readTrees()).of(large), 'unknown', {}, ['hidden-edits'])
+    // Its name can't be looked for, so it counts as used
+    git(repo.main, 'config', '--unset', 'filter.odd.name.clean')
+    says((await readTrees()).of(strip), 'unknown', {}, ['hidden-edits'])
+    says((await readTrees()).of(large), 'nothing')
+  })
+})
+
+test('a repository that leaves something out makes every worktree doubtful', async () => {
+  const read = async (repo, folder = repo.add('one')) => withChats([repo.main], async () => (await readTrees()).of(folder))
+  const alone = makeRepo({ hasRemote: false })
+  says(await read(alone), 'unknown', {}, ['no-remote'])
+  const partial = makeRepo()
+  git(partial.main, 'config', 'remote.origin.promisor', 'true')
+  says(await read(partial), 'unknown', {}, ['partial'])
+  const source = makeRepo(), shallow = { main: path.join(source.root, 'copy') }, folder = path.join(source.root, 'cut')
+  source.commit(source.main)
+  git(source.root, 'clone', '-q', '--depth', '1', pathToFileURL(source.main).href, shallow.main)
+  git(shallow.main, 'worktree', 'add', '-q', '-b', 'cut', folder)
+  says(await read(shallow, folder), 'unknown', {}, ['shallow'])
+  const unnamed = makeRepo()
+  write(path.join(unnamed.main, 'a'), 'changed\n')
+  git(unnamed.main, 'stash', 'store', '-m', 'from a script', git(unnamed.main, 'stash', 'create'))
+  says(await read(unnamed), 'unknown', {}, ['git'])
+  // Then only the folder of the chat is known, and says so
+  const broken = makeRepo()
+  broken.add('one')
+  fs.appendFileSync(path.join(broken.main, '.git', 'config'), '[broken\n')
+  await withChats([broken.main], async () => {
+    const { rows } = await readTrees()
+    assert.equal(rows.length, 1)
+    says(rows[0], 'unknown', {}, ['git'])
+  })
+})
+
+test('a folder git could not read is a doubt, though git exits well', needsModes, async () => {
+  const repo = makeRepo(), one = repo.add('one'), shut = path.join(one, 'shut')
+  fs.mkdirSync(shut); fs.chmodSync(shut, 0)
+  try { await withChats([repo.main], async () => says((await readTrees()).of(one), 'unknown', {}, ['git'])) } finally { fs.chmodSync(shut, 0o755) }
+})
+
+test('an edit kept to the same size and time is found, whatever the repository says of checking', async () => {
+  const repo = makeRepo(), one = repo.add('one'), file = path.join(one, 'a'), old = new Date('2025-01-01T00:00:00Z')
+  git(repo.main, 'config', 'core.checkStat', 'minimal'); git(repo.main, 'config', 'core.trustctime', 'false')
+  fs.utimesSync(file, old, old); git(one, 'status')
+  const { ctimeMs } = fs.statSync(file)
+  // git compares whole seconds
+  while (Math.floor(Date.now() / 1000) <= Math.floor(ctimeMs / 1000)) await sleep(50)
+  fs.writeFileSync(file, 'eno\n'); fs.utimesSync(file, old, old)
+  await withChats([repo.main], async () => {
+    assert.equal(git(one, '--no-optional-locks', 'status', '--porcelain'), '', 'git alone sees nothing')
+    // Windows keeps no such time of change
+    if (process.platform !== 'win32') says((await readTrees()).of(one), 'work', { changed: 1 })
+  })
+})
+
+test('commits a pull request already has are not called unpushed', async () => {
+  const repo = makeRepo(), [one, two] = ['one', 'two'].map(name => repo.add(name)), head = repo.commit(one)
+  repo.commit(two, 'other\n')
+  const keep = (number, state, sha) => views.set(`https://github.com/octo/trees/pull/${number}`, { pr: { number, state, head: sha, url: `https://github.com/octo/trees/pull/${number}` }, askedAt: Date.now() })
+  keep(4, 'merged', head); keep(5, 'closed', head); keep(6, 'open', 'f'.repeat(40)); views.set('https://github.com/octo/trees/pull/7', { pr: null })
+  try {
+    await withChats([repo.main], async () => {
+      const { of } = await readTrees()
+      says(of(one), 'nothing')
+      assert.deepEqual(of(one).pr, { number: 5, url: 'https://github.com/octo/trees/pull/5', state: 'closed' })
+      says(of(two), 'work', { unpushed: 1 })
+      assert.equal(of(two).pr, null)
+      keep(3, 'open', head)
+      assert.equal((await readTrees()).of(one).pr.number, 3, 'an open one comes first')
+      repo.commit(one)
+      says((await readTrees()).of(one), 'work', { unpushed: 2 })
+    })
+  } finally { for (const n of [3, 4, 5, 6, 7]) views.delete(`https://github.com/octo/trees/pull/${n}`) }
+})
+
+test('a worktree somebody works in is in use: a lead, a teammate, a hidden chat or an agent of Paseo', async () => {
+  const repo = makeRepo(), [lead, mate, hidden, other, idle, free, outer] = ['lead', 'mate', 'hidden', 'other', 'idle', 'free', 'outer'].map(name => repo.add(name))
+  const inner = repo.add('inner', path.join(outer, 'node_modules', 'inner'))
+  await withChats([path.join(lead, 'lib'), inner], async ([, inside]) => {
+    configure({ ...OPEN_BOOK, show: ['demo'] })
+    const s = makeSession([asked('Start', { cwd: repo.main })], { cwd: repo.main, name: 'Demo team', team: {
+      far: { rows: [asked('Go', { cwd: repo.main }), called('w1', 'Read', { file_path: 'a' }), { ...result('w1'), cwd: mate }] },
+      near: { rows: [{ ...asked('Go'), cwd: repo.main }] },
+    } })
+    // A folder that is gone again counts as the one it was in
+    makeSession([asked('Start', { cwd: path.join(hidden, 'gone') })], { cwd: hidden, name: 'private chat' })
+    const agents = [inRoster('here', { cwd: other }), inRoster('paused', { provider: 'claude', title: 'Demo paused', cwd: idle, persistence: null })]
+    const { of } = await readTrees(holding({ agents }))
+    const seen = folder => [of(folder).verdict, of(folder).chats.map(c => c.person), of(folder).hiddenChats]
+    assert.deepEqual([lead, mate, hidden, other, idle, free].map(seen), [
+      ['use', [of(lead).chats[0].person], 0], ['use', ['agent-far'], 0], ['use', [], 1], ['use', ['paseo:here'], 0], ['use', [''], 0], ['nothing', [], 0],
+    ])
+    assert.deepEqual([of(idle).chats[0].name, of(idle).chats[0].agentId], ['Demo paused', 'paused'])
+    assert.deepEqual(seen(inner), ['use', [inside.id], 0])
+    says(of(outer), 'unknown', {}, ['nested'])
+    assert.deepEqual(seen(repo.main), ['main', [s.id], 0], 'a team beside its lead is one chat')
+    assert.doesNotMatch(JSON.stringify([of(hidden)]), /private/)
+  })
+})
+
+test('a chat is found through a link to its folder', { skip: process.platform === 'win32' && 'links need rights on Windows' }, async () => {
+  const repo = makeRepo(), one = repo.add('one'), link = path.join(repo.root, 'link')
+  fs.symlinkSync(path.join(one, 'lib'), link)
+  await withChats([repo.main, link], async () => assert.equal((await readTrees()).of(one).verdict, 'use'))
+})
+
+test('nothing is safe to delete while a chat could be missing', async () => {
+  const repo = makeRepo(), one = repo.add('one'), broken = path.join(process.env.CLAUDE_CONFIG_DIR, 'sessions', 'broken.json')
+  await withChats([repo.main], async () => {
+    says((await readTrees()).of(one), 'nothing')
+    const silent = { ...holding(), agents: { list: async () => { throw new Error('no answer') } } }
+    says((await readTrees(silent)).of(one), 'unknown', {}, ['chats'])
+    for (const text of ['{"pid":', `{"pid":${process.pid}}`]) {
+      write(broken, text)
+      says((await readTrees()).of(one), 'unknown', {}, ['chats'])
+    }
+    fs.rmSync(broken)
+    const lost = makeSession([asked('Start')], { cwd: repo.main })
+    write(lost.file, 'not a log\n'.repeat(30))
+    says((await readTrees()).of(one), 'unknown', {}, ['chats'])
+  })
+})
+
+test('a Codex chat opened again since lsof last answered is seen, and a silent lsof is a doubt', needsCodex, () => withCodex(async () => {
+  const repo = makeRepo(), one = repo.add('one')
+  await withChats([repo.main], async () => {
+    const s = makeThread(prompted('Start demo'), { pid: 999999999, meta: { cwd: one } }), old = new Date(Date.now() - 10 * MINUTE)
+    fs.utimesSync(s.lock, old, old)
+    says((await readTrees()).of(one), 'nothing')
+    write(path.join(HOME, 'codex-bin', 'holders'), `p${process.pid}\nn${s.lock}\n`)
+    assert.equal((await readTrees()).of(one).verdict, 'use')
+    write(path.join(HOME, 'codex-bin', 'lsof'), '#!/bin/sh\nkill -9 $$\n')
+    fs.rmSync(s.lock); makeThread(prompted('Start demo'), { meta: { cwd: repo.main } })
+    assert.deepEqual((await readTrees()).of(one).doubts, ['chats'])
+  })
+}))
+
+test('a worktree of Paseo is archived there, and one whose owner is not known gets no command', async () => {
+  const repo = makeRepo(), [one, two] = ['one', 'two'].map(name => repo.add(name)), kept = repo.add('kept', path.join(process.env.PASEO_HOME, 'worktrees', 'kept'))
+  await withChats([repo.main], async () => {
+    const removals = async paseo => { const { of } = await readTrees(paseo); return [one, two, kept].map(t => [of(t).verdict, of(t).remove]) }
+    assert.deepEqual(await removals(holding({ workspaces: [inWorkspace('w1', path.join(one, 'lib'), true), inWorkspace('w2', two, false)] })), [['nothing', 'paseo'], ['nothing', 'copy'], ['nothing', 'none']])
+    assert.deepEqual(await removals(holding({ workspaces: [inWorkspace('w1', one, undefined)] })), [['nothing', 'none'], ['nothing', 'copy'], ['nothing', 'none']])
+    assert.deepEqual(await removals({ ...holding(), workspaces: { list: async () => { throw new Error('no answer') } } }), [['nothing', 'none'], ['nothing', 'none'], ['nothing', 'none']])
+  })
+})
+
+test('reading a worktree starts no program its repository names, and writes nothing', needsShell, async () => {
+  const repo = makeRepo(), one = repo.add('one'), marker = path.join(repo.root, 'ran'), script = path.join(repo.root, 'script'), index = path.join(git(one, 'rev-parse', '--absolute-git-dir'), 'index')
+  write(script, `#!/bin/sh\necho "$0" >> '${marker}'\ncat\n`); fs.chmodSync(script, 0o755)
+  write(path.join(repo.main, '.git', 'info', 'attributes'), '* filter=demo\n')
+  for (const key of ['core.fsmonitor', 'filter.demo.clean', 'filter.demo.smudge', 'filter.demo.process']) git(repo.main, 'config', key, `'${script}'`)
+  git(repo.main, 'config', 'filter.demo.required', 'true')
+  // The same size, so git has to compare the text
+  fs.writeFileSync(path.join(one, 'a'), 'eno\n')
+  const before = fs.readFileSync(index)
+  await withChats([repo.main], async () => says((await readTrees()).of(one), 'work', { changed: 1 }, ['hidden-edits']))
+  assert.equal(fs.existsSync(marker), false)
+  assert.ok(before.equals(fs.readFileSync(index)), 'the index is as it was')
+  spawnSync('git', ['status'], { cwd: one, env: { ...process.env, PATH: REAL_PATH, HOME: GIT_HOME } })
+  assert.ok(fs.existsSync(marker), 'git alone would have run it')
+})
+
+test('what the environment says of a repository is not followed', async () => {
+  const repo = makeRepo(), one = repo.add('one'), busy = makeRepo(), was = { ...process.env }
+  write(path.join(busy.main, 'a'), 'changed\n')
+  await withChats([repo.main], async () => {
+    Object.assign(process.env, { GIT_DIR: path.join(busy.main, '.git'), GIT_WORK_TREE: busy.main, GIT_INDEX_FILE: path.join(busy.main, '.git', 'index'), GIT_CONFIG_PARAMETERS: "'core.bare=true'" })
+    try { says((await readTrees()).of(one), 'nothing') } finally { for (const name of Object.keys(process.env)) if (/^GIT_/.test(name) && !(name in was)) delete process.env[name] }
+  })
+})
+
+// A git that notes how it was started, then does as the script says or passes the question on
+async function withGit(script, run) {
+  const bin = path.join(HOME, 'git-' + ++made), log = path.join(bin, 'calls'), was = process.env.PATH
+  const real = spawnSync('/bin/sh', ['-c', 'command -v git'], { env: { PATH: REAL_PATH }, encoding: 'utf8' }).stdout.trim()
+  write(path.join(bin, 'git'), `#!/bin/sh\necho "start $PWD $*" >> '${log}'\n${script}\n'${real}' "$@"\ncode=$?\necho end >> '${log}'\nexit $code\n`)
+  fs.chmodSync(path.join(bin, 'git'), 0o755); fs.writeFileSync(log, '')
+  process.env.PATH = `${bin}${path.delimiter}${was}`
+  try { return await run(() => fs.readFileSync(log, 'utf8').split('\n').filter(Boolean)) } finally { process.env.PATH = was }
+}
+
+test('at most four git run at once, from the home folder, and one that hangs is stopped', needsShell, async () => {
+  const repo = makeRepo(), trees = ['one', 'two', 'three', 'four', 'five'].map(name => repo.add(name))
+  await withChats([repo.main], async () => {
+    await withGit('/bin/sleep 0.05', async calls => {
+      for (const t of trees) says((await readTrees()).of(t), 'nothing')
+      let running = 0, most = 0
+      for (const line of calls()) most = Math.max(most, running += line === 'end' ? -1 : 1)
+      assert.equal(most, 4)
+      const home = fs.realpathSync(GIT_HOME)
+      for (const line of calls().filter(l => l !== 'end')) assert.ok(line.startsWith(`start ${home} --no-pager -C ${repo.root}`) || line.startsWith(`start ${home} --no-pager -C ${fs.realpathSync(repo.root)}`), line)
+    })
+    await withGit(`case "$*" in *'${fs.realpathSync(trees[0])} status'*) exec /bin/sleep 60;; esac`, async () => {
+      const from = performance.now(), { of } = await readTrees()
+      says(of(trees[0]), 'unknown', {}, ['slow'])
+      says(of(trees[1]), 'nothing')
+      assert.ok(performance.now() - from < 9000)
+    })
+    await withGit('echo warning >&2', async () => says((await readTrees()).of(repo.main), 'unknown', {}, ['git']))
+    await withGit(`case "$*" in *' ls-files '*) echo warning >&2;; esac`, async () => says((await readTrees()).of(trees[0]), 'unknown', {}, ['git']))
+  })
+})
+
+test('only questions are asked of git', () => {
+  for (const args of [['worktree', 'remove', 'x'], ['worktree', 'prune'], ['config', 'a.b', 'c'], ['reflog', 'expire'], ['status-x'], ['fetch'], ['-c', 'a=b', 'status'], []]) assert.throws(() => askGit(HOME, args), /does not run git/, args.join(' '))
+})
+
+test('the office and its count start no git, and show the branch and worktree of everybody', needsShell, async t => {
+  const repo = makeRepo(), one = repo.add('one'), HEAD = path.join(repo.main, '.git', 'HEAD')
+  t.after(() => watchPaseo(null))
+  await withChats([path.join(repo.main, 'lib')], ([s]) => withGit('', async calls => {
+    const mate = makeSession([asked('Start', { cwd: repo.main })], { cwd: repo.main, status: 'busy', team: { far: { rows: [{ ...asked('Go'), cwd: repo.main }, { ...called('w2', 'Read', { file_path: 'a' }), cwd: one }] } } })
+    const outside = makeSession([asked('Start', { cwd: HOME })], { cwd: repo.main, status: 'busy' }), nowhere = makeSession([asked('Start')], { cwd: HOME, status: 'busy' })
+    const main = { branch: 'main', folder: 'demo', isLinked: false }, linked = { branch: 'feat/one', folder: 'one', isLinked: true }
+    let state = await withRoster(listing([inRoster('far', { cwd: one, status: 'running' })]))
+    const of = id => [...state.people, ...state.home].find(p => p.id === id)?.checkout
+    assert.deepEqual([s.id, mate.id, 'agent-far', outside.id, nowhere.id, 'paseo:far'].map(of), [main, main, linked, main, null, linked])
+    const old = new Date(Date.now() - 10 * MINUTE)
+    fs.utimesSync(s.file, old, old)
+    await until(s, () => { state = officeState('all'); return state.home.some(h => h.id === s.id) })
+    assert.deepEqual(state.home.find(h => h.id === s.id)?.checkout, main)
+    fs.writeFileSync(HEAD, 'ref: refs/heads/' + 'next\n')
+    const now = Date.now()
+    t.mock.method(Date, 'now', () => now + 3001)
+    assert.equal(officeState(mate.id).people[0].checkout.branch, 'next')
+    countNeeds(); officeState('all')
+    assert.deepEqual(calls(), [])
+  }))
+})
+
+test('a detached worktree has no branch, a submodule is no worktree, and odd files of git show none', async () => {
+  const repo = makeRepo(), one = repo.add('one'), sub = path.join(repo.main, 'sub'), odd = path.join(repo.root, 'odd')
+  git(one, 'checkout', '-q', '--detach')
+  assert.deepEqual(readCheckout(one), { branch: '', folder: 'one', isLinked: true })
+  write(path.join(repo.main, '.git', 'modules', 'sub', 'HEAD'), 'ref: refs/heads/main\n'); write(path.join(sub, '.git'), 'gitdir: ../.git/modules/sub\n')
+  assert.deepEqual(readCheckout(sub), { branch: 'main', folder: 'sub', isLinked: false })
+  fs.mkdirSync(path.join(odd, '.git', 'HEAD'), { recursive: true })
+  assert.deepEqual([odd, '', undefined, 'demo'].map(readCheckout), [null, null, null, null])
+})
+
+test('files of git that point at another computer are not followed', () => {
+  assert.deepEqual(['//host/share', '\\\\host\\share', '/\\host', '/a//b', 'C:\\a', '../a', 'C:/a'].map(isNetworkPath), [true, true, true, false, false, false, false])
+  const repo = makeRepo(), one = repo.add('one'), common = path.join(git(one, 'rev-parse', '--absolute-git-dir'), 'commondir')
+  write(common, '//host.invalid/share\n')
+  assert.throws(() => findRepo(one), /another computer/)
+  // Hidden on Windows, where a hidden file can't be written over
+  fs.rmSync(path.join(one, '.git'))
+  write(path.join(one, '.git'), 'gitdir: //host.invalid/share\n')
+  assert.throws(() => findRepo(one), /another computer/)
+})
+
+test('the remove command is given only while there is still nothing to lose', async () => {
+  const repo = makeRepo(), [one, two, three] = ["it's $(touch ran) `x`", 'two', 'three'].map((name, i) => repo.add('t' + i, path.join(repo.root, process.platform === 'win32' ? 't' + i : name)))
+  const ask = async id => removeCommandRpc.output.parse(await readRemoveCommand(id, holding()))
+  await withChats([repo.main], async () => {
+    const { of } = await readTrees(), ids = [one, two, three].map(t => of(t).id)
+    write(path.join(two, 'new'), 'x')
+    assert.deepEqual(await ask(ids[1]), { status: 'changed', command: '' })
+    makeSession([asked('Start', { cwd: three })], { cwd: three })
+    assert.deepEqual(await ask(ids[2]), { status: 'changed', command: '' })
+    assert.deepEqual(await ask('0'.repeat(16)), { status: 'changed', command: '' })
+    assert.deepEqual(await ask(of(repo.main).id), { status: 'changed', command: '' })
+    const { status, command } = await ask(ids[0])
+    assert.equal(status, 'ready')
+    assert.doesNotMatch(command, /--force|branch/)
+    if (process.platform === 'win32') return
+    const made = spawnSync('/bin/sh', ['-c', command], { cwd: HOME, env: { ...process.env, PATH: REAL_PATH }, encoding: 'utf8' })
+    assert.deepEqual([made.status, made.stderr, fs.existsSync(one), fs.existsSync(path.join(HOME, 'ran'))], [0, '', false, false])
+    assert.match(git(repo.main, 'branch', '--list', 'feat/t0'), /feat\/t0/, 'the branch stays')
+  })
+})
+
+test('a path is quoted so that every shell reads it as it is, or not at all', () => {
+  const odd = ["/a b/it's", '/a/$(touch x)', '/a/`touch x`', '/a/$HOME "x"', '/a/!! *?[x]', "/a/'''", '/a/-x;y&z|w>']
+  for (const shell of process.platform === 'win32' ? [] : ['/bin/sh', '/bin/bash', '/bin/zsh'].filter(s => fs.existsSync(s))) for (const file of odd)
+    assert.equal(spawnSync(shell, ['-c', `printf %s ${quotePath(file, 'linux')}`], { cwd: HOME, encoding: 'utf8' }).stdout, file, shell)
+  for (const file of ['/a\nb', '/a\\b', '/a\x1bb', '/a\u202eb', '/a\ufffd']) assert.equal(quotePath(file, 'linux'), '')
+  assert.equal(quotePath('C:/work/my (demo)_1.x+y@z~w', 'win32'), '"C:/work/my (demo)_1.x+y@z~w"')
+  for (const file of ['C:/a%PATH%', 'C:/a"b', 'C:/a$b', 'C:/a`b', 'C:/a&b', "C:/it's", 'C:/a^b', 'C:/a!b', 'C:/a\nb', 'C:\\a\\']) assert.equal(quotePath(file, 'win32'), '', file)
+})
+
+test('a worktree with a control character in its path is a doubt', needsShell, async () => {
+  const repo = makeRepo(), one = repo.add('one', path.join(repo.root, 'a\nb'))
+  await withChats([repo.main], async () => assert.deepEqual([(await readTrees()).of(one).verdict, (await readTrees()).of(one).doubts.includes('path')], ['unknown', true]))
+})
+
+test('no more than a hundred worktrees are read, and the rest are counted', needsShell, async () => {
+  const repo = makeRepo(), listed = Array.from({ length: 102 }, (_, i) => `worktree /nowhere/t${i}\\0HEAD ${'0'.repeat(40)}\\0branch refs/heads/t${i}\\0\\0`).join('')
+  await withChats([repo.main], () => withGit(`case "$*" in *'worktree list'*) printf '${listed}'; exit 0;; esac`, async () => {
+    const { rows, left } = await readTrees()
+    assert.deepEqual([rows.length, left, rows[1].doubts.includes('missing')], [100, 2, true])
+  }))
+})
+
+test('two readings at once are one, and the last is kept for half a minute', needsShell, async () => {
+  const repo = makeRepo()
+  await withChats([repo.main], () => withGit('', async calls => {
+    const [a, b] = await Promise.all([readWorktrees(holding(), true), readWorktrees(holding(), false)]), asked = calls().length
+    assert.equal(a, b)
+    assert.equal(await readWorktrees(holding(), false), a)
+    assert.equal(calls().length, asked)
+    assert.notEqual(await readWorktrees(holding(), true), a)
+  }))
+})
+
+test('archiving warns of what Paseo does not name, only for a worktree it deletes, and always answers', async () => {
+  const repo = makeRepo(), names = ['clean', 'same', 'changed', 'own', 'nested', 'paused', 'ahead', 'foreign', 'shared']
+  const trees = Object.fromEntries(names.map(name => [name, repo.add(name)]))
+  write(path.join(repo.main, '.env'), 'KEY=1\n')
+  for (const name of ['same', 'changed', 'foreign', 'shared']) write(path.join(trees[name], '.env'), name === 'same' ? 'KEY=1\n' : 'KEY=2\n')
+  write(path.join(trees.own, 'lib', '.env.local'), 'x'); write(path.join(trees.own, '.env.test'), 'x')
+  repo.add('inner', path.join(trees.nested, 'node_modules', 'inner'))
+  write(path.join(git(trees.paused, 'rev-parse', '--absolute-git-dir'), 'MERGE_HEAD'), '')
+  repo.commit(trees.ahead); write(path.join(trees.ahead, 'dist', 'x'), 'x')
+  const workspaces = [...names.map(name => inWorkspace(name, trees[name], name !== 'foreign')), inWorkspace('second', path.join(trees.shared, 'lib'), true), inWorkspace('leaving', trees.changed, true, { archivingAt: ago(0) })]
+  const ask = async (cwd, id, paseo = holding({ workspaces })) => (await checkArchive({ id, cwd }, paseo)).warnings.map(w => w.code)
+  await withChats([], async () => {
+    const found = {}
+    for (const name of names) found[name] = await ask(trees[name], name)
+    assert.deepEqual(found, { clean: [], same: [], changed: ['env'], own: ['env'], nested: ['nested'], paused: ['operation'], ahead: [], foreign: [], shared: [] })
+    assert.match((await checkArchive({ id: 'own', cwd: trees.own }, holding({ workspaces }))).warnings[0].message, /^2 \.env files here/)
+    assert.deepEqual([await ask(repo.main, 'main'), await ask(GIT_HOME, 'home'), await ask(path.join(HOME, 'not-there'), 'gone')], [[], [], []])
+    // Who owns it is not known, so it is taken as Paseo's
+    for (const paseo of [null, { workspaces: { list: () => new Promise(() => {}) } }, holding()]) assert.deepEqual(await ask(trees.foreign, 'foreign', paseo), ['env'])
+    assert.deepEqual(await checkArchive(undefined, holding()), { warnings: [{ code: 'unchecked', message: 'AI Office could not check for .env files and nested worktrees.' }] })
+    fs.appendFileSync(path.join(repo.main, '.git', 'config'), '[broken\n')
+    assert.deepEqual(await ask(trees.clean, 'clean'), ['unchecked'])
+  })
+})
+
+test('a link to an .env file that is gone holds nothing to warn about', { skip: process.platform === 'win32' && 'links need rights on Windows' }, async () => {
+  const repo = makeRepo(), one = repo.add('one'), ask = async () => (await checkArchive({ id: 'one', cwd: one }, holding())).warnings.map(w => w.code)
+  fs.symlinkSync(path.join(repo.root, 'gone'), path.join(one, '.env'))
+  await withChats([], async () => {
+    assert.deepEqual(await ask(), [])
+    write(path.join(one, '.env.local'), 'x')
+    assert.deepEqual(await ask(), ['env'])
+  })
+})
+
+test('an archive is answered within five seconds, whatever hangs', needsShell, async () => {
+  const repo = makeRepo(), one = repo.add('one'), hung = { workspaces: { list: () => new Promise(() => {}) } }
+  await withChats([], () => withGit(`case "$*" in *' status '*) exec /bin/sleep 60;; esac`, async () => {
+    const from = performance.now(), { warnings } = await checkArchive({ id: 'one', cwd: one }, hung)
+    assert.deepEqual(warnings.map(w => w.code), ['unchecked'])
+    assert.ok(performance.now() - from < 5000)
+  }))
+})

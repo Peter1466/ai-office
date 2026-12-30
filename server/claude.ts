@@ -18,16 +18,21 @@ export function readJson(file) {
 
 export const isAlive = pid => { try { process.kill(pid, 0); return true } catch (e) { return e.code === 'EPERM' } }
 
+// Whether the last look at the open chats could have missed one
+let isMissingSome = false
+export const areSessionsUnsure = () => isMissingSome
 export function liveSessions() {
   const dir = path.join(CLAUDE, 'sessions'), out = []
   let files = []
-  try { files = fs.readdirSync(dir) } catch { /* no registry yet */ }
+  isMissingSome = false
+  try { files = fs.readdirSync(dir) } catch (error) { isMissingSome = error.code !== 'ENOENT' /* no registry yet */ }
   for (const f of files) {
     if (!f.endsWith('.json')) continue
     try {
       const s = readJson(path.join(dir, f))
+      isMissingSome ||= !s.pid || (!s.sessionId && isAlive(s.pid))
       if (s.sessionId && isAlive(s.pid)) out.push(s)
-    } catch { /* being rewritten */ }
+    } catch { isMissingSome = true /* being rewritten */ }
   }
   return out.sort((a, b) => (a.startedAt || 0) - (b.startedAt || 0))
 }

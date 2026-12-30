@@ -14,6 +14,7 @@ import { Worker } from './worker.js'
 import { startLoop } from './loop.js'
 import { nabil } from './nabil.js'
 import { drawList, onView, setList } from './list.js'
+import { takeTrees, takeCommand } from './worktrees.js'
 
 const cat = new Cat(); scene.add(cat.g)
 
@@ -152,7 +153,7 @@ onDemo(() => setDemo(true)); $('#demo button').onclick = () => setDemo(false)
 
 ;({ wake, setPaused } = startLoop(renderer, renderer.domElement, frame, rate, setLighter, isSeen => {
   if (isSeen) shownAt = Date.now()
-  isShown = isSeen; parent.postMessage({ isSeen }, '*')
+  isShown = office.isSeen = isSeen; parent.postMessage({ isSeen }, '*')
 }))
 addEventListener('focus', () => { setBehind(false); parent.postMessage({ isFocused: true }, '*') }); addEventListener('blur', () => parent.postMessage({ isFocused: false }, '*'))
 addEventListener('message', e => {
@@ -165,6 +166,8 @@ addEventListener('message', e => {
     if (!office.isDemo) render(e.data); else if (e.data.sessions.length) setDemo(false)
   } else if (e.data?.report) { if (!office.isDemo) takeReport(e.data.report) }
   else if (typeof e.data?.setup === 'object') { if (!office.isDemo) takeSetup(e.data.setup) }
+  else if (typeof e.data?.worktrees === 'object') { if (!office.isDemo) { takeTrees(e.data.worktrees); drawPanel() } }
+  else if (typeof e.data?.command === 'object') { if (!office.isDemo) takeCommand(e.data.command) }
   else if (e.data?.answered) { settle(e.data.answered.key, e.data.answered.status); drawPanel(); if (office.data) drawAlerts(); if (office.openId) detail() } else if (e.data?.error) { set($('#counts'), 'Lost touch with the office: ' + e.data.error); isFailed = true; office.wanted = null; checkStale() }
 })
 parent.postMessage({ ready: true }, '*')

@@ -6,6 +6,16 @@ export const ago = ms => { const s = Math.max(0, Math.round(ms / 1000)); return 
 
 // Minutes, then hours, then days: nobody reads 270 hours
 export const waited = ms => { const m = Math.floor(ms / 60000); return m < 1 ? 'now' : m < 60 ? m + 'm' : m < 2880 ? Math.floor(m / 60) + 'h' : Math.floor(m / 1440) + 'd' }
+// Text from the server is drawn without control characters or ones that reorder a line
+export const stripControls = s => String(s ?? '').replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/g, '')
+export const sayCount = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`
+// The branch, and the folder of a linked worktree unless the place beside it already names it
+const listCheckout = (checkout, place) => [['branch', checkout?.branch], ['worktree', checkout?.isLinked && checkout.folder !== place?.folder && checkout.folder]]
+  .filter(([, name]) => name).map(([word, name]) => [word, stripControls(name)])
+export const sayCheckout = (checkout, place) => listCheckout(checkout, place).map(part => part.join(' ')).join(' · ')
+// Without the words, where room is short
+export const nameCheckout = checkout => listCheckout(checkout).map(([, name]) => name).join(' · ')
+
 // The key by its letter, or by its place on the keyboard when the layout writes another alphabet, such as Arabic
 export const keyOf = e => {
   const k = e.key.toLowerCase(); if (k.length !== 1 || k < '\u0080') return k
@@ -77,7 +87,7 @@ export const maybeLine = p => `May be waiting for your OK. ${canChat(p.agentId) 
 export const names = ids => ids.map(id => office.data.people.find(p => p.id === id)?.name).filter(Boolean).join(', ')
 
 // The latest reading of the office, the room built for it, the game clock and whose card is open
-export const office = { data: null, selected: null, room: null, plan: [], shape: '', now: 0, openId: null, isDemo: false, isList: false, isViewKnown: false, wanted: null, isStale: false }
+export const office = { data: null, selected: null, room: null, plan: [], shape: '', now: 0, openId: null, isDemo: false, isList: false, isViewKnown: false, wanted: null, isStale: false, isSeen: true }
 // Whoever a card can be about: somebody at a desk, or a lead who went home and has none
 export const findShown = id => { const p = office.data.people.find(p => p.id === id); if (p) return p; const h = office.data.home?.find(h => h.id === id); return h && { ...h, isAway: true } }
 // What the button that leads to a card says, as somebody at home and the list have no desk

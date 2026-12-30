@@ -2,7 +2,7 @@
 // The only place that starts a program, and only one of these.
 import { execFile } from 'node:child_process'
 
-export const PROGRAMS = ['gh', 'lsof', 'ps', 'codex']
+export const PROGRAMS = ['gh', 'git', 'lsof', 'ps', 'codex']
 // An app opened from the Dock often has a short PATH, which misses Homebrew
 export const ELSEWHERE = { gh: '/opt/homebrew/bin/gh' }
 
