@@ -30,17 +30,17 @@ Settings are optional and live in `~/.config/agent-office/settings.json`. You ca
 - Open Check setup to see what the office found on your computer and what to do about it.
 - Answer a Claude question with its option buttons, when the chat is in Paseo and the question is short enough to show in full. Plans are answered in the chat.
 - With `decide` on, allow once or deny a shell command that a Claude Code or Codex chat in Paseo waits on. The office shows the whole command and its folder, and offers no buttons when it can't. Commands it recognizes as hard to undo ask for a second click. It never allows anything for good.
-- See which chats stopped on a provider error or a usage limit.
+- See which chats stopped on a provider error or a usage limit; they count as needing you.
 - Dismiss a reply you don't need to answer. Replies older than a day fold into Older by themselves.
 - See Claude Code background agents that are blocked on you, and chats that wait for a command still running.
 - See whether tests or a build ran after an agent's last edit, and ask an idle Claude agent to check. When the office can't tell, it says so.
-- See the next step for each pull request your agents opened, its size, and which others change the same files.
+- See the next step for each pull request your agents opened, its size, and which others change the same files, also after the chat that opened it closed.
 - See the branch and worktree each agent works in.
 - Open Worktrees to see the worktrees of every project with a live chat or an open workspace, up to 100, who works in it, and what deleting it would lose, and copy the command that removes it. When it can't read everything, it says it can't tell.
 - Get a warning in Paseo's archive dialog about a changed `.env` file, another worktree inside, or an unfinished rebase or merge.
 - Ask the idle Claude chat that opened a pull request to fix its failing checks or merge conflicts.
 - Turn notifications on or off with the Alerts switch.
-- Get warned when two agents change the same file, a step hangs, an agent stops with a failed check, or a command looks like a write on a production database.
+- Get warned when two agents change the same file, also in two worktrees of one repository, a step hangs, an agent stops with a failed check, or a command looks like a write on a production database.
 - With `codexReview` on, see on the lead's card whether Codex approved, asked for changes or was skipped. If Codex cannot run, the work goes on.
 - Copy a summary of the day.
 
@@ -60,7 +60,7 @@ Settings are optional and live in `~/.config/agent-office/settings.json`. You ca
 - It installs no Claude Code hooks and never edits your Claude or Codex settings.
 - It does not edit your Claude Code, Codex or Paseo files, and never opens a login file. It sends something to a chat only when you click an answer, send a reply, ask it to check or fix, or, with `decide` on, allow or deny a command, and then that agent's provider receives it. With `workflow` on, the provider also receives the workflow text. With `codexReview` on, your Claude chat, not the office, runs Codex, which sends code to OpenAI, including other files it opens while reading.
 - What the panel shows, including text from your chats, is sent to the Paseo app you view it in.
-- It keeps small files of its own in `~/.cache/agent-office`: what it has read from session logs, such as changed file paths, check commands and pull request links, titles and changed file paths, what it already asked or notified you about, what you dismissed or looked at, and the view you chose. With `codexReview` on, your chats also save each request for a review, Codex's answer and its log of the run there, which can quote your code and any other file Codex opened.
+- It keeps small files of its own in `~/.cache/agent-office`: what it has read from session logs, such as changed file paths, when a chat that opened a pull request was last open, check commands and pull request links, titles and changed file paths, what it already asked or notified you about, what you dismissed or looked at, and the view you chose. With `codexReview` on, your chats also save each request for a review, Codex's answer and its log of the run there, which can quote your code and any other file Codex opened.
 - It runs only `gh`, `git`, `lsof`, `ps` and `codex`. `git` only reads, never uses the network, and runs when you open Worktrees, copy a remove command or archive a workspace. Then `.env` files are compared in memory with those of the main folder, and never shown or kept. `ps` and `lsof` find which app a chat outside Paseo runs in and which Codex chats are open. The office asks `codex` only for its version, in Check setup.
 - It runs `gh pr view`, read only, with your own GitHub login, for pull requests your sessions opened, and `gh auth status` in Check setup, whose output is never shown.
 - Once a day it reads the newest version number from GitHub. You can turn this off with `checkUpdates`. It never updates itself.
