@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { CLAUDE } from './claude.ts'
-import { CODEX } from './codex.ts'
+import { areHoldersUnknown, CODEX } from './codex.ts'
 import { checkChat, isShown, listChats } from './office.ts'
 import { run } from './run.ts'
 import { CACHE } from './scan.ts'
@@ -17,6 +17,7 @@ const HUNG = new Error('no answer in time')
 const SETTINGS = {
   none: ['There is no settings file, which is fine.', ''], ok: ['The settings file is read.', ''],
   invalid: ['Your settings file is not valid JSON, so it is ignored.', 'Fix the JSON in the settings file.'],
+  unreadable: ['Your settings file cannot be read, so it is ignored.', 'Check the permissions of the settings file.'],
   partial: ['Part of your settings file is not understood, so the default is used for it.', 'Compare the settings file with the README.'],
 }
 
@@ -25,7 +26,8 @@ const count = (n, noun) => `${n} ${noun}${n === 1 ? '' : 's'}`
 const readVersion = text => /\d+\.\d+\.\d+/.exec(String(text))?.[0] || ''
 // A folder under the home folder is written with ~, which leaves the account's name out
 function showFolder(folder) {
-  const home = os.homedir()
+  // HOME may be set with a slash at its end
+  const home = path.resolve(os.homedir())
   return mask(folder === home || folder.startsWith(home + path.sep) ? '~' + folder.slice(home.length) : folder)
 }
 // What a program says is used only for its version number
@@ -56,11 +58,13 @@ async function checkCodex(limit) {
   const { unreadable, text } = describeChats(listChats().filter(s => s.tool === 'codex'))
   const command = codex.is === 'ok' ? `codex ${codex.version}`.trim() + ' is installed.'
     : codex.is === 'missing' ? 'The codex command was not found. That is fine: chats are read from their logs.' : 'The codex command did not say its version.'
+  // Asked after the chats were listed, which is what asks lsof
+  const isUnknown = lsof.is === 'hung' || areHoldersUnknown()
   const holder = lsof.is === 'missing' ? 'lsof was not found, so a chat shows only while its log was written in the last 15 minutes.'
-    : lsof.is === 'hung' ? 'lsof did not answer in time.' : ''
-  const state = unreadable || lsof.is === 'missing' ? 'problem' : lsof.is === 'hung' ? 'unknown' : 'ok'
-  const fix = unreadable ? 'Update AI Office. If it stays, open the chat to see it.' : lsof.is === 'missing' ? 'Install lsof.' : ''
-  return makeRow('codex', 'Codex', state, [`Folder ${folder}.`, text, holder, command].filter(Boolean).join(' '), fix)
+    : isUnknown ? 'Which chats are open is not known, as lsof has not answered.' : ''
+  const state = unreadable || lsof.is === 'missing' ? 'problem' : isUnknown ? 'unknown' : 'ok'
+  const fix = unreadable ? 'Update AI Office. If it stays, open the chat to see it.' : lsof.is === 'missing' ? 'Install lsof.' : isUnknown ? 'Check again in a moment.' : ''
+  return makeRow('codex', 'Codex', state, [`Folder ${folder}.`, !isUnknown && text, holder, command].filter(Boolean).join(' '), fix)
 }
 
 async function checkPaseo(paseo, limit) {
@@ -75,7 +79,7 @@ async function checkPaseo(paseo, limit) {
 }
 
 async function checkGithub(limit) {
-  const [installed, signedIn] = await Promise.all([probe('gh', ['--version'], limit), probe('gh', ['auth', 'status'], limit)])
+  const [installed, signedIn] = await Promise.all([probe('gh', ['--version'], limit), probe('gh', ['auth', 'status', '--hostname', 'github.com'], limit)])
   const say = (state, found, fix) => makeRow('github', 'GitHub', state, found, fix), gh = `gh ${installed.version}`.trim()
   if (installed.is === 'missing') return say('off', 'The GitHub CLI (gh) was not found, so pull requests are not shown.', 'Install it from cli.github.com, then run gh auth login.')
   if (installed.is === 'hung' || signedIn.is === 'hung') return say('unknown', 'gh did not answer in time.', 'Run gh auth status in a terminal.')
@@ -104,7 +108,7 @@ async function checkSafely(id, title, check) {
   try { return await check() } catch { return makeRow(id, title, 'unknown', 'This could not be checked.') }
 }
 
-export async function readSetup(paseo, limit = LIMIT) {
+async function readRows(paseo, limit) {
   return { rows: await Promise.all([
     checkSafely('claude', 'Claude Code', checkClaude),
     checkSafely('codex', 'Codex', () => checkCodex(limit)),
@@ -112,4 +116,11 @@ export async function readSetup(paseo, limit = LIMIT) {
     checkSafely('github', 'GitHub', () => checkGithub(limit)),
     checkSafely('office', 'AI Office', checkOffice),
   ]) }
+}
+
+// Callers who ask while a reading runs share it, so no program is started twice
+let reading = null
+export function readSetup(paseo, limit = LIMIT) {
+  reading ||= readRows(paseo, limit).finally(() => { reading = null })
+  return reading
 }

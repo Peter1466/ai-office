@@ -2764,7 +2764,7 @@ test('check setup says when gh is missing, without asking it anything more', nee
 
 test('check setup never repeats what gh says about the account', needsShell, async () => {
   configure(BASE)
-  const gh = exit => `if [ "$1" = --version ]; then echo "gh version 2.3.4 (2026-01-01)"; exit 0; fi\necho "Logged in to github.com account SECRETACCOUNT"\necho "Token: ghp_SECRETACCOUNT" >&2\nexit ${exit}`
+  const gh = exit => `if [ "$1" = --version ]; then echo "gh version 2.3.4 (2026-01-01)"; exit 0; fi\necho "Logged in to github.com account SECRETACCOUNT"\necho "Token: ghp_SECRETACCOUNT" >&2\n[ "$3 $4" = "--hostname github.com" ] || exit 7\nexit ${exit}`
   for (const [exit, state] of [[1, 'problem'], [0, 'ok']]) await withPrograms({ ...OTHER_TOOLS, gh: gh(exit) }, async () => {
     const rows = await setupRows()
     assert.deepEqual([rows.github.state, rows.github.found.includes('gh 2.3.4')], [state, true])
@@ -2785,7 +2785,7 @@ test('a program or a Paseo that never answers reads as unknown within the limit'
 
 test('check setup names a broken settings file, counts the chats and hides the home folder', needsShell, () => withPrograms(OTHER_TOOLS, async () => {
   const was = process.env.HOME
-  process.env.HOME = HOME
+  process.env.HOME = HOME + path.sep
   const counts = found => found.match(/(\d+) chats? open: (\d+) read, (\d+) unreadable, (\d+) with nothing/).slice(1).map(Number)
   const before = counts((await setupRows()).claude.found)
   const unasked = makeUnlogged(), lost = makeUnlogged({ promptedAt: Date.now(), version: '2.1.358' })
@@ -2940,4 +2940,39 @@ test('a Codex log that fails from the start gets a row; a half-written first lin
     assert.deepEqual([shut, garbled, half].map(s => state.people.find(p => p.id === s.id)?.doubt), ['failed', 'failed', undefined])
     assert.ok(!state.sessions.some(x => x.id === half.id))
   } finally { console.warn = warn; fs.chmodSync(shut.file, 0o600) }
+}))
+
+test('two calls for Check setup share one reading', needsShell, () => withPrograms(OTHER_TOOLS, async () => {
+  configure(BASE)
+  let asked = 0
+  const paseo = { agents: { list: async () => { asked++; await sleep(50) } } }
+  const [one, two] = await Promise.all([readSetup(paseo), readSetup(paseo)])
+  assert.deepEqual([asked, one === two], [1, true])
+  await readSetup(paseo)
+  assert.equal(asked, 2, 'a later call reads again')
+}))
+
+test('a settings file that cannot be read is not called broken JSON', needsShell, () => withPrograms(OTHER_TOOLS, async () => {
+  configure()
+  fs.mkdirSync(process.env.AGENT_OFFICE_SETTINGS, { recursive: true })
+  try {
+    const { office } = await setupRows()
+    assert.deepEqual([office.state, /cannot be read/.test(office.found), /JSON/.test(office.found)], ['problem', true, false])
+  } finally {
+    fs.rmSync(process.env.AGENT_OFFICE_SETTINGS, { recursive: true })
+    configure(BASE)
+  }
+}))
+
+test('Codex chats are unknown, not none, while lsof has not answered', needsCodex, () => withCodex(async () => {
+  configure(BASE)
+  makeThread(prompted('Start demo'))
+  const unasked = await import(new URL('../server/codex.ts?unasked', import.meta.url).href)
+  unasked.liveSessions()
+  assert.equal(unasked.areHoldersUnknown(), true, 'not answered yet')
+  write(path.join(HOME, 'codex-bin', 'lsof'), '#!/bin/sh\n[ "$1" = -v ] && exit 0\nkill -9 $$\n')
+  for (let i = 0; i < 100 && (await setupRows()).codex.state !== 'unknown'; i++) await sleep(20)
+  const { codex } = await setupRows()
+  assert.equal(codex.state, 'unknown', codex.found)
+  assert.doesNotMatch(codex.found, /chats? open:/)
 }))

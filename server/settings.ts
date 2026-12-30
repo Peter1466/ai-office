@@ -23,7 +23,7 @@ function readRaw() {
 }
 // For Check setup: whether the file is there and understood
 export function readSettingsState() {
-  if (!fs.existsSync(SETTINGS_FILE)) return 'none'
+  try { fs.readFileSync(SETTINGS_FILE) } catch (error) { return error.code === 'ENOENT' ? 'none' : 'unreadable' }
   const raw = readRaw()
   if (!raw) return 'invalid'
   return Object.entries(schema.shape).every(([name, field]) => field.safeParse(raw[name]).success) ? 'ok' : 'partial'
