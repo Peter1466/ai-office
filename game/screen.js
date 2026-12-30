@@ -6,6 +6,8 @@ const TOKENS = /(\/\/.*|"[^"]*"?|'[^']*'?|`[^`]*`?|\b\d+\b|\b[A-Za-z_]\w*\b(?=\(
 const COLOR = { working: '#2fae66', thinking: '#d99a2b' }
 // The same as --s of a stopped person in office.html
 const RUST = '#8a3b12'
+// Characters typed a second
+const EDIT_SPEED = 90, COMMAND_SPEED = 70
 
 export const fit = (c, text, w) => { if (c.measureText(text).width <= w) return text; let n = text.length; while (n > 1 && c.measureText(text.slice(0, n) + '…').width > w) n = Math.min(n - 1, Math.ceil(n * .92)); return text.slice(0, n) + '…' }
 function wrap(c, text, w, max) {
@@ -31,15 +33,24 @@ export function screenHeight(p) {
   return rows ? Math.max(210, Math.min(384, 110 + rows * 29)) : 384
 }
 
+// Everything a busy screen shows at this moment that can change: its words, how far they are typed, and what blinks or moves
+function readMoment(p, act, kind, lines, out, t, age, isStill) {
+  const typed = (speed, all) => Math.min(all.join('').length, Math.floor(age * speed))
+  const isShell = kind === 'terminal' || act?.peek?.isShell, isReading = kind !== 'code' && !isShell && kind !== 'web' && kind !== 'team'
+  const moves = isStill ? '' : [Math.floor(t * 2) % 6, kind === 'code' ? typed(EDIT_SPEED, lines) : isShell && p.now ? typed(COMMAND_SPEED, lines.slice(0, out.length ? 3 : 6)) : '', p.now && !out.length && (isReading || kind === 'web') ? Math.floor(t * 5) % 42 : '', isReading && out.length ? Math.floor(t * 1.5) % Math.min(out.length, lines[0] ? 8 : 9) : '']
+  return JSON.stringify([p.status, p.name, kind, act?.text, act?.peek?.title, act?.peek?.isShell, lines, out, p.now ? Math.floor(age) : '', moves])
+}
+
 export function paintScreen(scr, p, t, isStill) {
   const { ctx: c, w, h } = scr, s = p.status, act = p.now || p.lastAction, kind = act?.kind || 'read', peek = act?.peek, lines = peek?.lines || [], out = peek?.out || []
   const fill = (col, x, y, a, b, r = 0) => { c.fillStyle = col; if (r) { c.beginPath(); c.roundRect(x, y, a, b, r); c.fill() } else c.fillRect(x, y, a, b) }
   const text = (str, x, y, col, font, max = w - x - 16) => { c.font = font; c.fillStyle = col; c.fillText(fit(c, str, max), x, y) }
-  // The still screens change once a minute at most, so they are not drawn or sent to the graphics card again until then
+  // Drawn and sent to the graphics card again only when it would look different; the still screens change once a minute at most
   const isAway = s === 'idle' || s === 'done' || !!p.isUnreadable, isStopped = isHalted(p) && !p.isUnreadable
   const still = isStopped ? 'stopped' + p.stopped : p.isUnreadable ? 'unread' + s + p.doubt : s === 'waiting' ? s + (act?.text || '') : s === 'idle' || s === 'done' ? s + !!p.isShellRunning + Math.floor(Date.now() / 60000) : null
-  if (still && scr.key === still) return
-  scr.key = still
+  const age = Math.max(0, (Date.now() - (act?.at || 0)) / 1000), key = still || readMoment(p, act, kind, lines, out, t, age, isStill)
+  if (scr.key === key) return
+  scr.key = key
   c.textAlign = 'left'; c.textBaseline = 'middle'
   // A turn that did not finish is never drawn as finished or as ready
   if (isStopped) {
@@ -58,7 +69,7 @@ export function paintScreen(scr, p, t, isStill) {
     fill('#a83826', 0, 0, w, h); text('Needs your answer', 32, 56, '#ffe3d6', `700 30px ${SANS}`)
     c.font = `600 34px ${SANS}`; wrap(c, act?.text || 'Waiting for you', w - 64, 5).forEach((l, i) => text(l, 32, 122 + i * 46, '#fff', `600 34px ${SANS}`)); scr.t.needsUpdate = true; return
   }
-  const age = Math.max(0, (Date.now() - (act?.at || 0)) / 1000), isRunning = !!p.now, isOn = isStill || Math.floor(t * 2) % 2 === 0, isLight = kind === 'web' || kind === 'team'
+  const isRunning = !!p.now, isOn = isStill || Math.floor(t * 2) % 2 === 0, isLight = kind === 'web' || kind === 'team'
   fill(isLight ? '#f7f4ec' : '#0f1a21', 0, 0, w, h); fill(isLight ? '#e4ddcd' : '#1d2b34', 0, 0, w, 40)
   ;['#e8604c', '#e9b13c', '#53b867'].forEach((col, i) => fill(col, 14 + i * 20, 14, 12, 12, 6))
   const title = peek?.title || act?.text || 'Getting ready'
@@ -66,7 +77,7 @@ export function paintScreen(scr, p, t, isStill) {
   const LH = 29, y0 = 62, room = 9, font = `500 20px ${MONO}`; c.font = font
   if (kind === 'code') {
     // The edit types itself in, then stays with its diff colours
-    let left = isStill ? Infinity : age * 90, y = y0
+    let left = isStill ? Infinity : age * EDIT_SPEED, y = y0
     for (const [i, raw] of lines.slice(0, room).entries()) {
       if (left <= 0) break
       const sign = raw[0], body = raw.slice(1).slice(0, left); left -= raw.length
@@ -77,7 +88,7 @@ export function paintScreen(scr, p, t, isStill) {
     }
   } else if (kind === 'terminal' || peek?.isShell) {
     const cmd = lines.slice(0, out.length ? 3 : 6), shown = out.slice(-(room - cmd.length)); let y = y0
-    let left = isStill || !isRunning ? Infinity : age * 70
+    let left = isStill || !isRunning ? Infinity : age * COMMAND_SPEED
     cmd.forEach((l, i) => { if (left > 0) text((i ? '  ' : '$ ') + l.slice(0, left), 14, y, '#eaf4f7', font); left -= l.length; y += LH })
     if (left > 0) for (const l of shown) { text(l, 14, y, /\b(FAIL|failed|error|panic)\b/i.test(l) ? '#ff8f80' : /\b(ok|PASS|passed|success|done)\b/i.test(l) ? '#6fe08f' : '#9fb6c1', font); y += LH }
     if (isRunning && isOn) fill('#6fe08f', 14, Math.min(y, h - 60) - 11, 12, 22)

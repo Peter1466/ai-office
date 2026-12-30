@@ -47,7 +47,7 @@ const readStatus = (word, now) => now?.asks || /wait|input|permission/i.test(wor
 // Questions that hold a chat come first, then replies, then offers, then the old ones
 const rankOf = n => n.isOld ? 3 : !n.canDismiss ? 0 : n.isOffer ? 2 : 1
 // A standing team keeps the desks of its oh-my-claudecode and shipped roles between tasks
-const isStandingMember = (session, meta) => isStandingTeam(session) && (/^oh-my-claudecode:/.test(meta.agentType || '') || TEAM_ROLES.has(meta.agentType))
+const hasStandingRole = meta => /^oh-my-claudecode:/.test(meta.agentType || '') || TEAM_ROLES.has(meta.agentType)
 
 // People are named after their job and model: "Lead · Opus 5.6", "Sonnet Builder", "Sonnet QA 2".
 const JOBS = {
@@ -183,13 +183,17 @@ function teamOf(s, file, isWaiting) {
   }
   // Codex marks no teammate as finished, so its log says when its turn ended
   const crew = s.tool === 'codex' ? s.crew.map(c => ({ ...c, meta: { ...c.meta, finished: readMate(c.jsonl).isDone } })) : listCrew(file), here = []
+  // Asked once for the team: each asking looks at the settings file
+  const isStanding = isStandingTeam(s.sessionId), isStandingMember = c => isStanding && hasStandingRole(c.meta)
   const now = Date.now(), typeOf = meta => (meta.agentType || 'agent').split(':').at(-1), hired = new Map(), desks = new Map()
   // A call still pending means the step is running or held, so it outlasts a quiet log
   const isQuietTooLong = (quiet, isPending) => quiet > (!isPending ? QUIET_MEANS_GONE : isWaiting ? Infinity : CALL_IS_LOST)
-  const isOver = ({ meta, stat, jsonl }) => meta.finished || stat.mtimeMs < s.startedAt
+  // No file says that a teammate was stopped, only the end of its log
+  const isStopped = ({ meta, stat, jsonl }) => !meta.finished && now - stat.mtimeMs <= QUIET_MEANS_GONE && readMate(jsonl).wasInterrupted
+  const isOver = ({ meta, stat, jsonl }) => meta.finished || stat.mtimeMs < s.startedAt || isStopped({ meta, stat, jsonl })
     || (now - stat.mtimeMs > QUIET_MEANS_GONE && isQuietTooLong(now - stat.mtimeMs, !!readMate(jsonl).current()))
   // A standing job is held by whoever is on it now, or else by the last one who was
-  for (const c of crew) if (isStandingMember(s.sessionId, c.meta)) { const job = jobOf(typeOf(c.meta)); desks.set(job, [...(desks.get(job) || []), c]) }
+  for (const c of crew) if (isStandingMember(c)) { const job = jobOf(typeOf(c.meta)); desks.set(job, [...(desks.get(job) || []), c]) }
   for (const [job, all] of desks) {
     const busy = all.filter(c => !isOver(c)), holders = busy.length ? busy : all.slice(-1); hired.set(job, holders.length)
     holders.forEach(({ jsonl, meta, stat }, i) => {
@@ -203,12 +207,12 @@ function teamOf(s, file, isWaiting) {
       }))
     })
   }
-  crew.filter(c => !isStandingMember(s.sessionId, c.meta)).forEach(({ jsonl, meta, stat }) => {
+  crew.filter(c => !isStandingMember(c)).forEach(({ jsonl, meta, stat }) => {
     const type = typeOf(meta), job = jobOf(type), nth = (hired.get(job) || 0) + 1
     hired.set(job, nth)
     const quiet = Date.now() - stat.mtimeMs
     const isFromEarlierRun = stat.mtimeMs < s.startedAt
-    if (isFromEarlierRun || (meta.finished && quiet > STAYS_AFTER_DONE)) return
+    if (isFromEarlierRun || (meta.finished && quiet > STAYS_AFTER_DONE) || isStopped({ meta, stat, jsonl })) return
     const t = readMate(jsonl), now = t.current()
     if (!meta.finished && isQuietTooLong(quiet, !!now)) return
     here.push(person(t, {

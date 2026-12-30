@@ -21,6 +21,25 @@ export default async function checkTags(check) {
   }
   await size(1400, 900); await run('dispatchEvent(new Event("resize")); document.querySelector("#fit").click(); __step(300)')
   await fresh(); await run('__step(10)'); await openTab('team')
+  // Zoomed out the names crowd together; the one being pointed at stays put, and so do the others
+  await post(office(40)); await run('__step(300)')
+  for (let i = 0; i < 6; i++) { await send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 500, y: 450, deltaX: 0, deltaY: 240 }); await run('__step(8)') }
+  await run('__step(120)')
+  const count = await run(`document.querySelectorAll('button.tag').length`)
+  let tried = 0; const lost = []
+  for (let n = 0; n < count; n++) {
+    // Where it is with nobody pointing, for pointing at one moves its neighbours
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: 895 })
+    const spot = await run(`(() => { __step(2); const t = document.querySelectorAll('button.tag')[${n}], r = t.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2; return document.elementFromPoint(x, y)?.closest('.tag') === t && { x, y } })()`)
+    if (!spot) continue
+    tried++
+    const seen = []
+    // The pointer is told again each time, as a browser does after things move under it
+    for (let i = 0; i < 4; i++) { await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: spot.x + i % 2 * .5, y: spot.y }); seen.push(await run(`(() => { __step(1); return document.querySelectorAll('button.tag')[${n}].matches(':hover') })()`)) }
+    if (seen.includes(false)) lost.push(n)
+  }
+  check(`a name in a crowd stays under the pointer (${tried} names, ${lost.length} lost)`, tried > 15 && !lost.length)
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: 895 }); await run('document.querySelector("#fit").click(); __step(300)')
   // A lead who went home has no desk, and is still listed with the chat
   const wentHome = { id: 'gone', name: 'Lead · Opus 5.6', task: 'Old work', agentId: 'agent-gone', at: office(12).now - 600000, last: 'Ran the tests' }
   await post({ ...office(12), left: 1, home: [wentHome] }); await run('__step(10)'); await openTab('team'); await sent()

@@ -277,6 +277,10 @@ function placeTag(el, pos, up) {
   const w = el.offsetWidth, x = (v.x + 1) / 2 * r.clientWidth
   return { el, x: Math.max(w / 2 + 4, Math.min(r.clientWidth - w / 2 - 4, x)), y: (1 - v.y) / 2 * r.clientHeight, w, h: el.offsetHeight }
 }
+// Between two pixels of the display a name would be blurred
+const onPixel = n => Math.round(n * devicePixelRatio) / devicePixelRatio
+// How far each tag was moved off its person, so one being pointed at stays where it is
+const moved = new WeakMap()
 // Front tags keep their place; the ones behind move up until nothing overlaps.
 function spreadTags(list) {
   const put = [], head = $('#head').getBoundingClientRect(), overlapping = a => put.find(b => Math.abs(a.x - b.x) < (a.w + b.w) / 2 + 3 && a.y > b.y - b.h - 3 && a.y - a.h < b.y + 3)
@@ -284,12 +288,14 @@ function spreadTags(list) {
   const isHeld = a => a.el.matches(':hover, :focus-visible') ? 1 : 0
   const panels = [$('#side'), $('#card'), $('#reader')].map(e => e.getBoundingClientRect()).filter(r => r.width)
   const isUnderPanel = a => panels.some(r => a.x + a.w / 2 > r.left && a.x - a.w / 2 < r.right && a.y > r.top && a.y - a.h < r.bottom)
-  // A tag being pointed at is placed first, so it does not slide away from the pointer as it opens
+  // A tag being pointed at is placed first, where it was, so it does not slide away from the pointer
   for (const a of list.filter(Boolean).sort((p, q) => isHeld(q) - isHeld(p) || q.y - p.y)) {
+    const from = a.y
+    if (isHeld(a)) a.y += moved.get(a.el) || 0
     for (let i = 0, hit; i < 12 && (hit = overlapping(a)); i++) a.y = hit.y - hit.h - 4
     // One that would end up behind the header goes just below it instead
     if (isUnderHead(a)) { a.y = head.bottom + a.h + 4; for (let i = 0, hit; i < 12 && (hit = overlapping(a)); i++) a.y = hit.y + a.h + 4 }
-    put.push(a); a.el.style.transform = `translate(${a.x - a.w / 2}px,${a.y - a.h}px)`; a.el.style.zIndex = Math.round(a.y) + 100
+    moved.set(a.el, a.y - from); put.push(a); a.el.style.transform = `translate(${onPixel(a.x - a.w / 2)}px,${onPixel(a.y - a.h)}px)`; a.el.style.zIndex = Math.round(a.y) + 100
     // The panel is see-through enough to show a name behind it
     if (isUnderPanel(a)) a.el.style.visibility = 'hidden'
   }

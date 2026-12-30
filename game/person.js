@@ -3,7 +3,7 @@ import * as THREE from 'three'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { box, tube, mat } from './world.js'
-import { bake, rig } from './bake.js'
+import { bake, pin, rig } from './bake.js'
 import { CHRISTMAS, wearSantaHat } from './christmas.js'
 
 const SKIN = ['#ffd2b0', '#f7bd90', '#dd9c6b', '#b57747', '#8a5533', '#ffdcc0'], HAIR = ['#24170f', '#6b3d1f', '#c2561f', '#f2c33c', '#8b9097', '#a32c22']
@@ -170,6 +170,7 @@ export class Person {
     for (const k of ['prod', 'staging']) for (const y of [-.045, .045]) tube(this.items[k], .153, .153, .018, '#f4efe6', 0, y, 0)
     tube(this.items.cup, .052, .052, .01, '#4a2b18', 0, .065, 0)
     this.arms[1].elbow.add(this.items.paddle); const blade = tube(this.items.paddle, .15, .15, .03, '#c8452e', 0, -.4, .05, 18); blade.rotation.x = Math.PI / 2; box(this.items.paddle, .05, .16, .04, '#c98d55', 0, -.23, .05, .01)
+    for (const k in this.items) this.items[k].traverse(pin)
     this.spark = isClaude ? makeTwinkle(this.g) : null
     this.swing = 0; this.carry(null)
     this.pose = { hip: .62, a0: 0, a1: 0, e0: 0, e1: 0, z0: 0, z1: 0, l0: 0, l1: 0, k0: 0, k1: 0, tilt: 0, twist: 0, roll: 0, hy: 0, hx: 0 }

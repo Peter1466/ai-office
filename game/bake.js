@@ -2,6 +2,8 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 
+// Its place within its parent is worked out once, not on every frame
+export function pin(o) { o.updateMatrix(); o.matrixAutoUpdate = false; o.matrixWorldNeedsUpdate = true }
 const finishes = new Map()
 function finishOf(m) {
   const key = [m.roughness, m.metalness, m.side, m.emissive.getHex(), m.emissiveIntensity].join()
@@ -40,6 +42,7 @@ export function bake(root) {
     const parts = list.map(o => paint(o.geometry, o.material.color, matrix.multiplyMatrices(inverse, o.matrixWorld), o.material.flatShading))
     const mesh = new THREE.Mesh(mergeGeometries(parts), finishOf(list[0].material))
     mesh.castShadow = list[0].castShadow; mesh.receiveShadow = list[0].receiveShadow; mesh.userData.isBaked = true
+    pin(mesh)
     for (const p of parts) p.dispose()
     for (const o of list) o.removeFromParent()
     root.add(mesh)
@@ -47,7 +50,7 @@ export function bake(root) {
   return root
 }
 // A skinned copy of each finish: sharing one material with still meshes would rebuild its shader on every switch
-const skinned = new Map()
+const skinned = new Map(), skinShadow = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking })
 function skinOf(m) {
   if (!skinned.has(m)) skinned.set(m, m.clone())
   return skinned.get(m)
@@ -72,7 +75,7 @@ export function rig(owner, joints, reach) {
     })
     const [first] = list[0], mesh = new THREE.SkinnedMesh(mergeGeometries(parts), skinOf(first.material))
     mesh.castShadow = first.castShadow; mesh.receiveShadow = first.receiveShadow; mesh.userData.isBaked = true
-    mesh.bind(skeleton, new THREE.Matrix4())
+    mesh.bind(skeleton, new THREE.Matrix4()); pin(mesh); mesh.customDepthMaterial = skinShadow
     // Wide enough for every pose, so it is never worked out again from one of them
     mesh.boundingSphere = reach
     for (const [m] of list) { m.geometry.dispose(); m.removeFromParent() }
