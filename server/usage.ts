@@ -1,7 +1,7 @@
 // @ts-nocheck
 // What a whole chat used, its helpers included, and whether its next message reads the conversation again.
 
-import { LARGE_CHAT } from '../shared/large'
+import { LARGE_CHAT } from '../shared/large.ts'
 const HOUR = 60 * 60_000
 
 // Forked helpers start their log with the lead's message that called them, so messages with such a call are kept by id

@@ -1,6 +1,7 @@
 // What the card offers for the model and effort of one chat, from what Paseo holds and lists; nothing here is written by hand
 export type TuneKind = "model" | "effort";
-export type TuneAsk = { kind: TuneKind; id: string };
+// turn: the click it came from, which goes back with the result
+export type TuneAsk = { kind: TuneKind; id: string; turn: number };
 type Effort = { id: string; label?: string };
 type Model = { id: string; label: string; aliases?: string[]; isSelectable?: boolean; legacy?: boolean; thinkingOptions?: Effort[] };
 
@@ -19,14 +20,14 @@ export function buildTuning(agent: { model: string | null; thinking: string | nu
   const models = offered.map((m) => ({ id: m.id, label: m.label, isOld: !!m.legacy }));
   // A model Paseo no longer lists is still what the chat runs on
   if (!now) models.unshift({ id: agent.model, label: agent.model, isOld: false });
-  const efforts = (now?.thinkingOptions ?? []).map((e) => ({ id: e.id, label: nameEffort(e) }));
+  const efforts = (agent.thinking && now?.thinkingOptions || []).map((e) => ({ id: e.id, label: nameEffort(e) }));
   const effort = agent.thinking ?? "", isUnfit = !!efforts.length && !!effort && !efforts.some((e) => e.id === effort);
   // Paseo keeps an effort the new model does not offer, and shows it too
   if (isUnfit) efforts.push({ id: effort, label: nameEffort({ id: effort }) });
   return { model: now?.id ?? agent.model, models, effort, efforts, isUnfit };
 }
 
-export const isOffered = (tuning: ReturnType<typeof buildTuning>, { kind, id }: TuneAsk) =>
+export const isOffered = (tuning: ReturnType<typeof buildTuning>, kind: TuneKind, id: string) =>
   !!tuning && (kind === "model" ? tuning.models : tuning.efforts).some((one) => one.id === id);
 
 // One short line of the provider's own words

@@ -1,6 +1,6 @@
 // The model and effort of a chat on its card: what is set now, a list to change it, and what became of a change
 import { LARGE_CHAT } from '../shared/large'
-import { $, set, office, send, sent, count, stripControls } from './state.js'
+import { $, set, office, send, sent, count, stripControls, hasModifier } from './state.js'
 
 const box = $('#card .tuning'), [cost, unfit, said] = box.querySelectorAll('p')
 const picks = { model: box.querySelector('[data-kind=model]'), effort: box.querySelector('[data-kind=effort]') }
@@ -12,10 +12,19 @@ export function watchCard(id) {
   if (office.isDemo || watching === id) return
   watching = id; tuning = result = null; send({ card: id })
 }
-export const takeTuning = got => { if (got.person === watching) tuning = got }
+// What was said about a change is over once Paseo reports another value later, such as one picked in the chat itself
+const SETTLED = 2000
+export function takeTuning(got) {
+  if (got.person !== watching) return
+  tuning = got; if (result && Date.now() - result.at > SETTLED) result = null
+}
+const isResting = p => p.status === 'idle' || p.status === 'done'
+// Only the result of the last click of its kind counts
 export function takeTuned(got) {
-  sent.delete(keyOf(got.person, got.kind))
-  if (got.person === watching) result = got
+  const key = keyOf(got.person, got.kind), asked = sent.get(key); if (asked?.stamp !== got.turn) return
+  sent.delete(key); if (got.person !== watching) return
+  const p = office.data.people.find(p => p.id === watching)
+  result = { ...got, id: asked.id, at: Date.now(), isMidTurn: !!p && !isResting(p) }
 }
 
 const nameOf = (list, id) => stripControls(list.find(one => one.id === id)?.label || id)
@@ -24,8 +33,11 @@ function sayResult({ offer }, p) {
   if (isChanging('model') || isChanging('effort')) return 'Changing…'
   if (!result) return ''
   if (result.status !== 'done') return result.reason ? 'Not changed: ' + stripControls(result.reason) : 'Could not change it. Try again'
-  const now = result.kind === 'model' ? nameOf(offer.models, offer.model) : nameOf(offer.efforts, offer.effort)
-  return `${result.kind === 'model' ? 'Model' : 'Effort'} is now ${now}.${p.status === 'idle' || p.status === 'done' ? '' : ' A turn that is running may finish on the old one.'}`
+  // A turn that starts later runs on what was picked
+  if (isResting(p)) result.isMidTurn = false
+  const [word, list, id] = result.kind === 'model' ? ['Model', offer.models, offer.model] : ['Effort', offer.efforts, offer.effort]
+  if (id !== result.id) return `${word} is ${nameOf(list, id)}, not the one you picked.`
+  return `${word} is now ${nameOf(list, id)}.${result.isMidTurn ? ' A turn that is running may finish on the old one.' : ''}`
 }
 
 const makeOption = one => Object.assign(document.createElement('option'), { value: one.id, textContent: stripControls(one.label) })
@@ -36,15 +48,17 @@ function fill(pick, list) {
   group.label = 'Older models'; group.append(...old.map(makeOption))
   pick.dataset.key = key; pick.replaceChildren(...list.filter(one => !one.isOld).map(makeOption), ...old.length ? [group] : [])
 }
+const isOff = kind => office.isStale || kind === 'effort' && isChanging('model')
 function drawPick(kind, list, id) {
   const pick = picks[kind]; pick.parentElement.hidden = !list.length; fill(pick, list)
   // Until Paseo has answered, the list keeps what was clicked
   if (!isChanging(kind) && pick.value !== id) pick.value = id
-  pick.disabled = office.isStale || kind === 'effort' && isChanging('model')
+  // Turning off the one in use would throw the keyboard focus away; a pick is refused below instead
+  pick.disabled = isOff(kind) && document.activeElement !== pick
 }
 // Whether the card shows the controls, and so needs no model in its text
 export function drawTuning(p) {
-  const offer = !office.isDemo && tuning?.person === p.id && tuning.offer
+  const offer = !office.isDemo && p.lead && p.agentId && tuning?.person === p.id && tuning.offer
   box.hidden = !offer; if (!offer) return false
   drawPick('model', offer.models, offer.model); drawPick('effort', offer.efforts, offer.effort)
   const isLarge = p.context?.used >= LARGE_CHAT && !p.cold
@@ -52,8 +66,16 @@ export function drawTuning(p) {
   unfit.hidden = !offer.isUnfit; set(unfit, offer.isUnfit ? `${nameOf(offer.models, offer.model)} doesn't offer ${nameOf(offer.efforts, offer.effort)}. Pick another effort.` : '')
   set(said, sayResult(tuning, p)); return true
 }
-for (const [kind, pick] of Object.entries(picks)) pick.onchange = () => {
-  if (office.isStale || !tuning) return
-  sent.set(keyOf(watching, kind), { status: 'sending', stamp: 0 }); result = null
-  send({ tune: { person: watching, kind, id: pick.value } }); drawTuning(office.data.people.find(p => p.id === watching) || {})
+let turn = 0
+function choose(kind, id) {
+  const p = office.data.people.find(p => p.id === watching); if (!p || !tuning) return
+  if (!isOff(kind)) { result = null; sent.set(keyOf(watching, kind), { status: 'sending', stamp: ++turn, id }); send({ tune: { person: watching, kind, id, turn } }) }
+  drawTuning(p)
+}
+const isMac = /Mac/.test(navigator.platform)
+// On a closed list a letter picks at once, and off a Mac so do the arrows: a stray key must not change a chat. Space opens the list
+const isPickingKey = e => !hasModifier(e) && (e.key.length === 1 && e.key !== ' ' || !isMac && /^(Arrow|Page|Home|End)/.test(e.key))
+for (const [kind, pick] of Object.entries(picks)) {
+  pick.onchange = () => choose(kind, pick.value)
+  pick.onkeydown = e => { if (isPickingKey(e)) e.preventDefault() }
 }

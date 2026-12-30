@@ -246,10 +246,10 @@ function OfficeView({ theme, navigation, agentId = "" }: Pick<PluginScreenProps,
   const post = (message: Parameters<HtmlFrameHandle["postMessage"]>[0]) => frame.current?.postMessage(message);
   // Helpers carry the chat of their lead, whose settings are not theirs
   const tuned = data?.people.find((p) => p.id === card && p.lead && p.agentId);
-  const tune = ({ person, kind, id }: { person?: unknown; kind?: unknown; id?: unknown }) => {
-    if (typeof person !== "string" || typeof id !== "string" || (kind !== "model" && kind !== "effort")) return;
-    if (error || !tuned || tuned.id !== person || !tuner.current) return post({ tuned: { person, kind, status: "failed" } });
-    tuner.current({ kind, id });
+  const tune = ({ person, kind, id, turn }: { person?: unknown; kind?: unknown; id?: unknown; turn?: unknown }) => {
+    if (typeof person !== "string" || typeof id !== "string" || typeof turn !== "number" || (kind !== "model" && kind !== "effort")) return;
+    if (error || !tuned || tuned.id !== person || !tuner.current) return post({ tuned: { person, kind, turn, status: "failed" } });
+    tuner.current({ kind, id, turn });
   };
 
   return (
