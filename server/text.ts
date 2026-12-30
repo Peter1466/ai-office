@@ -1,6 +1,7 @@
 // @ts-nocheck
 // Small text helpers, and the masking every string from a session goes through before it is shown.
 import path from 'node:path'
+import { handsOver } from './asks.ts'
 
 export const clip = (s, n = 140) => { s = String(s ?? '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s }
 export const base = p => path.basename(String(p ?? '')) || 'a file'
@@ -66,7 +67,8 @@ function sentencesOf(paragraph) {
   return paragraph.split('\n').flatMap(line => {
     const seen = unquoted(line), out = []
     let from = 0
-    for (const gap of seen.matchAll(/(?<=[.!?؟][*_"'”’)\]]*)\s+/g)) { out.push([from, gap.index]); from = gap.index + gap[0].length }
+    // Chinese and Japanese put no space after their marks
+    for (const gap of seen.matchAll(/(?<=[.!?؟？][*_"'”’)\]]*)\s+|(?<=[。！？])(?=[^\s*_"'”’)\]。！？])/g)) { out.push([from, gap.index]); from = gap.index + gap[0].length }
     out.push([from, line.length])
     return out.map(([a, b]) => ({ text: line.slice(a, b), seen: seen.slice(a, b) })).filter(s => s.text.trim())
   })
@@ -75,8 +77,14 @@ const plain = s => s.trim().replace(/^([-*•]|\d+[.)]|#+)\s+/, '').replace(/^[*
 const isList = p => p.split('\n').every(l => /^\s*([-*•]|\d+[.)]|[A-Da-d][.)]|\*\*(option )?[A-D1-9]\b)\s|^\s{2,}\S/i.test(l))
 const isAdvice = p => /^[*_\s]*(I(['’]d| would| recommend| suggest)\b|My (recommendation|pick|vote|suggestion|advice|default)\b|Recommend|Option\b|Either\b|If (you|not)\b)/i.test(p)
 
-const marked = s => /[?؟]$/.test(s.seen.replace(CLOSERS, ''))
-const opensAsAsk = s => /^(should i|shall i|want me to|do you want|can i|may i|ok to|which one)\b/i.test(plain(s.seen))
+// "Need a hand with the rest?" asks for nothing
+const isCourtesy = text => /^(need (a hand|any|help)\b|want (more\b|.*\blater\b))/i.test(text)
+const marked = s => /[?؟？]$/.test(s.seen.replace(CLOSERS, '')) && !isCourtesy(plain(s.seen))
+const opensAsAsk = s => [
+  /^(should i|shall i|want (me|it|this|that)\b.*|do you (want|prefer)|would you (like|prefer|rather)|are you (ok|okay|fine|happy) with|can i|may i|ok to|did you mean|which one|which\b.*\bshould|(which|what|how)\b.*\b((do|would) you (want|prefer|like|rather)|should i))\b/i,
+  /^(¿(quieres|prefieres|puedo|debo)|möchtest du|soll ich|veux-tu|voulez-vous|dois-je)\b/i, /^(هل (تريد|تفضل|توافق|أ)|أي.*تفضل)/, /[你您]|(よろしい|どちら).*ですか|ましょうか/,
+].some(ask => ask.test(plain(s.seen)))
+
 // "Why did it fail? The index was stale." explains; a question to the person names them or waits
 const explains = (s, next) => !!next && /^(why|how|what)\b/i.test(plain(s.seen)) && !/\b(you|your|should (i|we)|or)\b/i.test(s.seen)
   && !marked(next) && !isAdvice(next.text)
@@ -101,6 +109,11 @@ export function findQuestion(text) {
     if (n < 0) continue
     const after = all[i][n + 1]?.text || paragraphs[i + 1] || ''
     return saysDone(after) ? null : answer(i, n)
+  }
+  for (let i = last; i >= 0 && i >= last - 2; i--) {
+    const n = all[i].findLastIndex(s => handsOver(plain(s.seen)))
+    if (n < 0) continue
+    return saysDone(all[i][n + 1]?.text || paragraphs[i + 1] || '') ? null : answer(i, n)
   }
   return null
 }
