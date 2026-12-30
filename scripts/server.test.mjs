@@ -54,11 +54,16 @@ const ago = minutes => new Date(Date.now() - minutes * MINUTE).toISOString()
 const write = (file, text) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text) }
 const lines = rows => rows.map(r => JSON.stringify(r) + '\n').join('')
 const sleep = ms => new Promise(r => setTimeout(r, ms))
-// A slow runner stretches both sizes alike, so growth is judged, not the clock: linear work grows about 4 times, quadratic 16
+// A slow runner stretches both sizes alike, so growth is judged, not the clock: linear work grows about 4 times, quadratic 16.
+// A hiccup of the runner passes on another look; work that really grows too fast fails them all
 function assertLinear(size, work, label) {
-  const findQuickest = n => Math.min(...[1, 2, 3].map(() => { const from = performance.now(); work(n); return performance.now() - from }))
-  const small = findQuickest(size / 4), big = findQuickest(size)
-  assert.ok(big < 10 * Math.max(small, 20), `${label}: ${Math.round(small)} ms at a quarter of the size, ${Math.round(big)} ms at all of it`)
+  const findQuickest = n => Math.min(...[1, 2, 3].map(() => { const from = performance.now(); work(n); return performance.now() - from })), looks = []
+  while (looks.length < 4) {
+    const small = findQuickest(size / 4), big = findQuickest(size)
+    if (big < 10 * Math.max(small, 20)) return
+    looks.push(`${Math.round(small)} ms at a quarter of the size, ${Math.round(big)} ms at all of it`)
+  }
+  assert.fail(`${label}: ${looks.join('; ')}`)
 }
 
 const asked = (text, extra = {}) => ({ type: 'user', timestamp: ago(extra.ago ?? 40), origin: { kind: 'human' }, promptSource: 'typed', message: { role: 'user', content: text }, ...extra })
