@@ -20,12 +20,12 @@ function describeCommand(command = '') {
 // Splits a script into its commands, keeping quoted text whole and handing each heredoc to the command reading it
 function commandsOf(script) {
   const commands = [], heredocs = []
-  let words = [], word = null, quote = '', isPiped = false, command = { stdin: '' }
+  let words = [], word = null, quote = '', isPiped = false, depth = 0, command = { stdin: '' }
   const add = c => { word = (word ?? '') + c }
   const endWord = () => { if (word !== null) words.push(word); word = null }
   const endCommand = (then = '') => {
     endWord()
-    if (words.length) commands.push(Object.assign(command, { words, from: isPiped ? commands.at(-1) : null, then }))
+    if (words.length) commands.push(Object.assign(command, { words, depth, from: isPiped ? commands.at(-1) : null, then }))
     else if (commands.length && then !== '\n') commands.at(-1).then += then
     isPiped = then === '|'; words = []; command = { stdin: '' }
   }
@@ -53,7 +53,8 @@ function commandsOf(script) {
     else if (';&|()`'.includes(c) && !(c === '(' && word?.endsWith('$'))) {
       const isDouble = next === c && (c === '&' || c === '|')
       endCommand(isDouble ? c + c : c); if (isDouble) i++
-    } else if (c === '(') { word = word.slice(0, -1) || null; endCommand() }
+      if (c === '(') depth++; else if (c === ')') depth--
+    } else if (c === '(') { word = word.slice(0, -1) || null; endCommand(); depth++ }
     else add(c)
   }
   endCommand()
@@ -113,7 +114,8 @@ function packageScript(args) {
   let i = 0
   while (args[i]?.startsWith('-')) i += /^(--filter|--prefix|--workspace|--cwd|-F|-C|-w)$/.test(args[i]) ? 2 : 1
   const at = /^(run|run-script)$/.test(args[i] || '') ? i + 1 : i
-  return SCRIPT.test(args[at] || '') || (at === i && !!TOOLS[args[i]]?.(args.slice(i + 1)))
+  // "npm ci" installs
+  return (SCRIPT.test(args[at] || '') && !(at === i && args[at] === 'ci')) || (at === i && !!TOOLS[args[i]]?.(args.slice(i + 1)))
 }
 // Asking a tool about itself, or only listing what it would do, checks nothing
 const ONLY_TELLS = /^--?(help|version|list|list-tests|listTests|dry-run|collect-only|showConfig|init)(=.*)?$/
@@ -215,7 +217,11 @@ function canWrite(command) {
   return true
 }
 // Follows "cd" and assignments: null is the chat's own folder, empty is a folder the script does not spell out
-function followFolder(words, at) {
+function followFolder({ words, depth, then }, at) {
+  // A "cd" in brackets ends with them
+  for (; at.closing && at.outer.length; at.closing--) at.folder = at.outer.pop()
+  while (at.outer.length < depth) at.outer.push(at.folder)
+  at.closing = countClosed(then)
   for (const w of words) {
     const eq = /^(\w+)=(.+)$/s.exec(w)
     if (eq) at.vars[eq[1]] = at.expand(eq[2])
@@ -224,7 +230,7 @@ function followFolder(words, at) {
 }
 function startFolder() {
   const vars = {}
-  return { folder: null, vars, expand: w => w.replace(/\$\{?(\w+)\}?/g, (all, name) => vars[name] ?? all) }
+  return { folder: null, outer: [], closing: 0, vars, expand: w => w.replace(/\$\{?(\w+)\}?/g, (all, name) => vars[name] ?? all) }
 }
 const SECRET_NAME = /pass|pwd|token|secret|key|auth|credential|dsn/i
 // What a quoted word may still hide once its quotes are gone
@@ -254,32 +260,52 @@ function unfoldShell(script) {
   const commands = commandsOf(script), last = commands.at(-1), [head = '', ...args] = last ? unwrap(last.words) : []
   const at = args.findIndex(a => /^-[a-z]*c$/.test(a)), options = args.slice(0, at)
   if (!/^(bash|sh|zsh)$/.test(base(head)) || at < 0 || !options.every((a, i) => /^[-+]/.test(a) || /^[-+]\w*o$/.test(options[i - 1]))) return commands
+  if (last.words.includes('!') || commands.at(-2)?.then.startsWith('||')) return commands
   const inner = commandsOf(args[at + 1] || '')
   if (!inner.length) return commands
   inner.at(-1).then += last.then
   // The inner shell starts with settings of its own
-  const sets = { words: ['set', options.some((a, i) => a === 'pipefail' && /^-\w*o$/.test(options[i - 1])) ? '-o' : '+o', 'pipefail'], stdin: '', from: null, then: ';' }
+  const sets = { words: ['set', options.some((a, i) => a === 'pipefail' && /^-\w*o$/.test(options[i - 1])) ? '-o' : '+o', 'pipefail'], stdin: '', depth: last.depth, from: null, then: '&&' }
   return [...commands.slice(0, -1), sets, ...inner]
 }
+const countClosed = then => then.split(')').length - 1
 // Which commands run with "set -o pipefail" on, where a pipe no longer hides a failure
 function findPipefail(commands) {
-  let isOn = false
-  return commands.map(({ words, then }, i) => {
+  let isOn = false, since = 0
+  return commands.map(({ words, depth, then }, i) => {
     const at = words[0] === 'set' ? words.indexOf('pipefail') : -1
-    if (at > 0 && /^[-+]\w*o$/.test(words[at - 1])) isOn = words[at - 1][0] === '-' && commands[i - 1]?.then !== '||'
+    if (at > 0 && /^[-+]\w*o$/.test(words[at - 1])) { isOn = words[at - 1][0] === '-' && commands[i - 1]?.then !== '||'; since = depth }
     const was = isOn
     // One set in brackets ends with them
-    if (then.includes(')')) isOn = false
+    if (depth - countClosed(then) < since) isOn = false
     return was
   })
 }
+const CLOSERS = { if: 'fi', for: 'done', while: 'done', until: 'done', case: 'esac' }
+// Which commands may not have run, or run more than once, or whose answer is turned around
+function findConditional(commands) {
+  const open = []
+  return commands.map(({ words, depth }, i) => {
+    const before = commands[i - 1]?.then || '', isAfterOr = before.startsWith('||')
+    while (open.length && depth < open.at(-1).depth) open.pop()
+    if (open.at(-1)?.end === words[0]) open.pop()
+    if (isAfterOr && before.includes('(')) open.push({ depth })
+    for (const w of words) {
+      if (CLOSERS[w]) open.push({ end: CLOSERS[w], depth })
+      else if (w === '{') { if (isAfterOr) open.push({ end: '}', depth }) } else if (!/^(do|then|else|!)$/.test(w)) break
+    }
+    return open.length > 0 || before === '||' || words.includes('!')
+  })
+}
+// A script that may stop early with success never got to its check
+const canStopEarly = ({ words }) => { const [head, code = '0'] = unwrap(words); return head === 'exit' && !/^[1-9]/.test(code) }
 const isCiLook = ([head, ...args]) => base(head) === 'gh' && /^(pr checks|run (view|watch|list))\b|^pr view .*statusCheckRollup/.test(args.join(' '))
 
 // What a script may write, and whether any of it comes after its last check
 export function readWrites(script = '', extra = [], wanted = SOURCE) {
   const commands = unfoldShell(script), last = findChecks(commands, extra).at(-1) ?? -1, at = startFolder(), writes = []
   commands.forEach((command, i) => {
-    followFolder(command.words, at)
+    followFolder(command, at)
     const [head = '', flag, dir] = unwrap(command.words), folder = base(head) === 'git' && flag === '-C' ? at.expand(dir || '') : at.folder
     for (const file of listWrites(command, wanted)) writes.push({ folder, file: at.expand(file), isAfter: i > last })
   })
@@ -291,16 +317,18 @@ export function checkOf(script = '', extra = []) {
   const commands = unfoldShell(script)
   const found = findChecks(commands, extra)
   if (!found.length) return null
-  const hasPipefail = findPipefail(commands)
-  // After "a ||" the check may never have run
-  const isLooping = commands.some(c => /^(for|while|until|if|!)$/.test(c.words[0])) || commands[found[0] - 1]?.then === '||'
+  const hasPipefail = findPipefail(commands), isConditional = findConditional(commands), before = commands.slice(0, found[0])
+  const isLooping = found.some(i => isConditional[i]) || before.some(canStopEarly)
   const last = commands.length - 1, isEnd = then => /^[;\n)}]*$/.test(then)
   const carries = (c, i) => (i === last ? isEnd(c.then) : c.then === '&&' || (hasPipefail[i] && c.then === '|'))
-  const hiding = commands.find((c, i) => i >= found[0] && !carries(c, i))?.then
+  const hidingAt = commands.findIndex((c, i) => i >= found[0] && !carries(c, i)), hiding = commands[hidingAt]?.then || ''
   // These two never fail on their own, so a failure through them is the check's
-  const isPassedOn = commands.slice(found.at(-1)).every((c, i) => carries(c, found.at(-1) + i) && c.then !== '&&' && (!i || /^(tail|cat)$/.test(base(c.words[0]))))
+  const isPassedOn = commands.slice(found.at(-1)).every((c, i) => carries(c, found.at(-1) + i) && c.then !== '&&' && (!i || (/^(tail|cat)$/.test(base(c.words[0])) && before.every(b => /^(cd|set|unset|export|\w+=.*)$/.test(b.words[0])))))
+  // A sentence names one culprit only when it is surely that one
+  const isHiddenHere = found.includes(hidingAt) && !/\$\?|pipestatus|\bexit\b/i.test(script)
+  const hiddenBy = isHiddenHere && /(^|[^|])\|([^|]|$)/.test(hiding) ? 'pipe' : isLooping ? 'loop' : hidingAt < 0 ? '' : hiding === '&' && hidingAt === last ? 'background' : isHiddenHere && /^(;|\n|\|\|)/.test(hiding) ? 'after' : 'script'
   const at = startFolder()
-  for (const { words } of commands.slice(0, found.at(-1))) followFolder(words, at)
+  for (const command of commands.slice(0, found.at(-1) + 1)) followFolder(command, at)
   // Any of them may be the one that failed, so all are named
   const run = found.map(i => unwrap(commands[i].words))
   const label = [...new Set(run.map(showCheck))].join(', ')
@@ -312,12 +340,12 @@ export function checkOf(script = '', extra = []) {
     isTried: commands.some(c => listWrites(c).length),
     command: clip(mask(label), 80),
     // Success of the whole script means every check in it succeeded
-    isPassShown: !isLooping && hiding === undefined,
+    isPassShown: !isLooping && hidingAt < 0,
     // Failure of the whole script means a check failed: the script ends on one
     isFailShown: !isLooping && isPassedOn,
-    what: clip(mask([...new Set(run.map(nameCheck))].join(', ')), 40),
+    what: clip(mask([...new Set(run.filter((_, i) => !isHiddenHere || found[i] <= hidingAt).map(nameCheck))].join(', ')), 40),
     // What keeps the exit status from being the check's
-    hiddenBy: /(^|[^|])\|([^|]|$)/.test(hiding ?? '') ? 'pipe' : isLooping ? 'loop' : hiding === undefined ? '' : /(^|[^&])&([^&]|$)/.test(hiding) ? 'background' : 'after',
+    hiddenBy,
   }
 }
 

@@ -43,6 +43,7 @@ const WHY = {
   pipe: what => `Ran ${what}, but a pipe hid the result`,
   loop: what => `Ran ${what}, but a loop or condition hid the result`,
   after: what => `Ran ${what}, but a later command hid the result`,
+  script: what => `Ran ${what} among other commands, so its result isn't clear`,
   mixed: what => `Ran ${what} with other commands. One failed, can't tell which`,
   tried: what => `Ran ${what}, but the same command also changed files`,
   empty: what => `Ran ${what}, but it may have run no tests`,

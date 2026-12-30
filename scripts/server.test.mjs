@@ -1028,8 +1028,11 @@ test('a passing check by a teammate after the last edit proves the lead\'s work,
 test('a check that cannot be told says why, with its short name', async () => {
   for (const [command, why, out, extra] of [
     ['go test ./... | tail -5', 'pipe go test'], ['go test ./... 2>&1 | grep -E "ok|FAIL"', 'pipe go test'], ['npm run lint | head', 'pipe npm run lint'],
-    ['go test ./...; echo exit=$?', 'after go test', 'exit=0'], ['go test ./... || true', 'after go test'], ['go test ./... &', 'background go test'],
-    ['for i in 1 2; do go test ./...; done', 'loop go test'], ['test -f nothing || go test ./...', 'loop go test'],
+    ['go test ./...; echo exit=$?', 'script go test', 'exit=0'], ['go test ./... | tail -5; exit ${PIPESTATUS[0]}', 'script go test'], ['go test ./...; echo done', 'after go test'], ['go test ./... || true', 'after go test'], ['go test ./... &', 'background go test'],
+    ['for i in 1 2; do go test ./...; done', 'loop go test'], ['test -f nothing || go test ./...', 'loop go test'], ['test -f nothing || (cd /tmp/demo && go test ./...)', 'loop go test'],
+    ['if test -f a.go; then cd /tmp/demo; go test ./...; fi', 'loop go test'], ['test -f a.go && exit 0; go test ./...', 'loop go test'],
+    ['go test $(go list ./... | grep -v slow)', 'script go test'], ['go vet ./...\ngo test ./...', 'after go vet'], ['go test ./... && git push 2>&1 | tail -3', 'script go test'],
+    ['go test ./... > /tmp/log & wait $!', 'script go test'], ['timeout 60 go test ./...', 'stopped go test', 'Exit code 124', { isError: true }],
     ['go vet ./... && go test ./... | tail -1', 'pipe go vet, go test'], ['node --test x.mjs | tail -1', 'pipe node --test'],
     ['go test ./... && git push', 'mixed go test', 'Exit code 1\nrejected', { isError: true }],
     ["sed -i '' s/a/b/ a.go && go test ./...", 'tried go test', 'Exit code 1\nFAIL demo', { isError: true }],
@@ -1053,18 +1056,37 @@ test('a wrapper around a check is read through, and its result still counts', as
 })
 
 test('a pipe shows the result only where pipefail is on', async () => {
-  for (const command of ['set -o pipefail; go test ./... | tail -5', 'set -euo pipefail\ngo test ./... | grep ok | head -3', 'cd /tmp/demo && set -o pipefail && go test ./... | tee /tmp/log', "bash -o pipefail -c 'go test ./... | tail -5'", "bash -eo pipefail -c 'go test ./... | tail -5'"]) {
+  for (const command of ['set -o pipefail; go test ./... | tail -5', 'set -euo pipefail\ngo test ./... | grep ok | head -3', 'cd /tmp/demo && set -o pipefail && go test ./... | tee /tmp/log', "bash -o pipefail -c 'go test ./... | tail -5'", "bash -eo pipefail -c 'go test ./... | tail -5'", 'set -euo pipefail\nNOW=$(date)\ngo test ./... | tail -5']) {
     assert.equal(await stateOf(EDIT(), check(command)), 'passed', command)
   }
-  for (const command of ['go test ./... | tail -5; set -o pipefail', 'set -o pipefail; set +o pipefail; go test ./... | tail -5', '(set -o pipefail); go test ./... | tail -5', 'echo "set -o pipefail"; go test ./... | tail -5',
+  for (const command of ['go test ./... | tail -5; set -o pipefail', 'set -o pipefail; set +o pipefail; go test ./... | tail -5', '(set -o pipefail); go test ./... | tail -5', '(set -o pipefail) && (go test ./... | tail -5)', 'echo "set -o pipefail"; go test ./... | tail -5',
     'true || set -o pipefail; go test ./... | tail -5', "set -o pipefail; bash -c 'go test ./... | tail -5'"]) {
     assert.equal(await whyOf(EDIT(), check(command)), 'unknown pipe go test', command)
   }
-  assert.equal(await whyOf(EDIT(), check('set -o pipefail; go test ./... | tail -5; echo done')), 'unknown after go test')
+  assert.equal(await whyOf(EDIT(), check('set -o pipefail; go test ./... | tail -5; echo done')), 'unknown script go test')
   const failing = command => whyOf(EDIT(), check(command, 'Exit code 1\nquiet', { isError: true }))
   assert.equal(await failing('set -o pipefail; go test ./... | tail -5'), 'failed go test')
+  // The step before it may be the one that failed
+  assert.equal(await failing('set -euo pipefail\ngit fetch origin\ngo test ./... | tail -5'), 'unknown mixed go test')
   // grep fails by itself when it finds nothing
   assert.equal(await failing('set -o pipefail; go test ./... | grep nothing'), 'unknown mixed go test')
+})
+
+test('a loop or condition that ended before the check hides nothing', async () => {
+  for (const command of ['until curl -s localhost:3000; do sleep 1; done; npx playwright test', 'if [ -d web ]; then cd web; fi; npm test', 'cd /tmp/demo || { echo gone; exit 1; }; npm test', '! grep -q TODO a.go && npm test']) {
+    assert.equal(await stateOf(EDIT(), check(command)), 'passed', command)
+    if (!command.startsWith('!')) assert.equal(await stateOf(EDIT(), check(command, 'Exit code 1\nno', { isError: true })), 'failed', command)
+  }
+})
+
+test('a check inside "bash -c" passes only when it surely ran', async () => {
+  for (const command of ["test -f ok || bash -c 'go test ./...'", "! bash -c 'go test ./...'"]) assert.notEqual(await stateOf(EDIT(), check(command)), 'passed', command)
+  assert.equal(await stateOf(EDIT(), check("go vet ./... && bash -c 'go test ./...'")), 'passed')
+})
+
+test('installing packages is no check', async () => {
+  assert.equal(await stateOf(EDIT(), check('npm ci')), 'none')
+  assert.equal(await stateOf(EDIT(), check('npm run ci')), 'passed')
 })
 
 test('sbt is a check, and one that ran no tests did not pass', async () => {
@@ -1081,6 +1103,7 @@ test('looking at CI is never a pass', async () => {
   assert.equal(await whyOf(EDIT(), check('gh pr view 4')), 'none')
   assert.equal(await whyOf(EDIT(), check('echo "gh pr checks"')), 'none')
   assert.equal(await whyOf(EDIT(), check('gh pr checks 4', 'pass', {}, 30)), 'none')
+  assert.equal(await whyOf(EDIT(), check('gh pr checks 4', "The user doesn't want to proceed", { isError: true })), 'none')
   assert.equal(await whyOf(EDIT(), check('gh pr checks 4'), check('go test ./...')), 'passed go test')
 })
 
@@ -1141,6 +1164,10 @@ test('a check speaks only for the repository it ran in', async () => {
   assert.equal(await stateOf(edit('two'), inRepo(`cd "${at('two')}" && go test ./...`)), 'passed')
   assert.equal(await stateOf(edit('two'), inRepo(`W="${at('two')}"; cd $W && go test ./...`)), 'passed')
   assert.equal(await stateOf(edit('one'), inRepo('cd $ELSEWHERE && go test ./...')), null)
+  // A folder entered in brackets is left with them
+  assert.equal(await stateOf(edit('two'), inRepo(`(cd "${at('two')}" && ls) && go test ./...`)), 'none')
+  assert.equal(await stateOf(edit('two'), inRepo(`(cd "${at('two')}" && ls) && (go test ./...)`)), 'none')
+  assert.equal(await stateOf(edit('two'), inRepo(`ls && (cd "${at('two')}" && go test ./...)`)), 'passed')
   assert.equal(await stateOf(edit('one'), inRepo('go test ./...'), edit('one').map(r => ({ ...r, timestamp: ago(5) })), inRepo('cd ../two && go test ./...', 2)), 'stale')
 })
 

@@ -73,6 +73,7 @@ export function takeShellEdits(tally, block, outcome, at) {
   tally.scripts.delete(id)
   // A call that was refused never ran, so it wrote nothing
   if (block.is_error && !outcome?.interrupted && !/^Exit code \d/.test(resultText(block.content))) return
+  if (script?.isCiLook) tally.ciAt = script.startedAt
   const files = Array.isArray(diff?.files) ? diff.files.map(f => f?.filePath).filter(f => typeof f === 'string').map(tidy) : []
   // Strictly later than the script's own check, even when both rows share a millisecond
   const ended = Math.max(at, (script?.startedAt ?? 0) + 1)
@@ -89,7 +90,6 @@ export function startScript(tally, id, command, at, folderOfRow) {
   if (!id || typeof command !== 'string') return
   const cwd = tidy(folderOfRow)
   const extra = settings().checks, wrote = readWrites(command, extra), check = checkOf(command, extra)
-  if (wrote.isCiLook) tally.ciAt = at
   tally.scripts.set(id, { ...wrote, targets: readWrites(command, extra, EXTENSION).writes, startedAt: at, cwd })
   if (!check) return
   const { folder, ...kept } = check, to = folder && expandHome(folder)
@@ -106,18 +106,20 @@ function record(tally, check, result, at, reason = '') {
   map.set(key, map === tally.checks ? { command, what, id, startedAt, folder, at, result } : { command, what, startedAt, folder, id, reason: result ? 'folder' : reason })
   if (map.size > CHECKS_KEPT) map.delete(map.keys().next().value)
 }
+// "timeout" ended it, which is no answer
+const isTimeout = output => /^Exit code 124\b/.test(output)
 // A result the log does not show for sure is left out, so it can never read as passed
 function judge(check, isError, output, outcome) {
   if (outcome?.interrupted || (isError && !/^Exit code \d/.test(output))) return undefined
   // A visible exit status of zero is the answer, whatever words the output holds
   if (!isError && check.isPassShown) return ranNothing(output) ? null : 'passed'
-  if (hasFailure(output) || (isError && check.isFailShown)) return check.isTried ? null : 'failed'
+  if (hasFailure(output) || (isError && check.isFailShown && !isTimeout(output))) return check.isTried ? null : 'failed'
   return null
 }
 // Why the result of a check can't be told
 function explain(check, isError, output) {
   if (check.isTried && (hasFailure(output) || (isError && check.isFailShown))) return 'tried'
-  return check.hiddenBy || (isError ? 'mixed' : 'empty')
+  return check.hiddenBy || (isTimeout(output) ? 'stopped' : isError ? 'mixed' : 'empty')
 }
 // Takes a tool result, or the text of a background task's notification
 export function settle(tally, block, at, outcome) {

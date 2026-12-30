@@ -328,6 +328,7 @@ async function checkProofReasons(check) {
   await size(1400, 900); await open('#virtual'); await run('__step(2)'); await post(proved()); await run('__step(10)'); await openRow()
   const words = {
     pipe: 'Ran go test, but a pipe hid the result', loop: 'Ran go test, but a loop or condition hid the result', after: 'Ran go test, but a later command hid the result',
+    script: "Ran go test among other commands, so its result isn't clear",
     mixed: "Ran go test with other commands. One failed, can't tell which", tried: 'Ran go test, but the same command also changed files', empty: 'Ran go test, but it may have run no tests',
     folder: "Ran go test, but can't tell in which folder", background: 'Started go test in the background, no result yet', stopped: 'go test stopped before it gave a result', write: 'Ran go test, but files may have changed since',
   }
