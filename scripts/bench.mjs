@@ -104,7 +104,7 @@ async function checkClient(check) {
     'react/jsx-runtime': 'export const jsx = (type, props) => ({ type, props }), jsxs = jsx, Fragment = "Fragment"',
     'react-native': 'export const View = "View", Text = "Text", Platform = { OS: "ios" }',
     '@tanstack/react-query': 'export const useQuery = options => globalThis.__app.query(options)',
-    '@getpaseo/plugin/client': 'export const useRpc = contract => async input => globalThis.__app.call(contract.name, input), openExternalUrl = async () => {}',
+    '@getpaseo/plugin/client': 'export const useRpc = contract => async input => globalThis.__app.call(contract.name, input), openExternalUrl = async url => { globalThis.__app.opened?.push(url) }',
     '@getpaseo/plugin/client/ui': 'export const ComposerPill = "ComposerPill", HtmlFrame = "HtmlFrame", SidebarRow = "SidebarRow"',
   }
   const standIn = { name: 'app', setup: b => { b.onResolve({ filter: /^(react|react\/jsx-runtime|react-native|@tanstack\/react-query|@getpaseo\/plugin\/client(\/ui)?)$/ }, a => ({ path: a.path, namespace: 'app' })); b.onLoad({ filter: /.*/, namespace: 'app' }, a => ({ contents: stubs[a.path] })) } }
@@ -180,6 +180,8 @@ async function checkClient(check) {
   check('and one that cannot does not', await say({ removeCommand: 't3' }) === JSON.stringify([[], [{ command: { id: 't3', status: 'failed', command: '' } }]]))
   Object.assign(trees.rows[1].chats[0], { person: '', agentId: 'agent-tree' }); await say({ readWorktrees: false }); await say({ open: 'agent-tree' })
   check('a chat named by a worktree can be opened', chatted.join() === 'agent-tree')
+  const only = 'https://github.com/demo/demo/pull/555'; app.opened = []; trees.rows[1].pr.url = only; await say({ readWorktrees: false }); await say({ url: only }); await say({ url: 'https://github.com/demo/demo/pull/556' })
+  check('and so can its pull request, but none other', app.opened.join() === only)
   app.call = (name, input) => (calls.push([name, input]), Promise.reject(new Error('no git')))
   check('a failed reading says why', (await say({ readWorktrees: false })).includes('{"worktrees":{"error":"no git"}}'))
   app.call = (name, input) => (calls.push([name, input]), { status: 'sent' })
