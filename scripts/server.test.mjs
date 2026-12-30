@@ -1187,6 +1187,25 @@ test('a check can be asked for once per edit, only of an idle lead with a live a
   assert.equal((await askCheck({ person: s.id }, paseo)).status, 'refused')
 })
 
+const recallOf = s => officeRpc.output.parse(officeState(s.id)).people.find(p => p.id === s.id)?.recall
+test('a chat keeps what was asked last and what it came to, without what an app put around it', async () => {
+  const LONG = 'Make the total right when somebody uses a coupon.', texts = r => r.asked.map(a => a.text)
+  const s = makeSession([asked(LONG, { ago: 30 }), said('The coupon now counts once. **Tests pass.**', { ago: 20 })], { status: 'idle' })
+  assert.deepEqual([texts(recallOf(s)), recallOf(s).answered.text], [[LONG], 'The coupon now counts once. Tests pass.'])
+  s.add(asked('yes', { ago: 10 })); assert.deepEqual([texts(recallOf(s)), recallOf(s).answered], [[LONG, 'yes'], null], 'a short one keeps the longer one, and the old answer is not its result')
+  s.add(asked('ok', { ago: 9 })); assert.deepEqual(texts(recallOf(s)), [LONG, 'ok'])
+  s.add(asked('<command-name>/usage</command-name>', { ago: 8 }), asked('<task-notification>done</task-notification>', { ago: 7, origin: { kind: 'task-notification' } })); assert.deepEqual(texts(recallOf(s)), [LONG, 'ok'])
+  s.add(asked('Now explain this log to me <pasted_content id="1">password=hunter22 in here</pasted_content id="1"> <system-reminder>hidden</system-reminder>', { ago: 6 }))
+  assert.doesNotMatch(texts(recallOf(s)).join(), /hunter22|hidden/); assert.match(texts(recallOf(s))[0], /^Now explain this log to me \(pasted text\)/)
+  s.add(asked('Connect with password=hunter22 and list the tables', { ago: 5 })); assert.doesNotMatch(texts(recallOf(s)).join(), /hunter22/)
+  assert.equal(recallOf(makeSession([asked(LONG), said('Half way.')], { status: 'busy' })).answered, null, 'nothing is an answer while it works')
+})
+test('the last request is found further back than the first reading goes', async () => {
+  const filler = Array.from({ length: 30 }, (_, i) => ({ type: 'user', timestamp: ago(20), message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'f' + i, content: 'x'.repeat(100_000) }] } }))
+  const s = makeSession([asked('An older request that is long enough.', { ago: 60 }), asked('Move the shop to the new address book.', { ago: 50 }), asked('go on', { ago: 45 }), ...filler, said('Moved.', { ago: 1 })], { status: 'idle' })
+  assert.deepEqual(recallOf(s).asked.map(a => a.text), ['Move the shop to the new address book.', 'go on'])
+  assert.equal(recallOf(s).answered.text, 'Moved.')
+})
 const { askCodex } = await load('answer.ts')
 test('Codex can be asked about changed code once, only of an idle Claude lead in Paseo', async t => {
   const work = async (rows, status = 'idle', isOutside) => {
@@ -1912,6 +1931,12 @@ async function untilCodex(check, read = codexRead) {
   for (let i = 0; i < 500 && !check(read()); i++) await sleep(20)
   return read()
 }
+
+test('a Codex chat keeps what was asked last and what it came to', needsCodex, () => withCodex(async () => {
+  makeThread([...prompted('Start demo of the new address book'), ended({ type: 'AgentMessage', id: 'a', content: [{ type: 'Text', text: 'The address book works.' }], phase: 'final_answer' }, 2), event('task_complete', {}, 1)])
+  const [p] = (await untilCodex(r => r.people.some(x => x.recall?.answered))).people.filter(x => x.tool === 'codex')
+  assert.deepEqual([p.recall.asked.map(a => a.text), p.recall.answered.text], [['Start demo of the new address book'], 'The address book works.'])
+}))
 
 test('an open Codex chat is one a live process holds, with a log, started by a person', needsCodex, () => withCodex(async () => {
   // Without nicknames the chat's own title shows as it is

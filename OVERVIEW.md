@@ -34,6 +34,8 @@ Off until you turn them on:
 ## What you can do
 
 - See how far each agent is: a progress bar with one part for each step, and a rough time left from the pace of that same task. Without steps there is no bar.
+- See where you left a chat: what you asked last and what it answered, without asking it again. It uses no tokens.
+- Find a chat by a file it changed or by words of your last request, in the list view.
 - Read a long answer as a calm page, with each part folded under its heading, using the Read button above the message box.
 - See finished answers you haven't looked at yet, under Ready to look at.
 - Switch to a plain list view that works from the keyboard and with a screen reader. The office opens as that list when 3D can't start.

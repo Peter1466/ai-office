@@ -175,4 +175,10 @@ export function isUserRow(row) {
   return text.startsWith('[Request interrupted') || row.origin?.kind === 'human' || (!row.origin && row.promptSource === 'sdk')
 }
 // The same for a message typed while the agent was busy, which is logged as a queued command
+// What the person wrote, without what an app put around it; empty for a command, a stop or a picture alone
+const OPENING_TAG = /^<(command-|local-command|bash-|task-notification|system-reminder)/
+export function readAsk(content) {
+  const text = resultText(content).replace(/<(system-reminder|pasted_content)\b[^>]*>[\s\S]*?(<\/\1>|$)/g, (_, tag) => tag === 'pasted_content' ? ' (pasted text) ' : ' ').trim()
+  return OPENING_TAG.test(text) || text.startsWith('[Request interrupted') ? '' : clip(plainWords(text), 300)
+}
 export const isUserQueued = a => a.commandMode === 'prompt' && !a.isMeta && (!a.origin || a.origin.kind === 'human')

@@ -29,6 +29,7 @@ export const office = (count, isEmpty, at = Date.parse('2026-01-15T12:00:00Z')) 
     p.proof = [proof('passed', 3), proof('stale', 9), proof('none', 0), null, proof('failed', 2), null, proof('failed', 4)][i % 7]
     p.canAskCheck = p.proof?.state === 'stale' || p.proof?.state === 'failed'
     p.canAskCodex = !!p.lead && !!p.proof
+    if (p.lead) p.recall = { asked: [{ text: 'Build the cart page, and make the total right when somebody uses a coupon.', at: now - 40 * 60000 }], answered: null }
     p.context = i % 4 === 3 ? null : { used: 310000, compactions: i % 4, tokensBeforeCompaction: i % 4 ? 780000 : undefined }
     // The lead's work went to Codex, which approved it
     p.review = i ? null : { state: 'approved', round: 2, count: 0, reason: '', at: now - 4 * 60000, isEdited: false }
