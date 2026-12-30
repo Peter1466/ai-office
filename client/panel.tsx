@@ -4,7 +4,8 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { getWanted, setWanted, watchWanted } from "./reading";
 import { View } from "react-native";
-import { answerRpc, askCheckRpc, askCodexRpc, askFixRpc, chooseRpc, decideRpc, dismissRpc, officeRpc, readAnswerRpc, rememberRpc, removeCommandRpc, resumeRpc, setupRpc, showChatRpc, summaryRpc, worktreesRpc } from "../shared/office";
+import { answerRpc, askCheckRpc, askCodexRpc, askFixRpc, chooseRpc, decideRpc, dismissRpc, hireRpc, officeRpc, readAnswerRpc, rememberRpc, removeCommandRpc, resumeRpc, setupRpc, showChatRpc, summaryRpc, worktreesRpc } from "../shared/office";
+import { Hiring } from "./hiring";
 import { page } from "./page";
 import { Tuner } from "./tuner";
 import type { TuneAsk } from "./tuning";
@@ -47,6 +48,7 @@ function OfficeView({ theme, navigation, agentId = "" }: Pick<PluginScreenProps,
   const sendResume = useRpc(resumeRpc);
   const sendAskFix = useRpc(askFixRpc);
   const sendDecide = useRpc(decideRpc);
+  const sendHire = useRpc(hireRpc);
   const sendChoice = useRpc(chooseRpc);
   const sendRemember = useRpc(rememberRpc);
   const sendShow = useRpc(showChatRpc);
@@ -158,6 +160,15 @@ function OfficeView({ theme, navigation, agentId = "" }: Pick<PluginScreenProps,
     if (!found.canAskCheck) return reply(key, found.status === "idle" ? "refused" : "busy");
     deliver(key, () => sendAskCheck({ person }));
   };
+  // Only for a helper whose lead can be told, and never text or a role from the page
+  const hire = ({ person, model, effort }: { person?: unknown; model?: unknown; effort?: unknown }) => {
+    if (typeof person !== "string" || typeof model !== "string" || typeof effort !== "string") return;
+    const key = `hire:${person}`;
+    const found = data?.people.find((p) => p.id === person);
+    if (error || !found) return reply(key, data && !error ? "gone" : "failed");
+    if (found.hire?.state !== "ready") return reply(key, "refused");
+    deliver(key, () => sendHire({ person, model, effort }));
+  };
   const askCodex = (person: string) => {
     const key = `codex:${person}`;
     const found = data?.people.find((p) => p.id === person);
@@ -257,6 +268,7 @@ function OfficeView({ theme, navigation, agentId = "" }: Pick<PluginScreenProps,
   const post = (message: Parameters<HtmlFrameHandle["postMessage"]>[0]) => frame.current?.postMessage(message);
   // Helpers carry the chat of their lead, whose settings are not theirs
   const tuned = data?.people.find((p) => p.id === card && p.lead && p.agentId);
+  const hired = data?.people.find((p) => p.id === card && p.hire?.state === "ready" && p.agentId);
   const tune = ({ person, kind, id, turn }: { person?: unknown; kind?: unknown; id?: unknown; turn?: unknown }) => {
     if (typeof person !== "string" || typeof id !== "string" || typeof turn !== "number" || (kind !== "model" && kind !== "effort")) return;
     if (error || !tuned || tuned.id !== person || !tuner.current) return post({ tuned: { person, kind, turn, status: "failed" } });
@@ -294,10 +306,12 @@ function OfficeView({ theme, navigation, agentId = "" }: Pick<PluginScreenProps,
           if ("showChat" in message && typeof message.showChat === "object" && message.showChat !== null) showChat(message.showChat);
           if ("remember" in message && typeof message.remember === "object" && message.remember !== null) remember(message.remember);
           if ("card" in message && typeof message.card === "string") setCard(message.card);
+          if ("hire" in message && typeof message.hire === "object" && message.hire !== null) hire(message.hire);
           if ("tune" in message && typeof message.tune === "object" && message.tune !== null) tune(message.tune);
           if ("dismiss" in message && typeof message.dismiss === "string") dismiss(message.dismiss);
         }}
       />
+      {hired && <Hiring key={`${hired.id} ${hired.agentId}`} person={hired.id} agentId={hired.agentId} isCodex={hired.tool === "codex"} post={post} />}
       {tuned && <Tuner key={`${tuned.id} ${tuned.agentId}`} person={tuned.id} agentId={tuned.agentId} handle={tuner} post={post} />}
     </View>
   );

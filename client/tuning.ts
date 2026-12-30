@@ -1,4 +1,5 @@
 // What the card offers for the model and effort of one chat, from what Paseo holds and lists; nothing here is written by hand
+import { nameEffort } from "../shared/hiring";
 export type TuneKind = "model" | "effort";
 // turn: the click it came from, which goes back with the result
 export type TuneAsk = { kind: TuneKind; id: string; turn: number };
@@ -6,12 +7,6 @@ type Effort = { id: string; label?: string };
 type Model = { id: string; label: string; aliases?: string[]; isSelectable?: boolean; legacy?: boolean; thinkingOptions?: Effort[] };
 
 const REASON_SIZE = 200;
-
-// The way Paseo writes them: "Extra high", and otherwise only the first letter large
-function nameEffort({ id, label }: Effort) {
-  const words = (label ?? id).trim().replace(/[_-]+/g, " ").replace(/([a-z])([A-Z])/g, "$1 $2").replace(/\s+/g, " ").toLowerCase();
-  return /^(xhigh|extra ?high)$/.test(words) ? "Extra high" : words.charAt(0).toUpperCase() + words.slice(1);
-}
 
 export function buildTuning(agent: { model: string | null; thinking: string | null }, listed: readonly Model[]) {
   const offered = listed.filter((m) => m.isSelectable !== false);

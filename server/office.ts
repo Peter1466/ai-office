@@ -11,6 +11,7 @@ import { areHoldersUnknown, liveSessions as codexSessions, readStrays } from './
 import { blockerOf, hasBusyMate, isFromBefore, isHeld, needsOf, stopOf, warningsOf, OLD_AFTER } from './attention.ts'
 import { canDecide } from './decide.ts'
 import { layOut } from './explain.ts'
+import { describeHelper, offerHire } from './hire.ts'
 import { fixOf, isCurrent, isSettled, isUnreadable, prState, sameFilesOf } from './github.ts'
 import { isOtherProvider, listOthers, makeOther, OTHER, titleOf } from './others.ts'
 import { readRoster } from './roster.ts'
@@ -133,7 +134,7 @@ const crewFiles = s => (s.crew || []).map(c => c.jsonl)
 const bare = doing => { if (!doing) return null; const { name, input, limit, ...shown } = doing; return shown }
 const person = (t, extra) => ({
   now: bare(t.current()), lastAction: bare(t.last), log: t.log.slice(-LOG_SIZE).map(e => { const { peek, name, input, limit, ...shown } = e; return shown }), model: t.model, tools: t.tools,
-  startedAt: t.born, updatedAt: t.mtime, t, ...extra,
+  startedAt: t.born, updatedAt: t.mtime, effort: t.effort, t, ...extra,
 })
 
 // A lead with nothing running and nothing to show goes home, like anybody else
@@ -204,6 +205,7 @@ function teamOf(s, file, isWaiting) {
         id: `${s.sessionId}:${job}:${i}`, session: s.sessionId, lead: false, name: [modelName(t.model || meta.model, true), job, i > 0 && i + 1].filter(Boolean).join(' '), role: mask(typeOf(meta)),
         task: mask(isResting ? `Last job: ${meta.description || 'none'}` : meta.description || 'No task description'),
         status: isResting ? 'idle' : doing?.asks ? 'waiting' : doing ? 'working' : 'thinking', ...(isResting && { now: null }), ...markFailed(t, stat),
+        hire: describeHelper(meta, s.tool, modelName(t.model || meta.model)),
       }))
     })
   }
@@ -220,6 +222,7 @@ function teamOf(s, file, isWaiting) {
       name: [modelName(t.model || meta.model, true), job, nth > 1 && nth].filter(Boolean).join(' '),
       role: mask(meta.name && meta.name !== type ? `${type} · ${meta.name}` : type), task: mask(meta.description || 'No task description'),
       status: meta.finished ? 'done' : now?.asks ? 'waiting' : now ? 'working' : 'thinking', ...markFailed(t, stat),
+      hire: describeHelper(meta, s.tool, modelName(t.model || meta.model)),
     }))
   })
   return { here, logs: crew.map(c => c.jsonl) }
@@ -437,6 +440,7 @@ function readOffice(asked, isCounting = false, agentId = '') {
         p.agentId = record?.id || ''
         p.tool = s.tool || 'claude'
         p.chat = room.name
+        if (p.hire) p.hire = offerHire(p, record)
         // Codex never logs that it waits for an approval, so outside Paseo an unanswered request for one is only a hint
         // In Paseo the daemon knows; where it has not said, the same hint stands
         p.isMaybeWaiting = p.tool === 'codex' && (!record || !requests) && !asked.some(n => n.person === p.id) && isEscalated(p)

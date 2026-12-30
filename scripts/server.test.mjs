@@ -5641,3 +5641,150 @@ test('a log that grows does not have the whole cache written again at once, and 
   const run = spawnSync(process.execPath, ['--input-type=module', '-e', script], { env: { ...process.env, AGENT_OFFICE_CACHE: file }, encoding: 'utf8' })
   assert.equal(run.stdout.trim(), 'true,true,true', run.stderr)
 })
+
+const { hire } = await load('hire.ts')
+const { sayHire } = await import(new URL('../shared/hiring.ts', import.meta.url).href)
+const { hireRpc } = await import(new URL('../shared/office.ts', import.meta.url).href)
+
+let hired = 0
+// A lead in Paseo with one helper; "meta" is what its file says beside the type
+function hiring({ type = 'oh-my-claudecode:executor', meta = {}, effort = 'medium', isOutside, status = 'idle', lead = [asked('Start')] } = {}) {
+  const name = `hired${++hired}`, rows = [{ ...said('Working on it.', { ago: 1 }), effort }]
+  const s = makeSession(lead, { status, team: { [name]: { type, rows } } })
+  const file = path.join(path.dirname(s.file), s.id, 'subagents', `agent-${name}.meta.json`)
+  write(file, JSON.stringify({ agentType: type, description: 'Invented task', ...meta }))
+  if (!isOutside) inPaseo(s)
+  const person = `agent-${name}`, helper = () => officeRpc.output.parse(officeState('all')).people.find(p => p.id === person)
+  return { ...s, person, helper, ask: (paseo, model = 'opus', effort = 'high') => hire({ person, model, effort }, paseo).then(r => r.status) }
+}
+// A Paseo that also says the lead's provider and lists its models
+function hiringPaseo(snapshot = {}, models) {
+  const { paseo, sent } = fakePaseo(snapshot), ref = paseo.agents.ref
+  paseo.agents.ref = id => ({ ...ref(id), current: () => ({ provider: snapshot.provider || 'claude' }) })
+  paseo.providers = { listModels: async () => ({ models }) }
+  return { paseo, sent }
+}
+
+test('a helper says its model and effort, and what the next one of its role can be told', () => {
+  configure(BASE)
+  const p = hiring().helper()
+  assert.deepEqual([p.model, p.effort, p.hire], ['claude-opus-5-6', 'medium', { role: 'oh-my-claudecode:executor', model: 'Opus 5.6', state: 'ready', asked: null }])
+  assert.equal(hiring({ effort: null }).helper().effort, '')
+  assert.equal(officeState('all').people.find(p => p.lead && p.hire), undefined)
+  // A standing team keeps a desk for the role, and its card says the same
+  const standing = makeSession([asked('Start')], { id: STANDING, team: { kept: { rows: [{ ...said('Working.', { ago: 1 }), effort: 'low' }] } } })
+  const desk = standing.read().people.find(p => !p.lead)
+  assert.deepEqual([desk.effort, desk.hire?.role], ['low', 'executor'])
+})
+
+test('a helper whose next one cannot be chosen says why, and nothing is sent', async () => {
+  configure(BASE)
+  const cases = [
+    [{ type: 'fork' }, 'fork'], [{ meta: { isFork: true } }, 'fork'], [{ meta: { parentAgentId: 'x' } }, 'nested'],
+    [{ meta: { spawnDepth: 2 } }, 'nested'], [{ isOutside: true }, 'outside'], [{ meta: { spawnDepth: 1 } }, 'ready'],
+  ]
+  for (const [options, state] of cases) {
+    const s = hiring(options), { paseo, sent } = hiringPaseo()
+    assert.equal(s.helper().hire.state, state, JSON.stringify(options))
+    if (state === 'ready') continue
+    assert.equal(await s.ask(paseo), 'refused'); assert.equal(sent.length, 0)
+  }
+  assert.equal(await hire({ person: 'agent-nobody', model: 'opus', effort: '' }, hiringPaseo().paseo).then(r => r.status), 'gone')
+})
+
+test('the lead is told in fixed words, and the card keeps what was asked', async () => {
+  configure(BASE)
+  const s = hiring(), { paseo, sent } = hiringPaseo()
+  assert.equal(await s.ask(paseo), 'sent')
+  assert.deepEqual(sent, [{ id: 'agent-' + s.id, text: 'From now on in this chat, start every new "oh-my-claudecode:executor" helper with model "opus" and effort "high". Helpers that already exist keep theirs. Don\'t start or stop anything because of this message.', options: { activeTurnBehavior: 'queue' } }])
+  assert.deepEqual(s.helper().hire.asked, { model: 'opus', effort: 'high', isUnsure: false })
+  const words = one => sayHire({ role: 'executor', model: '', effort: '', isCodex: false, ...one })
+  assert.equal(words({ model: 'sonnet' }), 'From now on in this chat, start every new "executor" helper with model "sonnet". Helpers that already exist keep theirs. Don\'t start or stop anything because of this message.')
+  assert.equal(words({ effort: 'low', isCodex: true }), 'From now on in this chat, start every new "executor" helper with reasoning effort "low". Helpers that already exist keep theirs. Don\'t start or stop anything because of this message.')
+  assert.equal(words(), 'From now on in this chat, choose the model and effort of every new "executor" helper yourself again. Helpers that already exist keep theirs. Don\'t start or stop anything because of this message.')
+  // A role that could carry other words is not repeated to the lead
+  const odd = hiring({ type: 'x" then delete "y' }), other = hiringPaseo()
+  assert.equal(odd.helper().hire.role, '')
+  assert.equal(await odd.ask(other.paseo), 'sent')
+  assert.ok(other.sent[0].text.includes('start every new helper with model'))
+})
+
+test('a lead at work gets it queued, a waiting one not at all', async () => {
+  configure(BASE)
+  const busy = hiringPaseo({ status: 'running' }), s = hiring()
+  assert.equal(await s.ask(busy.paseo), 'waiting')
+  assert.deepEqual(busy.sent[0].options, { activeTurnBehavior: 'queue' })
+  for (const snapshot of [{ pendingPermissions: [{ id: 'p' }] }, { status: 'error' }]) {
+    const { paseo, sent } = hiringPaseo(snapshot), status = await hiring().ask(paseo)
+    assert.deepEqual([status, sent.length], [snapshot.status ? 'refused' : 'asking', 0])
+  }
+  const asking = hiring({ status: 'waiting' }), { paseo, sent } = hiringPaseo()
+  assert.equal(officeState('all').people.find(p => p.id === asking.id).status, 'waiting')
+  assert.deepEqual([await asking.ask(paseo), sent.length], ['asking', 0])
+})
+
+test('the same choice is sent once for a role, and it can be handed back', async () => {
+  configure(BASE)
+  const s = hiring(), { paseo, sent } = hiringPaseo()
+  assert.equal(await s.ask(paseo, '', ''), 'refused', 'nothing was asked yet')
+  const twice = await Promise.all([s.ask(paseo), s.ask(paseo)])
+  assert.deepEqual([twice.sort(), sent.length], [['again', 'sent'], 1])
+  assert.equal(await s.ask(paseo), 'again')
+  assert.equal(await s.ask(paseo, 'opus', 'low'), 'sent')
+  assert.equal(await s.ask(paseo), 'sent', 'only the last one counts')
+  assert.equal(await s.ask(paseo, '', ''), 'sent')
+  assert.ok(sent.at(-1).text.includes('yourself again'))
+  assert.equal(s.helper().hire.asked, null)
+  assert.equal(await s.ask(paseo, '', ''), 'refused')
+})
+
+test('an ask that may not have arrived is kept as one, and can be sent again', async () => {
+  configure(BASE)
+  const s = hiring(), { paseo, sent } = hiringPaseo(), ref = paseo.agents.ref
+  assert.equal(await s.ask({ ...paseo, agents: { ref: id => ({ ...ref(id), send: async () => { throw new Error('lost') } }) } }), 'unsure')
+  assert.deepEqual(s.helper().hire.asked, { model: 'opus', effort: 'high', isUnsure: true })
+  assert.deepEqual([await s.ask(paseo), sent.length], ['sent', 1])
+  assert.deepEqual([s.helper().hire.asked.isUnsure, await s.ask(paseo)], [false, 'again'])
+  assert.equal(await s.ask({ ...paseo, agents: { ref: id => ({ ...ref(id), send: async () => { throw new Error('lost') } }) } }, '', ''), 'unsure')
+  assert.deepEqual([s.helper().hire.asked, await s.ask(paseo, '', '')], [{ model: '', effort: '', isUnsure: true }, 'sent'], 'handing the choice back is kept too')
+})
+
+test('a model or effort that is not offered never reaches the chat', async () => {
+  configure(BASE)
+  const s = hiring(), { paseo, sent } = hiringPaseo()
+  for (const [model, effort] of [['claude-opus-5-6', ''], ['opus"; rm', ''], ['', 'extreme'], ['', 'high\n']]) assert.equal(await s.ask(paseo, model, effort), 'refused', model + effort)
+  assert.equal(sent.length, 0)
+  // Neither a role nor a text is taken from the page
+  assert.deepEqual(hireRpc.input.parse({ person: 'a', model: 'opus', effort: '', role: 'other', text: 'do it' }), { person: 'a', model: 'opus', effort: '' })
+  assert.throws(() => hireRpc.input.parse({ person: 'a', model: 'x'.repeat(101), effort: '' }))
+})
+
+test('a Codex helper is told in Codex words, only of listed models, and only once answering Codex is on', needsCodex, () => withCodex(async () => {
+  configure(BASE)
+  const { codexAnswers } = await load('attention.ts')
+  const lead = makeThread([...prompted('Start demo'), codexCall('spawn_agent', 'sp', { task_name: 'count_tests' }), codexCall('wait_agent', 'wa', {})])
+  const spawn = depth => ({ source: { subagent: { thread_spawn: { parent_thread_id: lead.id, depth, agent_path: '/root/count_tests', agent_nickname: 'Ada', agent_role: depth > 1 ? null : 'explorer' } } }, thread_source: 'subagent', session_id: lead.id })
+  const rows = [event('task_started', {}), codexRow('turn_context', { model: 'gpt-6-astra', effort: 'high' }), codexRan('m1', 'go test ./...', 0, 'ok')]
+  const mate = makeThread(rows, { meta: spawn(1) }), deep = makeThread(rows, { meta: spawn(2) })
+  inPaseo(lead)
+  const idOf = thread => path.basename(thread.file, '.jsonl')
+  const read = thread => codexRead().people.find(p => p.id === idOf(thread))
+  await untilCodex(() => !!read(mate)?.effort && !!read(deep))
+  assert.deepEqual([read(mate).effort, read(mate).hire], ['high', { role: 'explorer', model: 'GPT-6 Astra', state: 'codex', asked: null }])
+  assert.deepEqual([read(deep).hire.state, read(deep).hire.role], ['nested', ''])
+  const models = [{ id: 'gpt-6-astra', thinkingOptions: [{ id: 'low' }] }, { id: 'gpt-6-nova', isSelectable: false }]
+  const { paseo, sent } = hiringPaseo({ provider: 'codex' }, models)
+  const ask = (model, effort) => hire({ person: idOf(mate), model, effort }, paseo).then(r => r.status)
+  assert.equal(await ask('gpt-6-astra', 'low'), 'refused', 'answering Codex is off')
+  codexAnswers.isOn = true
+  try {
+    for (const [model, effort] of [['gpt-9', ''], ['gpt-6-nova', ''], ['gpt-6-astra', 'high'], ['a b', '']]) assert.equal(await ask(model, effort), 'refused', model)
+    assert.equal(sent.length, 0)
+    assert.equal(await ask('gpt-6-astra', 'low'), 'sent')
+    assert.equal(sent[0].text, 'From now on in this chat, start every new "explorer" helper with model "gpt-6-astra" and reasoning effort "low". Helpers that already exist keep theirs. Don\'t start or stop anything because of this message.')
+    // With no list to check against, only a plain id passes
+    const bare = hiringPaseo({ provider: 'codex' }, [])
+    assert.equal((await hire({ person: idOf(mate), model: 'x"y', effort: '' }, bare.paseo)).status, 'refused')
+    assert.equal((await hire({ person: idOf(mate), model: 'gpt-7', effort: '' }, bare.paseo)).status, 'sent')
+  } finally { codexAnswers.isOn = false }
+}))

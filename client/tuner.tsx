@@ -7,8 +7,8 @@ type Status = "done" | "failed" | "refused";
 type Message = { tuning: { person: string; offer: ReturnType<typeof buildTuning> } } | { tuned: TunedResult };
 type TunedResult = { person: string; kind: TuneAsk["kind"]; turn: number; status: Status; reason?: string };
 
-// Mounted while the card of a chat is open: tells the page what can be chosen, and applies a choice to that chat only
-export function Tuner({ person, agentId, handle, post }: { person: string; agentId: string; handle: RefObject<((ask: TuneAsk) => void) | null>; post: (message: Message) => void }) {
+// The chat's own settings, and the models its provider lists
+export function useListed(agentId: string) {
   const paseo = usePaseo();
   const [composer] = useComposers({ agentId });
   const provider = composer?.agent.provider ?? "";
@@ -19,6 +19,12 @@ export function Tuner({ person, agentId, handle, post }: { person: string; agent
     staleTime: 60_000,
     retry: false,
   });
+  return { composer, listed };
+}
+
+// Mounted while the card of a chat is open: tells the page what can be chosen, and applies a choice to that chat only
+export function Tuner({ person, agentId, handle, post }: { person: string; agentId: string; handle: RefObject<((ask: TuneAsk) => void) | null>; post: (message: Message) => void }) {
+  const { composer, listed } = useListed(agentId);
   const offer = composer && listed ? buildTuning(composer.agent, listed) : null;
   const shown = JSON.stringify(offer);
   useEffect(() => post({ tuning: { person, offer } }), [person, shown]);

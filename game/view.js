@@ -3,7 +3,8 @@ import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { W, LEFT } from './world.js'
 import { makeSky, HAZE } from './sky.js'
-import { $, office, workers, isStill, isSheet } from './state.js'
+import { $, office, isStill, isSheet } from './state.js'
+import { makeFollower } from './follow.js'
 
 // Stands in where WebGL can't start, so the rest of the page works on and the list is shown
 function makeRenderer() {
@@ -44,10 +45,12 @@ export function fitSun(D) {
   const c = sun.shadow.camera, r = Math.max(W, D) * .72 + 12; c.left = c.bottom = -r; c.right = c.top = r; c.far = 90; c.updateProjectionMatrix()
 }
 
-// The camera glides to its goal until the person takes over by dragging or walking.
-let goal = null, focusId = null, isHeld = false
-export const focusOn = id => { focusId = id }
-export const letGo = () => { goal = null; focusId = null; isHeld = true }
+const follower = makeFollower(camera, orbit)
+// The camera glides to the whole office until you take over by dragging or walking; a picked person is followed
+let goal = null, isHeld = false
+export const focusOn = id => { goal = null; follower.follow(id) }
+export const findFollowed = () => follower.id
+export const letGo = () => { goal = null; follower.follow(null); isHeld = true }
 function overview() {
   const room = office.room
   const isTall = camera.aspect < 1, dir = new THREE.Vector3(isTall ? -.5 : -.6, isTall ? 1 : .72, .85).normalize(), mid = new THREE.Vector3((LEFT + W / 2) / 2, .6, room.D / 2), v = new THREE.Vector3(), c = camera.clone()
@@ -67,23 +70,21 @@ function overview() {
   return { target, pos: c.position.clone() }
 }
 export function frameAll(isInstant) {
-  focusId = null; isHeld = false; goal = overview()
+  follower.follow(null); isHeld = false; goal = overview()
   if (isInstant || isStill) { orbit.target.copy(goal.target); camera.position.copy(goal.pos); goal = null }
 }
 export function glide(dt) {
-  const w = focusId && workers.get(focusId)
-  if (w) {
-    const back = camera.position.clone().sub(orbit.target).setY(0).normalize(), isNarrow = innerWidth < 640, side = new THREE.Vector3(back.z, 0, -back.x)
-    const target = w.body.pos.clone().add(new THREE.Vector3(0, isNarrow ? -.6 : .9, 0)).addScaledVector(side, isNarrow ? 0 : 1.7)
-    goal = { target, pos: target.clone().addScaledVector(back, 9).add(new THREE.Vector3(0, 6.5, 0)) }
-  }
+  follower.step(dt)
   if (!goal) return
   const k = isStill ? 1 : 1 - Math.exp(-dt * 4); orbit.target.lerp(goal.target, k); camera.position.lerp(goal.pos, k)
-  if (!w && camera.position.distanceTo(goal.pos) < .03) goal = null
+  if (camera.position.distanceTo(goal.pos) < .03) goal = null
 }
-orbit.addEventListener('start', letGo)
+// A turn or a zoom ends the glide to the whole office, but keeps following
+orbit.addEventListener('start', () => { goal = null; isHeld = true; follower.keepArm() })
+// 2 is how OrbitControls says it is panning, which ends following
+renderer.domElement.addEventListener('pointermove', () => { if (orbit.state === 2) letGo() })
 // Frames the room again when the panel opens or closes, unless you are looking around yourself
-export const reframe = () => { if (!isHeld && !focusId && office.room) frameAll() }
+export const reframe = () => { if (!isHeld && !follower.id && office.room) frameAll() }
 
 // Zooming follows the mouse, so the point looked at is held inside the room and above the floor
 export function keepInside() {
@@ -99,7 +100,7 @@ const pickDensity = () => Math.max(1, Math.min(devicePixelRatio, sharpest))
 export function setLighter(isOn) { sharpest = isOn ? 1.25 : 2; renderer.setPixelRatio(pickDensity()) }
 function resize() {
   const w = innerWidth, h = innerHeight; if (!w || !h) return
-  renderer.setPixelRatio(pickDensity()); renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); if (office.room && !focusId) frameAll(true)
+  renderer.setPixelRatio(pickDensity()); renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); if (office.room && !follower.id) frameAll(true)
 }
 // Checked on every frame, because moving to another display changes the pixel density without a resize event
 export function fitDisplay() {

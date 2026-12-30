@@ -41,6 +41,7 @@ import { drawProgress, drawSteps, shortStep } from './progress.js'
 import { sayHeld, sayCold } from './spend.js'
 import { drawCardResume } from './resume.js'
 import { drawTuning, watchCard, isRestarting } from './tuning.js'
+import { drawHiring, sayRuns } from './hiring.js'
 
 // The side card gets its own drawing at the sharpness of the display, not a stretched copy of the small one
 export const cardScreen = { ctx: $('#screen').getContext('2d'), w: 640, h: 384, t: {} }
@@ -346,6 +347,7 @@ function drawAway(p, data) {
     '.second',
     '.resume',
     '.tuning',
+    '.hiring',
   ]) $('#card ' + sel).hidden = true
   drawCheckout($('#card .branch'), p.checkout, p.place); drawSpend(p, data.now)
   drawRecall(p, data.now); drawReview(p, data.now); drawFiles({ id: p.id }); $('#card ol').replaceChildren()
@@ -358,7 +360,8 @@ export function detail() {
   if (p.isAway) { $('#card').dataset.status = 'done'; return drawAway(p, data) }
   const isTuned = drawTuning(p)
   // The monitor would say the work is finished
-  $('#card').classList.toggle('halted', !!p.stopped); $('#card').dataset.status = lookOf(p); set($('#card h2'), p.name); set($('#card em'), labelOf(p)); set($('#card .role'), [toolName(p), p.role, !isTuned && p.model.replace(/^claude-/, ''), placeLine(p.place)].filter(Boolean).join(' · ')); set($('#card .task'), p.task); drawCheckout($('#card .branch'), p.checkout, p.place)
+  $('#card').classList.toggle('halted', !!p.stopped); $('#card').dataset.status = lookOf(p); set($('#card h2'), p.name); set($('#card em'), labelOf(p)); set($('#card .role'), [toolName(p), p.role, !isTuned && (p.lead ? p.model.replace(/^claude-/, '') : sayRuns(p)), placeLine(p.place)].filter(Boolean).join(' · ')); set($('#card .task'), p.task); drawCheckout($('#card .branch'), p.checkout, p.place)
+  drawHiring(p)
   const isOver = drawRecall(p, data.now), saying = says(p)
   drawProgress($('#card .progress'), p); set($('#card .doing'), isOver && saying === RESTING ? '' : saying); set($('#card .facts'), [p.lead ? p.cost : spent(p), p.busyMs && `${ago(p.busyMs)} working`, p.tool !== 'other' && `${p.tools} actions`, `here for ${ago(data.now - p.startedAt)}`, p.now && `this step ${ago(data.now - p.now.at)}`].filter(Boolean).join(' · '))
   const blocked = $('#card .blocked'); blocked.hidden = !p.blocker; if (p.blocker) set(blocked, /\d/.test(p.blocker.text) ? p.blocker.text : `${p.blocker.text} · ${since(data.now - p.blocker.since)}`)

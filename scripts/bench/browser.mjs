@@ -43,7 +43,7 @@ export const server = createServer((request, response) => response.writeHead(200
 await new Promise(r => server.listen(0, '127.0.0.1', r))
 // The same page with its insides on window, for checks the screen alone cannot make
 export const hooked = async () => {
-  const contents = "import './main.js'; import { nabil } from './nabil.js'; import { office, workers } from './state.js'; import { player } from './player.js'; window.__office = { nabil, office, workers, player }"
+  const contents = "import './main.js'; import { nabil } from './nabil.js'; import { office, workers } from './state.js'; import { player } from './player.js'; import { camera, orbit } from './view.js'; window.__office = { nabil, office, workers, player, camera, orbit }"
   const code = (await build({ stdin: { contents, resolveDir: path.join(root, 'game') }, bundle: true, minify: true, format: 'iife', write: false, legalComments: 'none', nodePaths: [path.join(here, 'node_modules')] })).outputFiles[0].text
   const page = path.join(out, 'hooked.html'); fs.writeFileSync(page, html.replace(game.replace(/<\/script/gi, '<\\/script'), () => code.replace(/<\/script/gi, '<\\/script'))); return page
 }

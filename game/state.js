@@ -66,8 +66,8 @@ const BUSY_SHOWN = 8000
 export function settle(key, status) {
   const entry = sent.get(key); if (!entry) return
   entry.status = status
-  // A stop that is over is off the list with the next reading; one that is still there can be continued
-  const isPassing = status === 'busy' || status === 'changed' || key.startsWith('resume:') && /^(gone|refused)$/.test(status)
+  // A stop that is over is off the list with the next reading; one that is still there, like a helper, can be tried again
+  const isPassing = status === 'busy' || status === 'changed' || /^(resume|hire):/.test(key) && /^(gone|refused)$/.test(status)
   if (isPassing) setTimeout(() => sent.get(key) === entry && sent.delete(key), BUSY_SHOWN)
 }
 // Needs of the watched teams; other chats and old ones are listed apart and interrupt nobody

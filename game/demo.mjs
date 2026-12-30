@@ -45,6 +45,8 @@ export function showcase(at) {
   const demo = office(12, false, at); demo.sessions = [{ id: 's', name: 'Demo shop', project: 'shop' }]; demo.warnings = demo.warnings.slice(1, 3)
   demo.warnings.push({ id: 'w6', kind: 'other-branch', text: 'items.js changed on feat/cart-api and on test/checkout', people: ['p1', 'p4'], at: demo.now - 9 * 60000 })
   demo.people.forEach((p, i) => { p.name = team[i % team.length][0] + (i < team.length ? '' : ' 2'); p.task = team[i % team.length][1] })
+  // A helper's card says what it runs on, and what the next one of its role can be told
+  Object.assign(demo.people[1], { effort: 'medium', hire: { role: 'executor', model: 'Sonnet 5.6', state: 'ready', asked: null } })
   // Two of them are Codex, which wears its own hoodie and reports no cost
   for (const [i, name] of [[6, 'GPT-6 Writer'], [9, 'GPT-6 Builder']]) Object.assign(demo.people[i], { tool: 'codex', name, model: 'gpt-6-astra', cost: undefined, canAskCheck: false, canAskCodex: false })
   // One is known only through Paseo, which gives no log, files, checks or tokens
