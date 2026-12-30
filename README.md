@@ -58,7 +58,7 @@ You need:
 Then:
 
 1. In Paseo, open **Settings → Plugins → Installed** and choose **Turn on**.
-2. Open the **···** menu at the top right, choose **Install from source**, enter `git:Peter1466/ai-office` and choose **Install**.
+2. Open the **···** menu at the top right, choose **Install from source**, enter `git:Peter1466/ai-office` and choose **Install**. It can take a minute.
 3. Paseo asks **Allow plugin in this app?** Choose **Allow**. Without it the office stays "blocked" and nothing shows.
 4. Click **AI Office** in the sidebar. No chats yet? **See a demo** shows made-up people. Beside a chat, **Office** above the message box opens it too.
 
