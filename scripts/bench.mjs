@@ -174,12 +174,12 @@ async function checkClient(check) {
     for (const run of effects) run()
     Object.assign(app, plain); return posted.filter(m => m.people).length
   }
-  const asked = () => JSON.stringify(posted.filter(m => m.openAnswer)), wish = '[{"openAnswer":{"person":"p2","id":"long"}}]'
-  check('a cached reading of an earlier panel is not passed on', mounted(false) === 0 && asked() === '[]')
+  const passed = () => JSON.stringify(posted.filter(m => m.openAnswer)), wish = '[{"openAnswer":{"person":"p2","id":"long"}}]'
+  check('a cached reading of an earlier panel is not passed on', mounted(false) === 0 && passed() === '[]')
   check('and a fresh one is', mounted(true) === 1)
-  check('what the pill asked for waits until a reading has it', asked() === '[]')
-  reading.answers = [{ person: 'p2', name: 'Demo', agentId: 'agent-1', answer: { id: 'long', at: 1 } }]; mounted(true); const first = asked(); mounted(true)
-  check('and then reaches the page once', first === wish && asked() === '[]')
+  check('what the pill asked for waits until a reading has it', passed() === '[]')
+  reading.answers = [{ person: 'p2', name: 'Demo', agentId: 'agent-1', answer: { id: 'long', at: 1 } }]; mounted(true); const first = passed(); mounted(true)
+  check('and then reaches the page once', first === wish && passed() === '[]')
   check('a chosen view is kept', await ask({ remember: { session: 's' } }) === JSON.stringify([[['office.remember', { session: 's' }]], []]))
   check('and so is the list switch', await ask({ remember: { isList: true } }) === JSON.stringify([[['office.remember', { isList: true }]], []]))
   check('and so is a minimized panel', await ask({ remember: { isFolded: true } }) === JSON.stringify([[['office.remember', { isFolded: true }]], []]))
