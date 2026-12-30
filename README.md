@@ -80,7 +80,7 @@ Without settings, every running Claude Code and Codex session shows. To change t
   "nicknames": { "my very long session name": "Website" },
   "cannotMerge": ["my-company/app"],
   "workflow": true,
-  "codexReview": true,
+  "codexReview": false,
   "notify": true
 }
 ```
