@@ -22,10 +22,11 @@ function pruneOld(map, now, kept = KEPT) {
 const going = new Set(), answered = new Map()
 // Once a send has left, an error no longer says it did not arrive, so it is never offered again
 const isSpent = status => status === 'sent' || status === 'unsure'
-async function deliver(send) {
+export async function deliver(send) {
   try { await send(); return 'sent' } catch { return 'unsure' }
 }
 const asked = pruneOld(loadKept('asked'), Date.now())
+export const hasAsked = key => asked.has(key)
 
 const dismissed = pruneOld(loadKept('dismissed'), Date.now(), DISMISSED_KEPT)
 export const isDismissed = need => dismissed.has(need.id)
@@ -42,19 +43,20 @@ export function hasAskedCodex(p) {
 }
 const fixKey = (pr, fix) => `fix:${pr.url}:${pr.head}:${fix}`
 export const hasAskedFix = (pr, fix) => asked.has(fixKey(pr, fix))
-function rememberAsked(key) {
+export function rememberAsked(key) {
   pruneOld(asked, Date.now()).set(key, Date.now())
   saveKept('asked', asked)
 }
+export function forgetAsked(key) { asked.delete(key); saveKept('asked', asked) }
 
-async function findLiveAgent(paseo, id) {
+export async function findLiveAgent(paseo, id) {
   const agent = paseo.agents.ref(id)
   await agent.refresh()
   return agent.status && !agent.archivedAt ? agent : null
 }
 
 // The key is held while the first click is under way, so two quick ones send once
-async function sendOnce(key, whenBusy, send) {
+export async function sendOnce(key, whenBusy, send) {
   if (going.has(key)) return { status: whenBusy }
   going.add(key)
   try { return { status: await send() } } catch { return { status: 'failed' } } finally { going.delete(key) }
@@ -103,16 +105,19 @@ export function answer({ needId, option, text }: { needId: string, option?: numb
   })
 }
 
-// Whether the request is gone from the chat; the call that answers it never says
 const LOOKS = 12, BETWEEN_LOOKS = 250
-async function isTaken(agent, request) {
+export async function lookUntil(isSo) {
   for (let i = 0; i < LOOKS; i++) {
     await new Promise(done => setTimeout(done, BETWEEN_LOOKS))
-    try { await agent.refresh() } catch { continue }
-    if (agent.pendingPermissions && !agent.pendingPermissions.some(r => r.id === request.id)) return true
+    try { if (await isSo()) return true } catch { /* looked at again */ }
   }
   return false
 }
+// Whether the request is gone from the chat; the call that answers it never says
+const isTaken = (agent, request) => lookUntil(async () => {
+  await agent.refresh()
+  return agent.pendingPermissions && !agent.pendingPermissions.some(r => r.id === request.id)
+})
 // Allows or denies this one time; what is sent carries no change to the command and no rule for later ones
 const DECISIONS = { allow: { behavior: 'allow' }, deny: { behavior: 'deny', message: 'The user denied this command.' } }
 export function decide({ needId, seal, decision, isConfirmed = false }, paseo) {

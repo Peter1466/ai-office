@@ -5,6 +5,7 @@ import { drawDecision, drawUnsure, isOffered, watchDecisions } from './decide.js
 import { focusOn, reframe } from './view.js'
 import { readButton, closeReader } from './reader.js'
 import { drawChoices } from './choices.js'
+import { drawResume, drawResumeBar, getResumeAsked, resetResume } from './resume.js'
 import { readTrees, drawTreeRows, readTreesState, resetTrees, hasTrees } from './worktrees.js'
 
 const ASKS = { question: 'Question', plan: 'Plan to approve', permission: 'Permission', reply: 'Reply', background: 'Background agent', stopped: 'Stopped' }
@@ -64,6 +65,7 @@ const go = text => el('span', 'go', text)
 export const press = (cls, text, onClick) => { const b = el('button', cls, text); b.type = 'button'; b.onclick = onClick; return b }
 // The buttons or the reply box for a question the panel may answer
 function controls(n) {
+  if (n.resume) return drawResume(n, draw)
   if (n.answer === 'none' || !n.answer) return [choices(n)]
   if (n.answer === 'decide') return drawDecision(n)
   const key = 'need:' + n.id, status = statusOf(key), isDone = isTaken(status), answer = message => { if (sendOnce(key, { answer: { id: n.id, ...message } })) draw() }
@@ -92,7 +94,7 @@ function dismissal(n, label = 'Dismiss', said = DISMISSED) {
   const note = status && el('span', 'state', said[status] || SAID[status]); if (note) note.setAttribute('role', 'status')
   return [b, note]
 }
-const isPlain = n => (n.answer === 'none' || !n.answer) && !n.canDismiss
+const isPlain = n => (n.answer === 'none' || !n.answer) && !n.canDismiss && !n.resume
 // A row with controls cannot be one big button, so it carries its own link
 function linkedRow(meta, parts, open, label, buttons) {
   const link = open && press('go', label, e => isSettling(e) || open()), actions = el('span', 'actions'); actions.append(...[link, ...buttons].filter(Boolean))
@@ -152,7 +154,7 @@ function needRows(all) {
   const mine = watched(all), others = [...all.filter(n => n.isOther && !n.isOld), ...away], older = [...all.filter(n => n.isOld), ...done.filter(r => r.isOld)], rows = mine.length ? mine.map(needRow) : [el('p', 'empty', emptyOffice(office.data) || EMPTY.needs)]
   rows.push(...offerHelp())
   const isShown = isOthersOpen ?? others.length <= 3
-  return [...rows, ...fold('Ready to look at', fresh.filter(r => !away.includes(r)), isReadyOpen, () => { isReadyOpen = !isReadyOpen }), ...fold('Other chats', others, isShown, () => { isOthersOpen = !isShown }), ...fold('Older', older, isOlderOpen, () => { isOlderOpen = !isOlderOpen })]
+  return [...drawResumeBar(all, draw), ...rows, ...fold('Ready to look at', fresh.filter(r => !away.includes(r)), isReadyOpen, () => { isReadyOpen = !isReadyOpen }), ...fold('Other chats', others, isShown, () => { isOthersOpen = !isShown }), ...fold('Older', older, isOlderOpen, () => { isOlderOpen = !isOlderOpen })]
 }
 const sizeOf = p => p.additions !== undefined && `+${p.additions} -${p.deletions || 0}, ${p.changedFiles || 0} ${p.changedFiles === 1 ? 'file' : 'files'}`
 // The other open pull requests that change the same files, with up to three of their names
@@ -246,7 +248,7 @@ function draw() {
   for (const b of $('#tabs').children) { const t = b.dataset.tab, n = b.querySelector('span'); b.setAttribute('aria-selected', open && t === tab); if (n) { n.hidden = !counts[t]; set(n, String(counts[t])) } }
   const isToggled = $('#body').hidden === open; $('#body').hidden = !open; drawFold(open)
   $('#list').hidden = tab !== 'team'; const box = $('#items'); box.hidden = tab === 'team'
-  const list = all[tab], key = JSON.stringify([tab, list, tab === 'worktrees' && readTreesState(), tab === 'setup' && d.choices, tab === 'needs' && d.ready, report, setup, seenAt, d.selected, d.people.map(p => p.id), isOthersOpen, isAwayOpen, isOlderOpen, isReadyOpen, d.canOpen, office.isDemo, office.isList, office.isStale, (d.home || []).map(h => h.id), [...sent], emptyOffice(d), list && names(all.warnings.flatMap(w => w.people))])
+  const list = all[tab], key = JSON.stringify([tab, list, tab === 'worktrees' && readTreesState(), tab === 'setup' && d.choices, tab === 'needs' && d.ready, report, setup, seenAt, d.selected, d.people.map(p => p.id), isOthersOpen, isAwayOpen, isOlderOpen, isReadyOpen, d.canOpen, office.isDemo, office.isList, office.isStale, (d.home || []).map(h => h.id), [...sent], getResumeAsked(), emptyOffice(d), list && names(all.warnings.flatMap(w => w.people))])
   if (tab !== 'team' && key !== drawn) {
     // Coming from another tab is not the rows moving under the pointer
     const isGuarded = tab === 'needs' || tab === drawnTab && (tab === 'prs' || tab === 'worktrees')
@@ -278,7 +280,7 @@ export function startFolded() { isOpen ??= false }
 // Only the button is kept for next time, and a demo keeps nothing
 $('#fold').onclick = () => { const isFolded = !$('#body').hidden; if (isFolded) hidePanel(); else showTab(tab); if (!office.isDemo) send({ remember: { isFolded } }) }
 // Nothing typed, sent or summarized crosses between a demo and the real office
-export function resetPanel() { closeReader(); sent.clear(); drafts.clear(); resetTrees(); report = setup = null; if (tab === 'today') ask(); if (tab === 'setup') askSetup(); if (tab === 'worktrees' && !$('#body').hidden) readTrees(false) }
+export function resetPanel() { closeReader(); sent.clear(); drafts.clear(); resetResume(); resetTrees(); report = setup = null; if (tab === 'today') ask(); if (tab === 'setup') askSetup(); if (tab === 'worktrees' && !$('#body').hidden) readTrees(false) }
 export function takeReport(r) { report = r; draw() }
 export function takeSetup(r) { setup = r; draw() }
 $('#open-setup').onclick = () => showTab('setup')

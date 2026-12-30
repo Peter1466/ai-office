@@ -52,8 +52,8 @@ export function send(message) {
 // What became of each thing sent on your click, so nothing is sent twice; a new stamp makes it askable again
 export const sent = new Map(), SAID = { sending: 'Sending…', sent: 'Sent', gone: 'Already answered', refused: 'Open the chat to answer', failed: 'Could not send. Try again', busy: 'It is working. Try again when it stops', unsure: 'It may have arrived. Open the chat', demo: 'Demo: nothing was sent' }
 export const statusOf = (key, stamp = 0) => sent.get(key)?.stamp === stamp ? sent.get(key).status : ''
-// A failed send and a busy agent can both be tried again
-export const isTaken = status => !!status && !['failed', 'busy', 'confirm'].includes(status)
+// What did not reach the chat can be tried again
+export const isTaken = status => !!status && !['failed', 'busy', 'asking', 'queued', 'early', 'confirm'].includes(status)
 export function sendOnce(key, message, stamp = 0) {
   // Nothing is sent on what may no longer be true
   if (office.isStale || isTaken(statusOf(key, stamp))) return false
@@ -66,7 +66,9 @@ const BUSY_SHOWN = 8000
 export function settle(key, status) {
   const entry = sent.get(key); if (!entry) return
   entry.status = status
-  if (status === 'busy' || status === 'changed') setTimeout(() => sent.get(key) === entry && sent.delete(key), BUSY_SHOWN)
+  // A stop that is over is off the list with the next reading; one that is still there can be continued
+  const isPassing = status === 'busy' || status === 'changed' || key.startsWith('resume:') && /^(gone|refused)$/.test(status)
+  if (isPassing) setTimeout(() => sent.get(key) === entry && sent.delete(key), BUSY_SHOWN)
 }
 // Needs of the watched teams; other chats and old ones are listed apart and interrupt nobody
 export const watched = needs => (needs || []).filter(n => !n.isOther && !n.isOld)

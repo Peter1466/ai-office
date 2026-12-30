@@ -7,6 +7,7 @@ import { openReader, closeReader } from './reader.js'
 import { flipChoice, sayChoice } from './choices.js'
 import { drawProgress, drawSteps, shortStep } from './progress.js'
 import { sayHeld, sayCold } from './spend.js'
+import { drawCardResume } from './resume.js'
 
 // The side card gets its own drawing at the sharpness of the display, not a stretched copy of the small one
 export const cardScreen = { ctx: $('#screen').getContext('2d'), w: 640, h: 384, t: {} }
@@ -300,7 +301,7 @@ export function closeCard() {
 // Somebody who went home has a task, a last step, a place and maybe a review, and nothing that is happening now
 function drawAway(p, data) {
   $('#card .progress').hidden = true; set($('#card h2'), p.name); set($('#card em'), 'Went home'); set($('#card .role'), placeLine(p.place)); set($('#card .task'), p.task); set($('#card .doing'), p.last); set($('#card .facts'), `went home ${ago(data.now - p.at)} ago`)
-  for (const sel of ['.blocked', '.proof', '.second']) $('#card ' + sel).hidden = true
+  for (const sel of ['.blocked', '.proof', '.second', '.resume']) $('#card ' + sel).hidden = true
   drawCheckout($('#card .branch'), p.checkout, p.place); drawSpend(p, data.now)
   drawRecall(p, data.now); drawReview(p, data.now); drawFiles({ id: p.id }); $('#card ol').replaceChildren()
 }
@@ -315,7 +316,7 @@ export function detail() {
   const isOver = drawRecall(p, data.now), saying = says(p)
   drawProgress($('#card .progress'), p); set($('#card .doing'), isOver && saying === RESTING ? '' : saying); set($('#card .facts'), [p.lead ? p.cost : spent(p), p.busyMs && `${ago(p.busyMs)} working`, p.tool !== 'other' && `${p.tools} actions`, `here for ${ago(data.now - p.startedAt)}`, p.now && `this step ${ago(data.now - p.now.at)}`].filter(Boolean).join(' · '))
   const blocked = $('#card .blocked'); blocked.hidden = !p.blocker; if (p.blocker) set(blocked, /\d/.test(p.blocker.text) ? p.blocker.text : `${p.blocker.text} · ${since(data.now - p.blocker.since)}`)
-  drawProof(p, data); drawReview(p, data.now); drawCodex(p); drawFiles(p)
+  drawProof(p, data); drawReview(p, data.now); drawCodex(p); drawCardResume(p.id, detail); drawFiles(p)
   drawSpend(p, data.now)
   $('#card ol').replaceChildren(...p.log.slice().reverse().map(e => {
     const li = document.createElement('li'), s = document.createElement('span'), m = document.createElement('small')

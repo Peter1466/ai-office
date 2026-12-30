@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { getWanted, setWanted, watchWanted } from "./reading";
 import { View } from "react-native";
-import { answerRpc, askCheckRpc, askCodexRpc, askFixRpc, chooseRpc, decideRpc, dismissRpc, officeRpc, readAnswerRpc, rememberRpc, removeCommandRpc, setupRpc, summaryRpc, worktreesRpc } from "../shared/office";
+import { answerRpc, askCheckRpc, askCodexRpc, askFixRpc, chooseRpc, decideRpc, dismissRpc, officeRpc, readAnswerRpc, rememberRpc, removeCommandRpc, resumeRpc, setupRpc, summaryRpc, worktreesRpc } from "../shared/office";
 import { page } from "./page";
 import { isWindowBehind, watchWindow } from "./web";
 
@@ -42,6 +42,7 @@ function OfficeView({ theme, navigation, agentId = "" }: Pick<PluginScreenProps,
   const sendAskCheck = useRpc(askCheckRpc);
   const sendAskCodex = useRpc(askCodexRpc);
   const sendDismiss = useRpc(dismissRpc);
+  const sendResume = useRpc(resumeRpc);
   const sendAskFix = useRpc(askFixRpc);
   const sendDecide = useRpc(decideRpc);
   const sendChoice = useRpc(chooseRpc);
@@ -159,6 +160,15 @@ function OfficeView({ theme, navigation, agentId = "" }: Pick<PluginScreenProps,
     deliver(key, () => sendAskCodex({ person }));
   };
 
+  // Only a stop the latest reading says can be told to go on
+  const resume = (needId: string) => {
+    const key = `resume:${needId}`;
+    const found = data?.needs.find((n) => n.id === needId);
+    if (error || !found) return reply(key, data && !error ? "gone" : "failed");
+    if (found.resume?.state !== "ready") return reply(key, "refused");
+    deliver(key, () => sendResume({ needId }));
+  };
+
   const askFix = (url: string) => {
     const key = `fix:${url}`;
     const found = data?.prs.find((pr) => pr.url === url);
@@ -253,6 +263,7 @@ function OfficeView({ theme, navigation, agentId = "" }: Pick<PluginScreenProps,
           if ("askCheck" in message && typeof message.askCheck === "string") askCheck(message.askCheck);
           if ("askFix" in message && typeof message.askFix === "string") askFix(message.askFix);
           if ("askCodex" in message && typeof message.askCodex === "string") askCodex(message.askCodex);
+          if ("resume" in message && typeof message.resume === "string") resume(message.resume);
           if ("choose" in message && typeof message.choose === "object" && message.choose !== null) choose(message.choose);
           if ("remember" in message && typeof message.remember === "object" && message.remember !== null) remember(message.remember);
           if ("dismiss" in message && typeof message.dismiss === "string") dismiss(message.dismiss);

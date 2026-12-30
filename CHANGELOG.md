@@ -8,7 +8,7 @@ To update: `paseo plugin update ai-office`
 
 - **What a whole chat used:** the card and the list show the tokens of a chat with all its helpers, also those who left, and the helpers' share. Claude Code and Codex.
 - **Costly to reopen:** a big Claude Code chat that has rested past its cache time says how much your next message will read again. No alerts.
-- **Continue:** CONTINUE_TEXT
+- **Continue:** a Claude chat in Paseo that stopped on an error or a usage limit has a button that tells it to go on, once for each stop. With two or more, **Continue all** names them and takes a second click. Before a usage limit resets, it shows the reset time instead, when the log says it. A chat Paseo closed after such a stop stays listed for a week.
 - **Was it checked, and why not:** when the office can't tell, it now says why, for example that a pipe hid the result or that the agent only looked at CI. The list shows it too. It recognizes more ways to run checks, and a check that only started in the background no longer counts as passed. **Ask it to check** now asks for each check on its own, so its result shows.
 
 After this update the office reads your logs once more, which can take a few seconds.
