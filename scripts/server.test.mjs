@@ -1244,14 +1244,6 @@ test('a cold chat raises no need and no warning, and a reply just written ends i
   assert.equal(leadIn(s.read(), s.id).cold, null)
 })
 
-test('logs counted by an earlier version are read again, and its pull requests are kept', () => {
-  const file = path.join(HOME, 'cache-eight', 'pulls.json'), url = 'https://github.com/octo/eight/pull/1'
-  write(file, JSON.stringify({ version: 8, scans: [['/tmp/demo/old.jsonl', { offset: 5 }]], views: [], opened: [['chat', [[url, 1]], { seenAt: Date.now(), isShown: true, show: 'x' }]] }))
-  const script = `const { tallies, opened } = await import(${JSON.stringify(pathToFileURL(path.join(SERVER, 'scan.ts')).href)}); console.log(JSON.stringify([tallies.size, [...opened.keys()]])); process.exit(0)`
-  const run = spawnSync(process.execPath, ['--input-type=module', '-e', script], { env: { ...process.env, AGENT_OFFICE_CACHE: file }, encoding: 'utf8' })
-  assert.deepEqual(JSON.parse(run.stdout), [0, ['chat']])
-})
-
 test('a check speaks only for the repository it ran in', async () => {
   for (const repo of ['one', 'two']) fs.mkdirSync(path.join(HOME, 'repos', repo, '.git'), { recursive: true })
   const at = repo => path.join(HOME, 'repos', repo)
@@ -4899,14 +4891,14 @@ test('a pull request stays on the list after its chat closed, by the rules of th
   })
 })
 
-test('checks kept by the version before are read again, and its pull requests stay', async () => {
+test('logs read by an earlier version are read again, and its pull requests stay', async () => {
   const file = path.join(HOME, 'cache-before', 'pulls.json'), url = 'https://github.com/octo/kept/pull/1', now = Date.now()
   const start = version => {
     write(file, JSON.stringify({ version, scans: [['/tmp/a.jsonl', { offset: 5 }]], views: [], opened: [['one', [[url, 1]], { seenAt: now, isShown: true, show: '' }]] }))
     const script = `const { tallies, opened } = await import(${JSON.stringify(pathToFileURL(path.join(SERVER, 'scan.ts')).href)}); console.log(tallies.size, opened.size)`
     return spawnSync(process.execPath, ['--input-type=module', '-e', script], { env: { ...process.env, AGENT_OFFICE_CACHE: file }, encoding: 'utf8' }).stdout.trim()
   }
-  assert.deepEqual([start(7), start(8), start(9)], ['0 0', '0 1', '1 1'])
+  assert.deepEqual([7, 8, 9, 10].map(start), ['0 0', '0 1', '0 1', '1 1'])
 })
 
 test('a cache of an earlier version loses the names of its chats, and entries end', () => {
