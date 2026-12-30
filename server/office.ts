@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import { createHash } from 'node:crypto'
-import { dismissedAt, hasAskedCheck, hasAskedFix, isDismissed } from './answer.ts'
+import { dismissedAt, hasAskedCheck, hasAskedCodex, hasAskedFix, isDismissed } from './answer.ts'
 import { CLAUDE, areSessionsUnsure, listCrew, liveSessions as claudeSessions, readJson, sessionFile } from './claude.ts'
 import { readCheckout } from './checkout.ts'
 import { areHoldersUnknown, liveSessions as codexSessions, readStrays } from './codex.ts'
@@ -19,7 +19,7 @@ import { readReview } from './review.ts'
 import { view } from './keep.ts'
 import { placeOf } from './place.ts'
 import { isAwaiting, opened, openedBy, rememberChats, tallies } from './scan.ts'
-import { canSetNotify, fingerprintShow, isShownName, isStandingTeam, nicknameOf, settings } from './settings.ts'
+import { fingerprintShow, isShownName, isStandingTeam, listChoices, nicknameOf } from './settings.ts'
 import { writeSummary } from './summary.ts'
 import { newVersion } from './update.ts'
 import { follow, isLogGone, Transcript } from './transcript.ts'
@@ -421,10 +421,15 @@ function readOffice(asked, isCounting = false, agentId = '') {
           Object.assign(p, filesOf(tally, s.cwd))
           const mates = p.lead ? teamTallies(s, file) : []
           p.proof = proofOf(tally, mates)
+          p.changedAt = Math.max(...[tally, ...mates].map(t => lastChangeOf(t, s.cwd)))
           if (p.lead) p.review = readTeamReview(s, [tally, ...mates], mine, team.logs)
           p.context = tally.context.used || tally.context.compactions ? { ...tally.context } : null
         }
+        p.changedAt ||= 0
         p.canAskCheck = p.lead && s.tool !== 'codex' && !!record && s.status === 'idle' && /^(stale|none|failed|unknown)$/.test(p.proof?.state || '') && !hasAskedCheck(p)
+        // Something to read, and nobody of the team at work who could change it meanwhile
+        const isAtRest = p.lead && s.status === 'idle' && !p.isShellRunning && !team.here.some(m => /^(working|thinking)$/.test(m.status))
+        p.canAskCodex = isAtRest && s.tool !== 'codex' && !!record && p.changedAt > 0 && !(p.review?.state === 'approved' && !p.review.isEdited) && !hasAskedCodex(p)
       }
       const cost = record?.sessionMetrics?.find(m => m.label === 'Cost')?.value
       if (cost) mine[0].cost = String(cost)
@@ -484,7 +489,7 @@ function readOffice(asked, isCounting = false, agentId = '') {
     answers: everyone.filter(p => p.answer).map(p => ({ person: p.id, name: p.task, agentId: p.agentId, answer: p.answer })).sort((a, b) => b.answer.at - a.answer.at),
     // Alive but left out by the "show" setting, which must not read as ended
     isHidden: want === 'all' ? !sessions.length && !listed.length && live.length + others.length > 0
-      : !chosen.length && (live.some(s => s.sessionId === want) || others.some(o => !o.isListed && OTHER + o.agent.id === want)), prs, update: isCounting ? null : newVersion(), alerts: { isOn: settings().notify, canChange: canSetNotify() },
+      : !chosen.length && (live.some(s => s.sessionId === want) || others.some(o => !o.isListed && OTHER + o.agent.id === want)), prs, update: isCounting ? null : newVersion(), choices: listChoices(),
     // The chat being looked at comes first. Longest stuck first among those holding a chat, newest first among the rest
     needs: needs.sort((a, b) => !!a.isOther - !!b.isOther || !!a.isOld - !!b.isOld || isOwn(b) - isOwn(a) || rankOf(a) - rankOf(b) || (rankOf(a) ? b.at - a.at : a.at - b.at)), warnings: warnings.sort((a, b) => b.at - a.at),
     // Somebody waiting on the person is shown as that and nothing else, with the question as the step

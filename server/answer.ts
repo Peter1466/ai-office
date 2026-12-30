@@ -5,6 +5,7 @@ import { fixOf, isMergeUnsettled, rereadPr } from './github.ts'
 import { loadKept, saveKept } from './keep.ts'
 import { jobNeedsOf, officeState } from './office.ts'
 import { clip, mask, plainWords } from './text.ts'
+import { writeAskSteps } from './workflow.ts'
 
 const RUN_CHECKS = "Run this project's checks on the final version and show the output. Don't change anything else."
 const FIXES = { checks: 'Find out why the checks of this pull request fail, and fix that', conflicts: 'Resolve the merge conflicts of this pull request' }
@@ -32,6 +33,13 @@ export const dismissedAt = need => dismissed.get(need.id)
 
 const editKey = p => `${p.id}:${p.proof?.editedAt}`
 export const hasAskedCheck = p => asked.has(editKey(p))
+const codexKey = p => `codex:${p.id}:${p.changedAt}`
+// Askable again once a review ended after the click, or the chat finished its answer without one
+export function hasAskedCodex(p) {
+  const at = asked.get(codexKey(p))
+  const isReviewed = !!p.review && p.review.state !== 'asked' && p.review.at > at
+  return !!at && !isReviewed && !(p.t?.final?.at > at)
+}
 const fixKey = (pr, fix) => `fix:${pr.url}:${pr.head}:${fix}`
 export const hasAskedFix = (pr, fix) => asked.has(fixKey(pr, fix))
 function rememberAsked(key) {
@@ -140,6 +148,20 @@ export async function askCheck({ person }, paseo) {
     if (!agent) return 'refused'
     const status = await sendText(agent, RUN_CHECKS)
     if (isSpent(status)) rememberAsked(editKey(p))
+    return status
+  })
+}
+
+const sayAskCodex = file => `Ask Codex for a second opinion on the changes of this chat. I agree to send them to OpenAI, this one time. Follow the steps in "${file}". Don't change any code: tell me what it found, and ask me what to fix.`
+export async function askCodex({ person }, paseo) {
+  // Read as its own session, where a lead who went home is still found
+  const p = officeState(person).people.find(x => x.id === person)
+  if (!p?.canAskCodex) return { status: p && p.status !== 'idle' ? 'busy' : 'refused' }
+  return sendOnce(codexKey(p), 'refused', async () => {
+    const agent = await findLiveAgent(paseo, p.agentId)
+    if (!agent) return 'refused'
+    const status = await sendText(agent, sayAskCodex(writeAskSteps()))
+    if (isSpent(status)) rememberAsked(codexKey(p))
     return status
   })
 }

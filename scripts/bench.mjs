@@ -217,7 +217,11 @@ async function checkClient(check) {
   check('a failed reading says why', (await say({ readWorktrees: false })).includes('{"worktrees":{"error":"no git"}}'))
   app.call = (name, input) => (calls.push([name, input]), { status: 'sent' })
   check('switching the view alone keeps nothing', await ask({ session: 'all' }) === JSON.stringify([[], []]))
-  check('the alerts switch is passed on', await ask({ alerts: true }) === JSON.stringify([[['office.set_alerts', { isOn: true }]], [answer('alerts', 'sent')]]))
+  reading.choices = { canChange: true, on: { notify: false } }
+  check('a switch is passed on, with its name and state only', await ask({ choose: { name: 'notify', isOn: true, more: 1 } }) === JSON.stringify([[['office.choose', { name: 'notify', isOn: true }]], [answer('choice:notify', 'sent')]]))
+  check('but not one the reading does not have, nor half of one', await ask({ choose: { name: 'show', isOn: true } }) === JSON.stringify([[], [answer('choice:show', 'refused')]]) && await ask({ choose: { name: 'notify', isOn: 'yes' } }) === '[[],[]]')
+  reading.people[1].canAskCodex = false; check('Codex is not asked for somebody who cannot', await ask({ askCodex: 'p1' }) === JSON.stringify([[], [answer('codex:p1', reading.people[1].status === 'idle' ? 'refused' : 'busy')]]) && await ask({ askCodex: 'zz' }) === JSON.stringify([[], [answer('codex:zz', 'gone')]]))
+  reading.people[1].canAskCodex = true; check('and only the id goes on for one who can', await ask({ askCodex: 'p1' }) === JSON.stringify([[['office.ask_codex', { person: 'p1' }]], [answer('codex:p1', 'sent')]]))
   // An answer to read: only one the latest reading lists for that person, and its text comes back as it is
   const listed = person => ({ person, name: 'Demo', agentId: '', answer: { id: 'long', at: 1 } })
   reading.answers = [listed('p0')]; const page = { status: 'ready', at: 1, isCut: false, intro: [], sections: [] }, none = { at: 0, isCut: false, intro: [], sections: [] }
@@ -246,9 +250,9 @@ async function checkClient(check) {
   const behind = find(node); if (behind.ref) behind.ref.current = frame.ref.current; app.query = was
   calls.length = 0; posted.length = 0; behind.onMessage({ decide: chosen }); await new Promise(r => setImmediate(r))
   check('and none after a failed reading', calls.length === 0 && posted[0]?.answered.status === 'failed')
-  reading.alerts = { isOn: false, canChange: false }; node = { type: full.addAgentPanel.Component, props }; while (typeof node.type === 'function') node = node.type(node.props)
+  reading.choices = { canChange: false, on: { notify: false } }; node = { type: full.addAgentPanel.Component, props }; while (typeof node.type === 'function') node = node.type(node.props)
   const locked = find(node); if (locked.ref) locked.ref.current = frame.ref.current
-  posted.length = 0; calls.length = 0; locked.onMessage({ alerts: true })
+  posted.length = 0; calls.length = 0; locked.onMessage({ choose: { name: 'notify', isOn: true } })
   check('but not when the settings cannot be written', calls.length === 0 && posted[0]?.answered.status === 'refused')
 }
 
@@ -285,6 +289,39 @@ async function checkSetup(check) {
   await post(office(0)); await run('__step(5)')
   await sent(); check('an empty office offers the setup check', await run(`[...document.querySelectorAll('#items .act')].map(b => b.textContent).join()`) === 'See a demo,Check setup')
   await run(`[...document.querySelectorAll('#items .act')][1].click(); __step(5)`); check('from there too', (await sent()) === '{"setup":true}')
+}
+
+// The switches sit above the setup check, and Codex is asked only on a second, separate click
+async function checkChoices(check) {
+  const sent = async () => { await delivered(); return run(`__sent.splice(0).join(' ')`) }
+  const text = sel => run(`document.querySelector(${JSON.stringify(sel)})?.textContent || ''`), click = sel => run(`document.querySelector(${JSON.stringify(sel)}).click(); __step(10)`)
+  const answered = async (key, status) => { await post({ answered: { key, status } }); await run('__step(5)') }
+  const flip = name => `[data-role="choice:${name}"]`, isOn = name => run(`document.querySelector('${flip(name)}').getAttribute('aria-checked') === 'true'`), isOff = sel => run(`document.querySelector('${sel}').disabled`)
+  const on = { progress: true, notify: true, replies: true, explain: false, decide: false, workflow: false, codexReview: false, checkUpdates: true }
+  const choosing = (patch = {}, canChange = true) => ({ ...office(12), choices: { canChange, on: { ...on, ...patch } } })
+  await open('#virtual'); await run('__step(2)'); await recordRequests(); await post(choosing()); await run('__step(10)'); await click('#open-setup'); await sent()
+  check('every switch is listed with a name, a state and words', await run(`[...document.querySelectorAll('.choice')].every(r => r.querySelector('b').textContent && r.querySelector('.ctx').textContent && document.getElementById(r.querySelector('[role=switch]').getAttribute('aria-labelledby')) === r.querySelector('b'))`) && await run(`document.querySelectorAll('.choice').length`) === 8 && await isOn('progress') && !await isOn('decide'))
+  await run(`document.querySelector('${flip('explain')}').focus()`); await click(flip('explain')); await click(flip('explain'))
+  check('a click asks once and keeps the focus', await sent() === '{"choose":{"name":"explain","isOn":true}}' && await run(`document.activeElement.dataset.role`) === 'choice:explain')
+  await answered('choice:explain', 'sent'); await post(choosing({ explain: true })); await run('__step(5)'); check('it shows what the reading says', await isOn('explain') && await run(`document.activeElement.dataset.role`) === 'choice:explain')
+  await click(flip('decide')); await answered('choice:decide', 'refused'); check('a refused one says why on its own row', await run(`[...document.querySelectorAll('.choice .state')].map(s => s.closest('.choice').querySelector('b').textContent + ': ' + s.textContent).join()`) === 'Allow or deny commands here: Could not change the settings file')
+  check('Codex reviews wait for the team workflow', await isOff(flip('codexReview')) && (await text('#about-codexReview')).endsWith('Needs Team workflow.'))
+  await post(choosing({ workflow: true })); await run('__step(5)'); check('and can be turned on with it', !await isOff(flip('codexReview')) && (await text('#about-codexReview')) === 'Sends your code to OpenAI.')
+  await post(choosing({ codexReview: true })); await run('__step(5)'); check('one left on can always be turned off', !await isOff(flip('codexReview')))
+  await post(choosing({}, false)); await run('__step(5)'); check('none can be used when the file cannot be written', await run(`[...document.querySelectorAll('.choice [role=switch]')].every(b => b.disabled)`) && (await text('#items .empty')).includes("can't be changed here"))
+  const asking = patch => { const d = office(12); Object.assign(d.people[1], { canAskCodex: true, changedAt: 5, ...patch }); return d }, ask = '#card .second .check', back = '#card .second .back'
+  await post(asking()); await run('__step(5)'); await run(`document.querySelector('#tabs [data-tab=team]').click(); __step(5); document.querySelector('#list [data-id=p1]').click(); __step(5)`); await sent()
+  check('the card offers Codex', await text(ask) === 'Ask Codex' && await run(`document.querySelector('${back}').hidden`))
+  await click(ask); check('the first click only says where the code goes', await sent() === '' && await text(ask) === 'Send to OpenAI' && (await text('#card .second span')).includes('sends them to OpenAI') && !await run(`document.querySelector('${back}').hidden`))
+  await run(`document.querySelector('${ask}').dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 })); __step(3)`); check('a double click is not a yes', await sent() === '')
+  await run(`document.querySelector('${ask}').focus()`); const enter = autoRepeat => send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r', autoRepeat }); await enter(true); await enter(true); await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }); await run('__step(3)'); check('nor is a held key', await sent() === '' && await text(ask) === 'Send to OpenAI')
+  await click(back); check('it can be taken back', await sent() === '' && await text(ask) === 'Ask Codex')
+  await click(ask); await click(ask); await click(ask); check('the second click asks, once', await sent() === '{"askCodex":"p1"}' && await isOff(ask))
+  await answered('codex:p1', 'busy'); check('a busy one says so', (await text(ask)).startsWith('It is working')); await sent(); await click(ask); await click(ask); check('and can be asked again', await sent() === '{"askCodex":"p1"}')
+  await answered('codex:p1', 'sent'); await post(asking({ canAskCodex: false })); await run('__step(5)'); check('then it says it was sent', await text(ask) === 'Sent')
+  await post(asking()); await run('__step(5)'); check('and once it is offered anew, it can be asked anew', await text(ask) === 'Ask Codex' && !await isOff(ask))
+  await post(asking({ changedAt: 9 })); await run('__step(5)'); check('a later edit can be asked about', await text(ask) === 'Ask Codex' && !await isOff(ask))
+  await post(asking({ canAskCodex: false, changedAt: 9 })); await run('__step(5)'); check('nobody else is offered it', await run(`document.querySelector('#card .second').hidden`))
 }
 
 // Old news looks old and sends nothing, and a doubt about somebody is said
@@ -1271,7 +1308,7 @@ if (mode === 'smoke') {
   await open('#virtual'); await run('__step(2)'); await feed(12); await run('__n.draws = 0; __step(90)'); check('reduced motion draws, but seldom', await run('__n.draws') > 0)
 } else if (mode === 'panel') {
   const check = (label, ok) => { console.log((ok ? 'ok    ' : 'FAIL  ') + label); if (!ok) errors.push(label) }
-  if (process.env.ONLY) for (const one of process.env.ONLY.split(',')) await { client: checkClient, decide: checkDecide, stopped: checkStopped, away: checkAway, blind: checkBlind, reader: checkReader, progress: checkProgress }[one](check)
+  if (process.env.ONLY) for (const one of process.env.ONLY.split(',')) await { client: checkClient, decide: checkDecide, stopped: checkStopped, away: checkAway, blind: checkBlind, reader: checkReader, progress: checkProgress, choices: checkChoices }[one](check)
   else {
   checkIcon(check); await checkClient(check)
   const press = async key => { await send('Input.dispatchKeyEvent', { type: 'keyDown', key }); await run('__step(3)'); await send('Input.dispatchKeyEvent', { type: 'keyUp', key }) }
@@ -1287,7 +1324,7 @@ if (mode === 'smoke') {
   await click('#items .item:nth-child(1) .go'); check('a need with no chat shows the desk instead', (await sent()) === '' && !(await run(`document.querySelector('#card').hidden`)) && await run(`document.querySelector('#card .chat').hidden`))
   await press('Escape'); check('Esc closes the card first', await run(`document.querySelector('#card').hidden`) && await on() === 'needs')
   await press('Escape'); check('Esc then closes the panel', await on() === 'closed')
-  await checkWork(check); await checkProgress(check); await checkFold(check, { click, sent, press }); await open('#virtual'); await run('__step(2)'); await recordRequests(); await feed(12); await run('__step(300)'); await press('Escape')
+  await checkWork(check); await checkProgress(check); await checkChoices(check); await checkFold(check, { click, sent, press }); await open('#virtual'); await run('__step(2)'); await recordRequests(); await feed(12); await run('__step(300)'); await press('Escape')
   await press('p'); check('P opens pull requests', await on() === 'prs')
   await click('#items button.item'); check('a pull request asks for its GitHub page', (await sent()) === '{"url":"https://github.com/demo/demo/pull/102"}')
   await press('t'); check('T opens the team', await on() === 'team' && await run(`document.querySelectorAll('#list > button').length`) === 12)
@@ -1593,20 +1630,20 @@ if (mode === 'smoke') {
   await tapOn(fix(103)); check('a fix click just after the rows moved is ignored', (await sent()) === '')
   await run('__step(30)'); await tapOn(fix(103)); check('and lands once they rest', (await sent()) === `{"askFix":"${pull}"}`)
   // Alerts outside the office
-  const alerts = (isOn, canChange = true) => ({ ...office(12), alerts: { isOn, canChange } })
+  const alerts = (isOn, canChange = true) => ({ ...office(12), choices: { canChange, on: { notify: isOn } } })
   const isChecked = () => run(`document.querySelector('#alerts').getAttribute('aria-checked')`)
   await post(alerts(false)); await run('__step(10)'); await sent()
   check('the alerts switch is off and labelled', await isChecked() === 'false' && await text('#alerts') === 'Alerts' && await run(`document.querySelector('#alerts').getAttribute('role') === 'switch' && !document.querySelector('#why').textContent`))
   await run(`document.querySelector('#alerts').focus()`); const space = async () => { await send('Input.dispatchKeyEvent', { type: 'keyDown', key: ' ', code: 'Space', windowsVirtualKeyCode: 32, text: ' ' }); await send('Input.dispatchKeyEvent', { type: 'keyUp', key: ' ', code: 'Space', windowsVirtualKeyCode: 32 }); await run('__step(3)') }
   await space(); await space()
-  check('the keyboard turns it on, once, and keeps the focus', (await sent()) === '{"alerts":true}' && await run(`document.activeElement.id`) === 'alerts')
-  await answered('alerts', 'sent'); await post(alerts(true)); await run('__step(5)')
+  check('the keyboard turns it on, once, and keeps the focus', (await sent()) === '{"choose":{"name":"notify","isOn":true}}' && await run(`document.activeElement.id`) === 'alerts')
+  await answered('choice:notify', 'sent'); await post(alerts(true)); await run('__step(5)')
   check('it shows what the reading says', await isChecked() === 'true')
-  await sent(); await click('#alerts'); check('and can be turned off again', (await sent()) === '{"alerts":false}')
-  await answered('alerts', 'failed'); check('a failed change says so', await text('#why') === 'Could not send. Try again')
-  await sent(); await click('#alerts'); check('and can be tried again', (await sent()) === '{"alerts":false}')
-  await answered('alerts', 'refused'); check('a refused change says so', await text('#why') === 'Could not change the settings file')
-  await sent(); await click('#alerts'); check('and it can be asked again too', (await sent()) === '{"alerts":false}')
+  await sent(); await click('#alerts'); check('and can be turned off again', (await sent()) === '{"choose":{"name":"notify","isOn":false}}')
+  await answered('choice:notify', 'failed'); check('a failed change says so', await text('#why') === 'Could not send. Try again')
+  await sent(); await click('#alerts'); check('and can be tried again', (await sent()) === '{"choose":{"name":"notify","isOn":false}}')
+  await answered('choice:notify', 'refused'); check('a refused change says so', await text('#why') === 'Could not change the settings file')
+  await sent(); await click('#alerts'); check('and it can be asked again too', (await sent()) === '{"choose":{"name":"notify","isOn":false}}')
   await post(alerts(false, false)); await run('__step(5)'); await click('#alerts')
   check('it is off limits with a reason when the settings cannot be written', (await sent()) === '' && !(await isOn('#alerts')) && (await text('#why')).startsWith("Alerts can't be changed"))
   // An agent known only through Paseo is named by its provider, with nothing made up about it
@@ -1627,7 +1664,7 @@ if (mode === 'smoke') {
   await click('#card .close'); await click('#list [data-id=p0]'); check('a Claude card still counts its actions', (await text('#card .facts')).includes('12 actions'))
   await click('#card .close')
   // An older server sends none of the new fields
-  const old = office(12); delete old.needs; delete old.alerts; delete old.warnings; delete old.canOpen; for (const p of old.prs) { delete p.next; delete p.turn; delete p.updatedAt }
+  const old = office(12); delete old.needs; delete old.choices; delete old.warnings; delete old.canOpen; for (const p of old.prs) { delete p.next; delete p.turn; delete p.updatedAt }
   await post(old); await run('__step(10)'); await openTab('prs'); check('old data still draws', await run(`document.querySelectorAll('#items .item').length`) === 7 && await run(`document.querySelector('#alerts').hidden`))
   await send('Page.navigate', { url: 'file://' + await hooked() }); await sleep(1500); await run('__step(2)'); await post(other()); await run('__step(30)')
   const worn = id => run(`(() => { const all = new Set(); __office.workers.get('${id}').body.g.traverse(o => { const c = o.geometry?.attributes.color; if (!c) return; for (let i = 0; i < c.count; i++) all.add('#' + [c.getX(i), c.getY(i), c.getZ(i)].map(v => Math.round(255 * (v <= .0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - .055)).toString(16).padStart(2, '0')).join('')) }); return [...all].join() })()`)

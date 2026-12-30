@@ -8,7 +8,7 @@ The user agreed that Codex may review their code, which sends it to OpenAI. This
 Pick a short name for the task (letters, digits, dashes). Use a new one for each task. `WORKTREE` is the folder that holds the change.
 ```sh
 umask 077; D={{REVIEWS}}/"${CLAUDE_CODE_SESSION_ID:?}"/TASK; mkdir -p "$D"; echo "$D"
-perl -MJSON::PP -e 'local $/; open F, "<", shift or exit 1; my $v = eval { decode_json(<F>)->{codexReview} }; exit !(JSON::PP::is_bool($v) && $v)' {{SETTINGS}} || echo off
+{{IS_ON}} || echo off
 git -C "WORKTREE" rev-parse --git-dir >/dev/null 2>&1 || echo no-git
 command -v codex >/dev/null || echo not-installed
 codex login status >/dev/null 2>&1 || echo not-signed-in
@@ -28,7 +28,7 @@ Save it as `1.brief.md` in that folder. No secrets, no customer data, no chat te
 In the background. Change no file of the project until it ends; it wakes you.
 ```sh
 umask 077; D={{REVIEWS}}/"${CLAUDE_CODE_SESSION_ID:?}"/TASK; N=1
-perl -MJSON::PP -e 'local $/; open F, "<", shift or exit 1; my $v = eval { decode_json(<F>)->{codexReview} }; exit !(JSON::PP::is_bool($v) && $v)' {{SETTINGS}} &&
+{{IS_ON}} &&
 perl -e '$t = shift; $p = fork // exit 1; if (!$p) { setpgrp; exec @ARGV; exit 127 } sub stop { kill "TERM", -$p; sleep 2; kill "KILL", -$p; exit shift } $SIG{ALRM} = sub { stop(142) }; $SIG{$_} = sub { stop(143) } for qw(TERM INT HUP); alarm $t; waitpid $p, 0; exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' 900 codex exec -s read-only --ignore-user-config --ignore-rules{{MODEL}} -c 'model_reasoning_effort="high"' -C "WORKTREE" -o "$D/$N.draft.md" - 2> "$D/$N.error.txt" < "$D/$N.brief.md" > /dev/null &&
 mv "$D/$N.draft.md" "$D/$N.answer.md"
 ```

@@ -1,2 +1,2 @@
 // Generated from package.json by npm run page.
-export const version: string = "1.5.0";
+export const version: string = "1.6.0";

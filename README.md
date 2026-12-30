@@ -8,8 +8,8 @@ Every working agent is a person with a desk. Idle ones go home after 3 minutes a
 
 - **In the sidebar:** an AI Office row counts what needs you and opens the office full screen. It shows "?" when the count can't be read. **Open AI Office** in the Command Center does the same.
 - **Other agents** that Paseo runs, such as OpenCode or Copilot, get a desk: working, waiting for you or stopped with an error. Answer them in their chat.
-- **Needs you:** every question an agent is waiting on, also one without a question mark, such as "Let me know which one you prefer" (English and Arabic). Click an option to answer it there, or open the chat. Long questions open in the chat, so you never answer one you can't read in full. Most questions are plain text: to answer those from the office, set `"replies": true`. A chat running outside Paseo is shown with its app and folder, but you can't open or answer it from here. **Dismiss** clears a reply you don't need to answer, and replies older than a day fold away.
-- **Allow once or Deny:** if you turn on `decide`, a shell command that a Claude Code or Codex chat in Paseo wants to run shows whole, with its folder and both buttons. It is off unless you turn it on; the rules are [below](#allow-once-or-deny).
+- **Needs you:** every question an agent is waiting on, also one without a question mark, such as "Let me know which one you prefer" (English and Arabic). Click an option to answer it there, or open the chat. Long questions open in the chat, so you never answer one you can't read in full. Most questions are plain text: type your answer there. A chat running outside Paseo is shown with its app and folder, but you can't open or answer it from here. **Dismiss** clears a reply you don't need to answer, and replies older than a day fold away.
+- **Allow once or Deny:** if you turn on **Allow or deny commands here** in the settings, a shell command that a Claude Code or Codex chat in Paseo wants to run shows whole, with its folder and both buttons. It is off unless you turn it on; the rules are [below](#allow-once-or-deny).
 - **Stopped:** a chat whose last turn ended on a provider error or a usage limit counts as needing you, until it goes on or you dismiss it.
 - **Ready to look at:** chats in view that finished an answer you haven't seen, from Claude Code or Codex. They never count as needing you. Writing in the chat, **Open chat** or **Looked at** clears one, and so does reading it in Paseo. For a chat in a terminal the office can't know you read it there. After a day it is old, and after 7 days it goes.
 - **Read:** opens the last long answer as a calm page: the opening words first, each part folded under its heading, with room for steps, tables and code. Open it with the **Read** button above the message box of a Paseo chat, with **Read the answer from …** at the top of the office, or from a **Ready to look at** row or a card. It uses no tokens, and stays until the chat has a newer long answer.
@@ -21,15 +21,17 @@ Every working agent is a person with a desk. Idle ones go home after 3 minutes a
 - **PRs:** the next step for each pull request your agents opened, its size, and which others change the same files. They stay after the chat closed: open ones for 14 days, merged ones for the rest of the day.
 - **Worktrees:** the worktrees of every project with a live chat or an open Paseo workspace, up to 100, with its branch, who works in it, its pull request, and what deleting it would lose: "3 changed files, 2 commits on no remote". It says "Nothing to lose" only when it could read everything, and otherwise "Can't tell" and why. It copies the command that removes one, and never deletes anything itself.
 - **Before you archive** a workspace in Paseo, it warns about what Paseo does not name: a changed `.env` file, another worktree inside, or a rebase or merge that is not finished.
-- **Progress:** a small bar with one part for each step, over a head, on the card and in the list: "Step 3 of 5, about 8–20 min left". It comes from steps the agent announces (turn on `progress`) or from its own task list or plan. The time is a rough range from the pace of that same task, once two steps are done and none took much longer than another; one bigger step can still make it too low. Without steps there is no bar: the office never makes up a percentage.
+- **Progress:** a small bar with one part for each step, over a head, on the card and in the list: "Step 3 of 5, about 8–20 min left". It comes from steps the agent announces or from its own task list or plan. The time is a rough range from the pace of that same task, once two steps are done and none took much longer than another; one bigger step can still make it too low. Without steps there is no bar: the office never makes up a percentage.
 - **Codex review:** if you turn it on, Codex reviews what Claude built, and the lead's card says what it answered.
+- **Ask Codex:** one click on the card of an idle Claude chat in Paseo that changed files gets a second opinion. The first click says that the changes go to OpenAI, the second sends. Your chat then runs Codex, read only, checks each finding, tells you which are real and asks what to fix. It needs a signed-in Codex, and uses your Claude and Codex limits.
+- **Settings:** the gear at the top turns features on and off, and shows what the office found on your computer.
 - **Ask it to fix:** for failing checks or merge conflicts, one click asks the idle Claude chat in Paseo that opened the pull request.
 - **Warnings:** two agents editing the same file, also in two worktrees of one repository, a step that has hung, what looks like a write on a production database. They are hints, not a safety net: no warning does not mean nothing happened.
 - **Today:** what was merged, what is open and what is waiting, ready to copy.
 
 It shows **your own** agents, read from the Claude Code and Codex sessions on your computer. It opens on everyone, or on the chat and view you chose last.
 
-**What Codex can't do here yet:** you see its questions, but answer them in the chat, and there is no **Ask it to check**. Codex does not log that it waits for an approval, so for a chat outside Paseo the office can only say it *may* be waiting. The team workflow below is for Claude chats only. Codex agents do not show on Windows yet.
+**What Codex can't do here yet:** you see its questions, but answer them in the chat, and there is no **Ask it to check** or **Ask Codex**. Codex does not log that it waits for an approval, so for a chat outside Paseo the office can only say it *may* be waiting. The team workflow below is for Claude chats only. Codex agents do not show on Windows yet.
 
 ## Set it up with Claude
 
@@ -79,7 +81,9 @@ Keys work once you have clicked in the office. Walking keys and E do nothing in 
 
 ## Settings (optional)
 
-Without settings, every running Claude Code and Codex session shows. To change that, create `~/.config/agent-office/settings.json`:
+The gear in the office has a switch for each feature. **On for everyone:** progress bars, replies, notifications and the daily look for a new version. **Off until you turn them on:** short explanations, allow or deny, the team workflow and Codex reviews.
+
+The switches and the rest live in `~/.config/agent-office/settings.json`. You can write it yourself:
 
 ```json
 {
@@ -88,10 +92,7 @@ Without settings, every running Claude Code and Codex session shows. To change t
   "cannotMerge": ["my-company/app"],
   "workflow": true,
   "explain": true,
-  "progress": true,
-  "codexReview": false,
-  "decide": false,
-  "notify": true
+  "progress": false
 }
 ```
 
@@ -99,17 +100,19 @@ Without settings, every running Claude Code and Codex session shows. To change t
 - `nicknames`: a shorter name for a session. Without one, a chat has the name you gave it in Paseo. `show` and `nicknames` match that name or the one Claude Code or Codex gave it.
 - `cannotMerge`: repos where someone else merges, so an approved PR there isn't shown as your move.
 - `workflow`: give every new Claude chat you start in Paseo the team workflow below. Off unless you turn it on.
-- `progress`: ask every new Claude or Codex chat you start in Paseo to split longer work into 2 to 8 steps and say "Step 2/5: Write the tests" as it goes, and to ask the same of its teammates. The office draws it as a bar. Off unless you turn it on.
+- `progress`: ask every new Claude or Codex chat you start in Paseo to split longer work into 2 to 8 steps and say "Step 2/5: Write the tests" as it goes, and to ask the same of its teammates. The office draws it as a bar. This adds a short text to the instructions of those chats. On unless you turn it off.
 - `explain`: ask every new Claude or Codex chat you start in Paseo to explain things short and visual: the answer first, then small steps, tables and arrow lines, which **Read** draws as boxes. Off unless you turn it on.
 - `codexReview`: after Claude's own review, let Codex review medium and large tasks, at most twice. Needs `workflow` and a signed-in Codex. **It sends your code to OpenAI.** Off unless you turn it on.
 - `codexModel`: the model Codex reviews with. Empty means Codex's own default.
-- `notify`: a notification when an agent is stuck or stops with a failed check, or a chat outside Paseo asks you something. It contains no chat text. Off unless you turn it on, here or with the **Alerts** switch in the office.
-- `replies`: set it to `true` to also type a reply to a chat's question from the office. Off unless you turn it on.
-- `decide`: set it to `true` to allow once or deny a waiting shell command from the office. Off unless you turn it on.
+- `notify`: a notification when an agent is stuck or stops with a failed check, or a chat outside Paseo asks you something. It contains no chat text. On unless you turn it off, here, in the settings or with the **Alerts** switch at the top.
+- `replies`: type a reply to a chat's question from the office. On unless you turn it off.
+- `decide`: allow once or deny a waiting shell command from the office. Off unless you turn it on.
 - `checks`: your own scripts that count as a check, for example `["scripts/verify.sh"]`.
 - `databases`: which databases are production or staging, as text found in their address: `{ "production": ["db.example.com"], "staging": ["db-test"] }`. Without it, the office goes by names such as `prod`, `staging` or `test`.
 - `checkUpdates`: set it to `false` to stop the daily look for a newer version.
 - `standingTeams`: ids of sessions whose team keeps its desks between tasks. An id is the file name of the session in `~/.claude/projects`, without `.jsonl`.
+
+If the file is not valid JSON, every switch counts as off until it is fixed, because the file may have said so. A switch with a value that isn't `true` or `false` counts as off too.
 
 ## Allow once or Deny
 
@@ -130,12 +133,12 @@ It can't recognize every dangerous command, and a script can do anything. Read i
 |---|---|
 | **Reads** | Claude Code, Codex and Paseo files on your computer, its own settings and workflow files, and the Codex review files in its cache. In the projects your agents work in, git's own files, and `.env` files only when you archive a worktree, compared in memory and never shown or kept. It never edits your Claude Code, Codex or Paseo files and never opens your Codex or Claude login |
 | **Runs** | `gh`, `git`, `lsof`, `ps`, `codex`, and no other program |
-| **Contacts** | GitHub only: through your own GitHub CLI login to read pull requests and to check that you are signed in, and once a day to read the newest version number of the office. With `codexReview` on, your Claude chat, not the office, runs Codex, which sends code to OpenAI |
-| **Stores** | Small files of its own in `~/.cache/agent-office`, readable only by you. With `codexReview` on, your chats also save each request for a review, Codex's answer and its log of the run there, which can quote your code and any other file Codex opened |
+| **Contacts** | GitHub only: through your own GitHub CLI login to read pull requests and to check that you are signed in, and once a day to read the newest version number of the office. With `codexReview` on, or when you click **Ask Codex**, your Claude chat, not the office, runs Codex, which sends code to OpenAI |
+| **Stores** | Small files of its own in `~/.cache/agent-office`, readable only by you. With `codexReview` on, or after **Ask Codex**, your chats also save each request for a review, Codex's answer and its log of the run there, which can quote your code and any other file Codex opened |
 
 A test reads the source and catches the ordinary ways of running another program or connecting somewhere else. It is a check on mistakes, not a sandbox, and it cannot see what the GitHub CLI itself contacts.
 
-- It sends something to a chat only when you click an answer, send a reply, click **Ask it to check** or **Ask it to fix**, or, with `decide` on, click **Allow once** or **Deny**. The **Alerts** switch changes `notify` in the office's own settings file, and nothing else in it. It installs no Claude Code hooks and never edits your Claude or Codex settings.
+- It sends something to a chat only when you click an answer, send a reply, click **Ask it to check**, **Ask it to fix** or **Ask Codex**, or, with `decide` on, click **Allow once** or **Deny**. New chats you start in Paseo get extra instructions from it for progress bars, and for explanations and the team workflow if you turn those on. A switch changes its own line in the office's settings file, and nothing else in it. It installs no Claude Code hooks and never edits your Claude or Codex settings.
 - The programs: the GitHub CLI for pull requests; `git`, only to read and never over the network, when you open **Worktrees**, copy a remove command or archive a workspace; `ps` to say which app a chat runs in; `lsof` to see which program holds a Codex chat open; and, only when you open **Check setup**, the version of the Codex command. It never updates itself.
 - What it stores from your session logs: the paths of changed files and their folders, the check commands it saw (passwords hidden) and whether they passed, folders commands ran in, token counts, ids and times. For a chat that opened a pull request: when it was last seen open and whether your settings showed it, never its name, for 14 days. From GitHub: pull request links, titles, states, sizes, changed file paths and reviewer names. Also what it already asked or notified you about, what you dismissed or looked at, and the view you chose. Apart from the Codex review files above, no chat messages and no command output.
 - It tries to hide passwords and keys in the text it shows, but no filter catches everything. Be careful when you share your screen.

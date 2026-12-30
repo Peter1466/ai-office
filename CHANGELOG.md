@@ -4,6 +4,13 @@ To update: `paseo plugin update ai-office`
 
 **From 0.1.0:** run `paseo plugin update agent-office`. Your copy keeps the id `agent-office`, shows the new name, and keeps your settings. Only if you want the new id too: `paseo plugin remove agent-office`, then `paseo plugin install git:Peter1466/ai-office`.
 
+## 1.6.0
+
+- **Settings in the office:** the gear now has a switch for every feature, with the setup check below it. No file to edit.
+- **On from the start:** progress bars, typing replies and notifications are now on, also if you said no to them during setup. A setting that already says `false` stays off. For progress bars, new Claude and Codex chats in Paseo get a short text in their instructions. Turn any of them off with its switch.
+- **Ask Codex:** a button on the card of an idle Claude chat that changed files. Codex reads the changes, Claude checks what it found and asks you what to fix. It sends the changes to OpenAI, so it takes a second click.
+- **A broken settings file turns nothing on:** if the file or a switch in it can't be understood, that switch counts as off, because it may have said so.
+
 ## 1.5.0
 
 - **Progress bars:** see how far each agent is, over its head, on its card and in the list: "Step 3 of 5, about 8–20 min left". Turn on `progress`, and new Claude and Codex chats and their teammates announce their steps. Task lists and Codex plans count without it.

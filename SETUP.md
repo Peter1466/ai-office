@@ -101,23 +101,17 @@ After a yes to the workflow, and only if `codex` is installed, ask:
 
 Skip this question if the user's Codex uses its own provider. After a yes, set `"codexReview": true` in the same file.
 
-Then ask:
-
-> Should the office send you a notification when an agent is stuck, stops with a failed check, or a chat outside Paseo asks you something?
-
-After a yes, set `"notify": true` in the same file. After a no to all, don't create the file.
-
 Then ask, also if the user has only Codex:
 
 > When you ask for an explanation, should every new Claude and Codex chat in Paseo keep it short and visual? To turn it off later, set `explain` to `false`.
 
-After a yes, set `"explain": true` in the same file.
+After a yes, set `"explain": true` in the same file. After a no to all, don't create the file.
 
-Then ask:
+Then tell the user what is on already, and that the gear in the office turns each one off:
 
-> Should every new Claude and Codex chat in Paseo say which step it is on, so the office can show a progress bar? To turn it off later, set `progress` to `false`.
+> Three things are on: progress bars (new Claude and Codex chats in Paseo are asked to say which step they are on), notifications when an agent is stuck or needs you, and typing replies from the office.
 
-After a yes, set `"progress": true` in the same file.
+If they don't want one, set `progress`, `notify` or `replies` to `false` in the same file.
 
 ## Without the command line
 

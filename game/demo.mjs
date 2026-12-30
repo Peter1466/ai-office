@@ -28,13 +28,14 @@ export const office = (count, isEmpty, at = Date.parse('2026-01-15T12:00:00Z')) 
     const proof = (state, minutes) => ({ state, command: 'npm test', checkedAt: state === 'none' ? 0 : now - minutes * 60000, editedAt: now - 5 * 60000 })
     p.proof = [proof('passed', 3), proof('stale', 9), proof('none', 0), null, proof('failed', 2), null, proof('failed', 4)][i % 7]
     p.canAskCheck = p.proof?.state === 'stale' || p.proof?.state === 'failed'
+    p.canAskCodex = !!p.lead && !!p.proof
     p.context = i % 4 === 3 ? null : { used: 310000, compactions: i % 4, tokensBeforeCompaction: i % 4 ? 780000 : undefined }
     // The lead's work went to Codex, which approved it
     p.review = i ? null : { state: 'approved', round: 2, count: 0, reason: '', at: now - 4 * 60000, isEdited: false }
     p.fileCount = i % 5 === 4 ? 0 : i ? 3 : 24
     p.files = Array.from({ length: Math.min(p.fileCount, 20) }, (_, k) => ({ path: `/demo/shop/src/cart/${['total', 'items', 'tax', 'coupon', 'order'][k % 5]}${k > 4 ? k : ''}.js`, at: now - k * 60000, via: k % 4 === 2 ? 'shell' : 'edit' }))
   }
-  return { now, selected: 'all', left: 0, ready: [], answers: [], alerts: { isOn: false, canChange: true }, home: [], prs, needs, warnings, canOpen: true, sessions: count ? [{ id: 's', name: 'Demo', project: 'demo' }] : [], people }
+  return { now, selected: 'all', left: 0, ready: [], answers: [], choices: { canChange: true, on: { progress: true, notify: true, replies: true, explain: false, decide: false, workflow: false, codexReview: false, checkUpdates: true } }, home: [], prs, needs, warnings, canOpen: true, sessions: count ? [{ id: 's', name: 'Demo', project: 'demo' }] : [], people }
 }
 // The same office with names a visitor can read
 export function showcase(at) {
@@ -43,7 +44,7 @@ export function showcase(at) {
   demo.warnings.push({ id: 'w6', kind: 'other-branch', text: 'items.js changed on feat/cart-api and on test/checkout', people: ['p1', 'p4'], at: demo.now - 9 * 60000 })
   demo.people.forEach((p, i) => { p.name = team[i % team.length][0] + (i < team.length ? '' : ' 2'); p.task = team[i % team.length][1] })
   // Two of them are Codex, which wears its own hoodie and reports no cost
-  for (const [i, name] of [[6, 'GPT-6 Writer'], [9, 'GPT-6 Builder']]) Object.assign(demo.people[i], { tool: 'codex', name, model: 'gpt-6-astra', cost: undefined, canAskCheck: false })
+  for (const [i, name] of [[6, 'GPT-6 Writer'], [9, 'GPT-6 Builder']]) Object.assign(demo.people[i], { tool: 'codex', name, model: 'gpt-6-astra', cost: undefined, canAskCheck: false, canAskCodex: false })
   // One is known only through Paseo, which gives no log, files, checks or tokens
   Object.assign(demo.people[5], { tool: 'other', provider: 'OpenCode', name: 'OpenCode Security', model: '', tools: 0, log: [], now: null, lastAction: null, tokens: undefined, cost: undefined, busyMs: undefined, proof: null, canAskCheck: false, context: null, files: [], fileCount: 0 })
   // A second session, so the picture shows who leads whom

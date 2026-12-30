@@ -1,5 +1,5 @@
 // @ts-nocheck
-// Optional per-machine choices; the plugin writes only "notify", on a click. Without the file every live session shows.
+// Optional per-machine choices; the plugin writes only the switches in CHOICES, each on a click. Without the file every live session shows.
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
@@ -8,14 +8,16 @@ import { z } from 'zod'
 
 export const SETTINGS_FILE = process.env.AGENT_OFFICE_SETTINGS || path.join(os.homedir(), '.config', 'agent-office', 'settings.json')
 const words = z.array(z.string()).default([])
-const schema = z.object({ show: words, nicknames: z.record(z.string(), z.string()).default({}), standingTeams: words, cannotMerge: words, checks: words, workflow: z.boolean().default(false), explain: z.boolean().default(false), progress: z.boolean().default(false),
+const schema = z.object({ show: words, nicknames: z.record(z.string(), z.string()).default({}), standingTeams: words, cannotMerge: words, checks: words, workflow: z.boolean().default(false), explain: z.boolean().default(false), progress: z.boolean().default(true),
   codexReview: z.boolean().default(false), codexModel: z.string().max(80).regex(/^$|^\w[\w.:\/-]*$/).default(''),
-  replies: z.boolean().default(false), decide: z.boolean().default(false), notify: z.boolean().default(false), checkUpdates: z.boolean().default(true),
+  replies: z.boolean().default(true), decide: z.boolean().default(false), notify: z.boolean().default(true), checkUpdates: z.boolean().default(true),
   databases: z.object({ production: words, staging: words }).default({ production: [], staging: [] }),
 })
 const DEFAULTS = schema.parse({})
-// A file that cannot be understood may have said not to look for updates
-const UNREADABLE = { ...DEFAULTS, checkUpdates: false }
+// What the office may switch; anything else in the file is the user's to write
+export const CHOICES = ['progress', 'explain', 'replies', 'notify', 'decide', 'workflow', 'codexReview', 'checkUpdates']
+// A file that cannot be understood may have turned any of them off
+const UNREADABLE = { ...DEFAULTS, ...Object.fromEntries(CHOICES.map(name => [name, false])) }
 
 function readRaw() {
   try {
@@ -23,9 +25,13 @@ function readRaw() {
     return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : null
   } catch { return null }
 }
+// A link that leads nowhere is a file that can't be read, not a missing one
+function isMissing(error) {
+  try { return error.code === 'ENOENT' && !fs.lstatSync(SETTINGS_FILE, { throwIfNoEntry: false }) } catch { return false }
+}
 // For Check setup: whether the file is there and understood
 export function readSettingsState() {
-  try { fs.readFileSync(SETTINGS_FILE) } catch (error) { return error.code === 'ENOENT' ? 'none' : 'unreadable' }
+  try { fs.readFileSync(SETTINGS_FILE) } catch (error) { return isMissing(error) ? 'none' : 'unreadable' }
   const raw = readRaw()
   if (!raw) return 'invalid'
   return Object.entries(schema.shape).every(([name, field]) => field.safeParse(raw[name]).success) ? 'ok' : 'partial'
@@ -36,15 +42,15 @@ function readSettings() {
   const raw = readRaw()
   if (!raw) return UNREADABLE
   const fields = Object.entries(schema.shape).map(([name, field]) => [name, field.safeParse(raw[name])])
-  const values = Object.fromEntries(fields.map(([name, r]) => [name, r.success ? r.data : DEFAULTS[name]]))
-  return fields.every(([, r]) => r.success) ? values : { ...values, checkUpdates: false }
+  const values = Object.fromEntries(fields.map(([name, r]) => [name, r.success ? r.data : UNREADABLE[name]]))
+  return values
 }
 
 let known = { stamp: '', values: DEFAULTS }
-// Parsed again only when the file changes, so an edit shows on the next reading; a broken field means its default
+// Parsed again only when the file changes, so an edit shows on the next reading; a broken switch counts as off
 export function settings() {
   let stamp = ''
-  try { const { mtimeMs, size } = fs.statSync(SETTINGS_FILE); stamp = `${mtimeMs}:${size}` } catch { return DEFAULTS }
+  try { const { mtimeMs, size } = fs.statSync(SETTINGS_FILE); stamp = `${mtimeMs}:${size}` } catch (error) { return isMissing(error) ? DEFAULTS : UNREADABLE }
   if (stamp !== known.stamp) known = { stamp, values: readSettings() }
   return known.values
 }
@@ -69,16 +75,19 @@ function readEditable() {
     return raw && typeof raw === 'object' && !Array.isArray(raw) ? { target, text, mode: mode & 0o777, raw } : null
   } catch { return null }
 }
-export const canSetNotify = () => !!readEditable()
+export function listChoices() {
+  const values = settings()
+  return { canChange: !!readEditable(), on: Object.fromEntries(CHOICES.map(name => [name, values[name]])) }
+}
 const readText = file => { try { return fs.readFileSync(file, 'utf8') } catch (e) { if (e.code === 'ENOENT') return null; throw e } }
 
-// Changes "notify" alone: written beside the file and renamed over it, unless the file changed meanwhile
-export function writeNotify(isOn: boolean): "sent" | "refused" | "failed" {
+// Changes one switch alone: written beside the file and renamed over it, unless the file changed meanwhile
+export function writeChoice(name: string, isOn: boolean): "sent" | "refused" | "failed" {
   const found = readEditable()
-  if (!found) return 'refused'
+  if (!found || !CHOICES.includes(name)) return 'refused'
   const { target, text, mode, raw } = found, temp = `${target}.${process.pid}.tmp`
   const indent = text === null ? 2 : /\n([ \t]+)"/.exec(text)?.[1] ?? 0
-  const written = JSON.stringify({ ...raw, notify: isOn }, null, indent) + (text === null || text.endsWith('\n') ? '\n' : '')
+  const written = JSON.stringify({ ...raw, [name]: isOn }, null, indent) + (text === null || text.endsWith('\n') ? '\n' : '')
   try {
     fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 })
     fs.writeFileSync(temp, written, { mode, flag: 'wx' })
