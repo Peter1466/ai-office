@@ -202,7 +202,8 @@ export function show(id, isKeepFocus) {
 }
 // Opens the card asked for above once everyone has been read
 export function showWanted() { const id = office.wanted; if (id && office.data.selected === 'all') show(id) }
-addEventListener('click', () => { office.wanted = null }, true)
+// Once you do something else the card must not open and take the focus
+for (const type of ['click', 'keydown']) addEventListener(type, () => { office.wanted = null }, true)
 let noteShown = 0
 function note(text) { set($('#note'), text); clearTimeout(noteShown); noteShown = setTimeout(() => set($('#note'), ''), 5000) }
 export function closeCard() {

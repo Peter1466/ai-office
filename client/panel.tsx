@@ -33,7 +33,7 @@ function OfficeView({ theme, navigation }: Pick<PluginScreenProps, "theme" | "na
   const readSetup = useRpc(setupRpc);
   // What is on its way, so one click is never sent twice
   const sending = useRef(new Set<string>());
-  const { data, error, refetch } = useQuery({
+  const { data, error, refetch, isFetchedAfterMount } = useQuery({
     queryKey: ["office", session],
     queryFn: () => readOffice({ session, isPanel: true }),
     // Nothing is read for a view nobody sees, and less while another app is in front
@@ -50,8 +50,9 @@ function OfficeView({ theme, navigation }: Pick<PluginScreenProps, "theme" | "na
   useEffect(() => {
     if (!isReady) return;
     if (error) frame.current?.postMessage({ error: error.message });
-    else if (data) frame.current?.postMessage({ ...data, canOpen: !!navigation?.openAgent });
-  }, [data, error, isReady, navigation]);
+    // A cached reading of an earlier panel would look just read and bring its old view back
+    else if (data && isFetchedAfterMount) frame.current?.postMessage({ ...data, canOpen: !!navigation?.openAgent });
+  }, [data, error, isFetchedAfterMount, isReady, navigation]);
 
   // The page is sandboxed and only asks; everything it asks for is checked here
   const openPr = (url: string) => {

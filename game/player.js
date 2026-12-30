@@ -1,7 +1,7 @@
 // You: walking about, fetching coffee, sitting on the couch and clicking things.
 import * as THREE from 'three'
 import { Person } from './person.js'
-import { $, set, office, workers, taken, keyOf } from './state.js'
+import { $, set, office, workers, taken, keyOf, hasModifier } from './state.js'
 import { scene, camera, orbit, renderer, letGo } from './view.js'
 import { show, closeCard } from './hud.js'
 import { showTab, hidePanel, nextNeed } from './inbox.js'
@@ -67,10 +67,14 @@ export function movePlayer(t, dt) {
   }
 }
 addEventListener('keydown', e => {
+  // Shortcuts of the app and keys still composing a word are not ours, Escape included
+  if (hasModifier(e) || e.isComposing) return
   const k = keyOf(e)
+  // A held Enter would press whatever the first one moved the focus to
+  if (k === 'enter' && e.repeat) return e.preventDefault()
   // In the reply box Escape only leaves the box; a filter is left before the card is closed
   if (k === 'escape') return e.target.tagName === 'INPUT' && e.target.id !== 'find' ? e.target.blur() : office.isList && clearFilter() ? undefined : office.openId ? closeCard() : hidePanel()
-  if (/^(SELECT|INPUT|TEXTAREA)$/.test(e.target.tagName) || e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return
+  if (/^(SELECT|INPUT|TEXTAREA)$/.test(e.target.tagName)) return
   if (k === 'v') return e.repeat ? undefined : chooseView(!office.isList)
   if (office.isList && takeListKey(e, k)) return e.preventDefault()
   if (k === 'n') return nextNeed()

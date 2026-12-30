@@ -1,5 +1,5 @@
 // The one panel: what needs you first, then pull requests, warnings, today and the team.
-import { $, set, office, names, canChat, openChat, openUrl, isGithub, byTurn, TURN, isDone, watched, send, sent, sendOnce, statusOf, isTaken, SAID, sayAsk, isSheet, placeLine, toolName, waited, showLabel } from './state.js'
+import { $, set, office, names, canChat, openChat, openUrl, isGithub, byTurn, TURN, isDone, watched, send, sent, sendOnce, statusOf, isTaken, SAID, sayAsk, isSheet, placeLine, toolName, waited, showLabel, hasModifier } from './state.js'
 import { show, closeCard } from './hud.js'
 import { focusOn, reframe } from './view.js'
 
@@ -46,7 +46,7 @@ const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls)
 const items = d => ({ needs: d.needs || [], prs: [...(d.prs || [])].sort(byTurn), warnings: d.warnings || [] })
 
 function row(onClick, meta, ...parts) {
-  const b = el(onClick ? 'button' : 'div', 'item'), head = el('span', 'meta'); head.append(...meta.filter(Boolean)); b.append(head, ...parts.filter(Boolean)); if (onClick) b.onclick = onClick
+  const b = el(onClick ? 'button' : 'div', 'item'), head = el('span', 'meta'); head.append(...meta.filter(Boolean)); b.append(head, ...parts.filter(Boolean)); if (onClick) b.onclick = e => isSettling(e) || onClick(e)
   return b
 }
 // The time is filled in on every reading, so the rows are only rebuilt when their words change
@@ -72,7 +72,7 @@ function controls(n) {
   const line = el('span', 'reply'), input = el('input'), submit = () => { const text = input.value.trim(); if (text) answer({ text }) }, go = press('', 'Send', e => isSettling(e) || submit())
   input.maxLength = 2000; input.placeholder = 'Reply'; input.setAttribute('aria-label', 'Reply to ' + (n.isOther ? n.session : n.who)); input.value = drafts.get(n.id) || ''; input.dataset.role = 'input'; go.dataset.role = 'send'
   input.disabled = isDone; go.disabled = isDone || office.isStale; input.oninput = () => drafts.set(n.id, input.value)
-  input.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing && !e.repeat) { e.preventDefault(); submit() } }
+  input.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing && !e.repeat && !hasModifier(e)) { e.preventDefault(); submit() } }
   line.append(input, go); return [line, note]
 }
 // Choices that cannot be picked here are only words
@@ -87,7 +87,7 @@ function dismissal(n, label = 'Dismiss', said = DISMISSED) {
 const isPlain = n => (n.answer === 'none' || !n.answer) && !n.canDismiss
 // A row with controls cannot be one big button, so it carries its own link
 function linkedRow(meta, parts, open, label, buttons) {
-  const link = open && press('go', label, open), actions = el('span', 'actions'); actions.append(...[link, ...buttons].filter(Boolean))
+  const link = open && press('go', label, e => isSettling(e) || open()), actions = el('span', 'actions'); actions.append(...[link, ...buttons].filter(Boolean))
   const box = row(null, meta, ...parts, actions)
   if (link) link.dataset.role = 'open'
   box.tabIndex = -1; box.classList.add('full'); return box
@@ -128,7 +128,7 @@ const rowFor = n => n.isReady ? readyRow(n) : n.isOther ? otherRow(n) : needRow(
 function fold(label, list, isShown, flip) {
   if (!list.length) return []
   const head = el('button', 'group', label); head.append(el('span', '', String(list.length)))
-  head.setAttribute('aria-expanded', isShown); head.onclick = () => { flip(); draw() }
+  head.setAttribute('aria-expanded', isShown); head.dataset.role = 'fold:' + label; head.onclick = () => { flip(); draw() }
   return [head, ...isShown ? list.map(rowFor) : []]
 }
 // Somebody with no sessions can look around first
@@ -229,8 +229,8 @@ function draw() {
     const tops = () => new Map([...box.querySelectorAll('.item[data-id]')].map(e => [e.dataset.id, e.offsetTop])), before = tops()
     box.replaceChildren(...tab === 'today' ? todayRows() : tab === 'setup' ? setupRows() : tab === 'needs' ? needRows(list) : list.length ? tab === 'prs' ? prRows(list) : list.map(warningRow) : [el('p', 'empty', EMPTY[tab])])
     if (isGuarded && before.size && [...tops()].some(([id, y]) => before.get(id) !== y)) movedAt = performance.now()
-    if (at >= 0) box.children[at]?.focus()
-    else if (active && !held && active.dataset.role) box.querySelector(`[data-role="${active.dataset.role}"]`)?.focus()
+    if (active && !held && active.dataset.role) box.querySelector(`[data-role="${active.dataset.role}"]`)?.focus()
+    else if (at >= 0) box.children[at]?.focus()
     const again = held && box.querySelector(`[data-id="${CSS.escape(held.dataset.id)}"]`), target = again && (active.dataset.role && again.querySelector(`[data-role="${active.dataset.role}"]:not(:disabled)`) || again)
     target?.focus(); if (caret && target?.tagName === 'INPUT') target.setSelectionRange(...caret)
   }
@@ -240,8 +240,8 @@ function draw() {
 export const drawPanel = draw
 export function showTab(name) { if (name === 'today' && (tab !== 'today' || !report)) ask(); if (name === 'setup') askSetup(); tab = name; isOpen = true; closeCard(); draw() }
 export function hidePanel() { isOpen = false; draw() }
-// Nothing typed, sent or summarized in a demo carries over to the real office
-export function leaveDemo() { sent.clear(); drafts.clear(); report = setup = null; if (tab === 'today') ask(); if (tab === 'setup') askSetup() }
+// Nothing typed, sent or summarized crosses between a demo and the real office
+export function resetPanel() { sent.clear(); drafts.clear(); report = setup = null; if (tab === 'today') ask(); if (tab === 'setup') askSetup() }
 export function takeReport(r) { report = r; draw() }
 export function takeSetup(r) { setup = r; draw() }
 $('#open-setup').onclick = () => showTab('setup')

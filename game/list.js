@@ -1,5 +1,5 @@
 // The plain list view: everyone in view as rows, the most urgent first, without the 3D office.
-import { $, set, office, watched, canChat, openChat, send, isShellBusy, labelOf, toolName, waited, orderChildren, doubtLine } from './state.js'
+import { $, set, office, watched, canChat, openChat, send, isShellBusy, labelOf, toolName, waited, orderChildren, doubtLine, hasModifier } from './state.js'
 import { show, closeCard, says } from './hud.js'
 import { emptyOffice, offerHelp } from './inbox.js'
 
@@ -18,7 +18,7 @@ export function setList(isList) {
   changed(isList)
 }
 // Your own choice, which is kept for next time; a demo keeps nothing
-export function chooseView(isList) { setList(isList); if (!office.isDemo) send({ remember: { isList } }) }
+export function chooseView(isList) { office.isViewKnown = true; setList(isList); if (!office.isDemo) send({ remember: { isList } }) }
 $('#switch').onclick = () => chooseView(!office.isList)
 
 // What one person is doing, how urgent that is, and since when
@@ -58,7 +58,7 @@ function readGroups(d) {
 
 const buttonOf = e => e?.closest?.('#groups button[data-id]')
 // Rows stay where they are while the pointer or the focus is on them
-const isHeld = () => groups.contains(document.activeElement) || matchMedia('(hover: hover)').matches && groups.matches(':hover')
+const isHeld = () => document.hasFocus() && groups.contains(document.activeElement) || matchMedia('(hover: hover)').matches && groups.matches(':hover')
 const idsOf = list => list.flatMap(g => g.ids)
 // New rows go to the end of their group, or to the very end when that would push the row you are on
 function addRows(model) {
@@ -77,7 +77,7 @@ const spoken = ms => { const m = Math.floor(ms / 60000), say = (n, unit) => `${n
 function rowElement(id) {
   let li = made.get(id); if (li) return li
   li = document.createElement('li'); li.innerHTML = '<button type="button"><span><em></em><b></b><i></i><time></time></span><span class="does"></span></button>'
-  const b = li.firstChild; b.dataset.id = id; b.onclick = () => { if (!kept.get(id)?.isGone) show(id) }
+  const b = li.firstChild; b.dataset.id = id; b.onclick = () => { if (!kept.get(id)?.isGone) { show(id); markOpen() } }
   made.set(id, li); return li
 }
 function drawRow(r, now) {
@@ -99,12 +99,16 @@ function drawGroup(g, rows, now) {
 }
 
 const matches = (r, words) => [r.name, r.task, r.project, r.state].join(' ').toLowerCase().includes(words)
-// Hides what the filter leaves out, without moving anything else
-function applyFilter() {
-  const words = find.value.trim().toLowerCase(); let count = 0
+let filtered = ''
+// Hides what the filter leaves out; rows you are on stay shown or hidden until the words change
+function applyFilter(isFrozen) {
+  const words = find.value.trim().toLowerCase(), isKept = isFrozen && words === filtered; let count = 0; filtered = words
   for (const box of groups.children) {
     let seen = 0
-    for (const li of box.lastChild.children) { li.hidden = !!words && !matches(kept.get(li.firstChild.dataset.id), words); seen += !li.hidden }
+    for (const li of box.lastChild.children) {
+      if (!isKept || !li.dataset.isDrawn) { li.hidden = !!words && !matches(kept.get(li.firstChild.dataset.id), words); li.dataset.isDrawn = '1' }
+      seen += !li.hidden
+    }
     box.hidden = !seen; count += seen
   }
   return { words, count }
@@ -129,7 +133,7 @@ export function drawList() {
   for (const [key] of made) if (!key.startsWith('group:') && !ids.has(key)) made.delete(key)
   orderChildren(groups, shown.map(g => drawGroup(g, g.ids.map(id => rows.get(id) || Object.assign(kept.get(id), { isGone: true })), d.now)))
   $('#sort').hidden = idsOf(shown).join() === idsOf(model.map(g => ({ ids: g.rows.map(r => r.id) }))).join()
-  drawNobody(d, [...rows.values()], applyFilter())
+  drawNobody(d, [...rows.values()], applyFilter(isFrozen))
 }
 
 const visible = () => [...groups.querySelectorAll('li:not([hidden]) > button')].filter(b => b.offsetParent)
@@ -165,14 +169,19 @@ find.oninput = () => {
   const { words, count } = applyFilter(); set($('#found'), words ? `${count} shown` : '')
   drawList()
 }
-find.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); go(visible()[0]) } }
+find.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing && !e.repeat && !hasModifier(e)) { e.preventDefault(); go(visible()[0]) } }
 $('#sort').onclick = () => { view = ''; drawList(); go(visible()[0]) }
 $('#card .close').addEventListener('click', markOpen)
 
 // Where the list starts and ends on a narrow screen depends on how tall the panels around it are
-const sizes = new ResizeObserver(() => {
-  if (isHeld()) return
+function fitList() {
   const root = document.documentElement.style
-  root.setProperty('--head', $('#head').offsetHeight + 'px'); root.setProperty('--side', Math.max($('#side').offsetHeight, $('#card').offsetHeight) + 'px')
-})
+  // The card must never cover a row; the header may wait, so rows do not move down under you
+  root.setProperty('--side', Math.max($('#side').offsetHeight, $('#card').offsetHeight) + 'px')
+  if (!isHeld()) root.setProperty('--head', $('#head').offsetHeight + 'px')
+  if (office.openId) $('#groups [aria-current=true]')?.scrollIntoView({ block: 'nearest' })
+}
+const sizes = new ResizeObserver(fitList)
 for (const sel of ['#head', '#side', '#card']) sizes.observe($(sel))
+// Leaving the rows lets the header's height in; the focus has moved only a moment later
+for (const type of ['pointerleave', 'focusout']) groups.addEventListener(type, () => setTimeout(fitList))

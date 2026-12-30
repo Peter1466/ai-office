@@ -7,7 +7,7 @@ import { $, set, office, workers, taken, isStill, watched, settle, ago, waited }
 import { renderer, scene, camera, orbit, daylight, fitSun, fitDisplay, fitFog, frameAll, glide, keepInside, setLighter, focusOn } from './view.js'
 import { player, youTag, keys, movePlayer, resetPlayer } from './player.js'
 import { writeHeader, sharpenCard, tags, detail, postSign, drawAlerts, showWanted } from './hud.js'
-import { drawPanel, takeReport, takeSetup, onDemo, leaveDemo, drawUpdate } from './inbox.js'
+import { drawPanel, takeReport, takeSetup, onDemo, resetPanel, drawUpdate } from './inbox.js'
 import { showcase } from './demo.mjs'
 import { drawBoard } from './board.js'
 import { Worker } from './worker.js'
@@ -124,9 +124,6 @@ onView(isList => {
   keys.clear(); setPaused(isList); office.selected = null; $('#tags').hidden = true
   if (office.data) render(office.data)
 })
-// The remembered view is taken from the first reading only, so a later one never undoes your choice
-let isViewKnown = false
-
 // Old news looks old: after a failed reading, or when none has come for a while to a page in sight
 const STALE = 15000, GRACE = 2000
 let readAt = 0, shownAt = 0, isShown = true, isFailed = false
@@ -145,7 +142,7 @@ setInterval(checkStale, 1000)
 // The demo lives in this page only, and gives way as soon as a real session appears
 let reading = null
 function setDemo(isOn) {
-  office.isDemo = isOn; if (!isOn) leaveDemo(); $('#demo').hidden = !isOn; set($('#demo span'), 'made-up data')
+  office.isDemo = isOn; resetPanel(); $('#demo').hidden = !isOn; set($('#demo span'), 'made-up data')
   // Nobody walks from the demo into the real office, or the other way
   office.selected = null
   checkStale()
@@ -163,10 +160,11 @@ addEventListener('message', e => {
   if (typeof e.data?.isBehind === 'boolean') return setBehind(e.data.isBehind)
   if (e.data?.people) {
     reading = e.data; readAt = Date.now(); isFailed = false; checkStale()
-    if (!isViewKnown) { isViewKnown = true; setList(!!e.data.isList) }
+    // The remembered view is taken once, so no reading ever undoes your choice
+    if (!office.isViewKnown) { office.isViewKnown = true; setList(!!e.data.isList) }
     if (!office.isDemo) render(e.data); else if (e.data.sessions.length) setDemo(false)
-  } else if (e.data?.report) takeReport(e.data.report)
-  else if (typeof e.data?.setup === 'object') takeSetup(e.data.setup)
-  else if (e.data?.answered) { settle(e.data.answered.key, e.data.answered.status); drawPanel(); if (office.data) drawAlerts(); if (office.openId) detail() } else if (e.data?.error) { set($('#counts'), 'Lost touch with the office: ' + e.data.error); isFailed = true; checkStale() }
+  } else if (e.data?.report) { if (!office.isDemo) takeReport(e.data.report) }
+  else if (typeof e.data?.setup === 'object') { if (!office.isDemo) takeSetup(e.data.setup) }
+  else if (e.data?.answered) { settle(e.data.answered.key, e.data.answered.status); drawPanel(); if (office.data) drawAlerts(); if (office.openId) detail() } else if (e.data?.error) { set($('#counts'), 'Lost touch with the office: ' + e.data.error); isFailed = true; office.wanted = null; checkStale() }
 })
 parent.postMessage({ ready: true }, '*')

@@ -11,6 +11,8 @@ export const keyOf = e => {
   const k = e.key.toLowerCase(); if (k.length !== 1 || k < '\u0080') return k
   return e.code.startsWith('Key') ? e.code.slice(3).toLowerCase() : e.code === 'Slash' ? '/' : k
 }
+// A key pressed together with one of these is a shortcut of the app around the page, not ours
+export const hasModifier = e => e.metaKey || e.ctrlKey || e.altKey
 // Only what is out of place moves, and a moved row keeps the keyboard focus
 export function orderChildren(box, want) {
   const held = box.contains(document.activeElement) ? document.activeElement : null
@@ -75,7 +77,7 @@ export const maybeLine = p => `May be waiting for your OK. ${canChat(p.agentId) 
 export const names = ids => ids.map(id => office.data.people.find(p => p.id === id)?.name).filter(Boolean).join(', ')
 
 // The latest reading of the office, the room built for it, the game clock and whose card is open
-export const office = { data: null, selected: null, room: null, plan: [], shape: '', now: 0, openId: null, isDemo: false, isList: false, wanted: null, isStale: false }
+export const office = { data: null, selected: null, room: null, plan: [], shape: '', now: 0, openId: null, isDemo: false, isList: false, isViewKnown: false, wanted: null, isStale: false }
 // Whoever a card can be about: somebody at a desk, or a lead who went home and has none
 export const findShown = id => { const p = office.data.people.find(p => p.id === id); if (p) return p; const h = office.data.home?.find(h => h.id === id); return h && { ...h, isAway: true } }
 // What the button that leads to a card says, as somebody at home and the list have no desk
