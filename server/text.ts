@@ -1,6 +1,7 @@
 // @ts-nocheck
 // Small text helpers, and the masking every string from a session goes through before it is shown.
 import path from 'node:path'
+import { handsOver } from './asks.ts'
 
 export const clip = (s, n = 140) => { s = String(s ?? '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s }
 export const base = p => path.basename(String(p ?? '')) || 'a file'
@@ -36,16 +37,18 @@ const SECRETS = [
 ]
 export const mask = text => SECRETS.reduce((s, [re, to]) => s.replace(re, to), String(text ?? ''))
 
+// Bounded, as a text of marks alone would take seconds
+const BOLD = /(?<![\w/*])\*\*(?=\S)([^\n]{0,1000}?\S)\*\*(?![\w/*])/g
 // Markdown as plain words: the marks go, and a table row reads as a short list
 export const plainWords = text => String(text ?? '')
   .replace(/^[ \t]*(```|~~~)[^\n]*$/gm, '')
   .replace(/^(?=[^\n]*-{2})(?=[^\n]*\|)[ \t|:-]+$/gm, '')
-  .replace(/^[ \t]*\|(.*?)\|?[ \t]*$/gm, (_, row) => row.split('|').map(c => c.trim()).filter(Boolean).join(', '))
+  .replace(/^[ \t]*\|(.*)$/gm, (_, row) => row.split('|').map(c => c.trim()).filter(Boolean).join(', '))
   .replace(/^[ \t]*(#{1,6}|>)[ \t]+/gm, '')
-  .replace(/!?\[([^\]\n]*)\]\([^)\s]*\)/g, '$1')
-  .replace(/(?<![\w/*])\*\*(?=\S)([^\n]*?\S)\*\*(?![\w/*])/g, '$1')
+  .replace(/!?\[([^\]\n]{0,1000})\]\([^)\s]{0,2000}\)/g, '$1')
+  .replace(BOLD, '$1')
   .replace(/(?<![\w/*])\*(?=[^\s*])([^*\n]*?[^\s*])\*(?![\w/*])/g, '$1')
-  .replace(/`+([^`\n]+)`+/g, '$1')
+  .replace(/(?<!`)`+([^`\n]+)`+/g, '$1')
 
 export const screenLines = (text, max, fromEnd) => {
   const all = mask(text).slice(fromEnd ? -8000 : 0, fromEnd ? undefined : 8000).replace(/\x1b\[[0-9;]*m/g, '').replace(/\t/g, '  ').split('\n').filter(l => l.trim())
@@ -66,29 +69,39 @@ function sentencesOf(paragraph) {
   return paragraph.split('\n').flatMap(line => {
     const seen = unquoted(line), out = []
     let from = 0
-    for (const gap of seen.matchAll(/(?<=[.!?؟][*_"'”’)\]]*)\s+/g)) { out.push([from, gap.index]); from = gap.index + gap[0].length }
+    // Chinese and Japanese put no space after their marks
+    for (const gap of seen.matchAll(/(?<=[.!?؟？][*_"'”’)\]]*)\s+|(?<=[。！？])(?=[^\s*_"'”’)\]。！？])/g)) { out.push([from, gap.index]); from = gap.index + gap[0].length }
     out.push([from, line.length])
     return out.map(([a, b]) => ({ text: line.slice(a, b), seen: seen.slice(a, b) })).filter(s => s.text.trim())
   })
 }
-const plain = s => s.trim().replace(/^([-*•]|\d+[.)]|#+)\s+/, '').replace(/^[*_]+|[*_]+$/g, '')
+// A sentence taken out of bold text keeps one half of the marks; a path such as src/** is left as it is
+const dropMarks = s => s.replace(BOLD, '$1').replace(/(?<![\w/*`])\*\*(?![\s/*])|(?<=[^\s/*`])\*\*(?![\w/*`])/g, '')
+const plain = s => dropMarks(s).trim().replace(/^([-*•]|\d+[.)]|#+)\s+/, '').replace(/^[*_]+|[*_]+$/g, '')
 const isList = p => p.split('\n').every(l => /^\s*([-*•]|\d+[.)]|[A-Da-d][.)]|\*\*(option )?[A-D1-9]\b)\s|^\s{2,}\S/i.test(l))
 const isAdvice = p => /^[*_\s]*(I(['’]d| would| recommend| suggest)\b|My (recommendation|pick|vote|suggestion|advice|default)\b|Recommend|Option\b|Either\b|If (you|not)\b)/i.test(p)
 
-const marked = s => /[?؟]$/.test(s.seen.replace(CLOSERS, ''))
-const opensAsAsk = s => /^(should i|shall i|want me to|do you want|can i|may i|ok to|which one)\b/i.test(plain(s.seen))
+// "Need a hand with the rest?" asks for nothing
+const isCourtesy = text => /^(need (a hand|any|help)\b|want (more\b|.*\blater\b))/i.test(text)
+const marked = s => /[?؟？]$/.test(s.seen.replace(CLOSERS, '')) && !isCourtesy(plain(s.seen))
+const opensAsAsk = s => [
+  /^(should i|shall i|want (me|it|this|that)\b.*|do you (want|prefer)|would you (like|prefer|rather)|are you (ok|okay|fine|happy) with|can i|may i|ok to|did you mean|which one|which\b.*\bshould|(which|what|how)\b.*\b((do|would) you (want|prefer|like|rather)|should i))\b/i,
+  /^(¿(quieres|prefieres|puedo|debo)|möchtest du|soll ich|veux-tu|voulez-vous|dois-je)\b/i, /^(هل (تريد|تفضل|توافق|أ)|أي.*تفضل)/, /[你您]|(よろしい|どちら).*ですか|ましょうか/,
+].some(ask => ask.test(plain(s.seen)))
+
 // "Why did it fail? The index was stale." explains; a question to the person names them or waits
 const explains = (s, next) => !!next && /^(why|how|what)\b/i.test(plain(s.seen)) && !/\b(you|your|should (i|we)|or)\b/i.test(s.seen)
   && !marked(next) && !isAdvice(next.text)
 const saysDone = text => /^[*_\s]*(I (did|already|went ahead)\b|I(['’]ve| have) (done|already)\b|Done\b|Yes\b|No[.,])/i.test(text) || /^[^.!?]*\banyway\b/i.test(text)
 
 // The question the person is being asked: in the last paragraph, above the advice that ends a message, or a plain ask near the end
+const LAST_PART = 8000
 export function findQuestion(text) {
-  const paragraphs = spoken(text).split(/\n\s*\n/).map(p => p.trim()).filter(Boolean)
+  const paragraphs = spoken(text).slice(-LAST_PART).split(/\n\s*\n/).map(p => p.trim()).filter(Boolean)
   const all = paragraphs.map(sentencesOf)
   const answer = (i, n) => {
     const around = [...all[i].filter((_, k) => k !== n).map(s => s.text.trim()), ...paragraphs.slice(i + 1)].join(' ')
-    return { question: plain(all[i][n].text), context: around || paragraphs[i - 1] || '' }
+    return { question: plain(all[i][n].text), context: dropMarks(around || paragraphs[i - 1] || '') }
   }
   const last = paragraphs.length - 1
   for (let i = last; i >= 0 && i >= last - 2; i--) {
@@ -101,6 +114,11 @@ export function findQuestion(text) {
     if (n < 0) continue
     const after = all[i][n + 1]?.text || paragraphs[i + 1] || ''
     return saysDone(after) ? null : answer(i, n)
+  }
+  for (let i = last; i >= 0 && i >= last - 2; i--) {
+    const n = all[i].findLastIndex(s => handsOver(plain(s.seen)))
+    if (n < 0) continue
+    return saysDone(all[i][n + 1]?.text || paragraphs[i + 1] || '') ? null : answer(i, n)
   }
   return null
 }

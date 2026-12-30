@@ -131,7 +131,7 @@ function OfficeView({ theme, navigation }: Pick<PluginScreenProps, "theme" | "na
     const key = `fix:${url}`;
     const found = data?.prs.find((pr) => pr.url === url);
     if (!found) return reply(key, data ? "gone" : "failed");
-    if (!found.fix) return reply(key, "refused");
+    if (!found.fix || found.isChatClosed) return reply(key, "refused");
     deliver(key, () => sendAskFix({ url }));
   };
 

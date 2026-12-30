@@ -75,8 +75,10 @@ export const isShellBusy = p => !!p.isShellRunning && p.status === 'idle'
 const STOPPED = { error: 'Stopped: the provider failed', limit: 'Stopped: usage limit' }
 // The last turn did not finish, so it is never shown as finished or on a break
 export const sayStopped = p => STOPPED[p.stopped] || ''
-// Stopped, and not also waiting for you, which comes first
-export const isHalted = p => !!p.stopped && p.status !== 'waiting' && p.blocker?.kind !== 'you'
+// The stop itself is listed as a need, which the reading may also show as waiting
+const isAsking = p => (p.status === 'waiting' || p.blocker?.kind === 'you') && !office.data.needs?.some(n => n.person === p.id && n.kind === 'stopped')
+// Stopped, and not also asking you something else, which comes first
+export const isHalted = p => !!p.stopped && !isAsking(p)
 // The state that picks a colour
 export const lookOf = p => p.stopped ? 'stopped' : p.status
 export const labelOf = p => p.isUnreadable ? unreadLabel(p) : p.stopped ? sayStopped(p) : isShellBusy(p) ? 'Command still running' : LABEL[p.status]
@@ -97,6 +99,8 @@ export const names = ids => ids.map(id => office.data.people.find(p => p.id === 
 export const office = { data: null, selected: null, room: null, plan: [], shape: '', now: 0, openId: null, isDemo: false, isList: false, isViewKnown: false, blind: '', wanted: null, isStale: false, isSeen: true }
 // Whoever a card can be about: somebody at a desk, or a lead who went home and has none
 export const findShown = id => { const p = office.data.people.find(p => p.id === id); if (p) return p; const h = office.data.home?.find(h => h.id === id); return h && { ...h, isAway: true } }
+// With one chat in view, whoever is neither at a desk nor gone home belongs to another
+export const isElsewhere = id => office.data.selected !== 'all' && !findShown(id)
 // What the button that leads to a card says, as somebody at home and the list have no desk
 export const showLabel = id => office.isList || findShown(id)?.isAway ? 'Show details' : 'Show at desk'
 export const workers = new Map(), taken = new Map()

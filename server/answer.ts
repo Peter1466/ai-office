@@ -173,7 +173,7 @@ export function dismiss({ needId }: { needId: string }): { status: "sent" | "gon
   const now = Date.now()
   pruneOld(dismissed, now, DISMISSED_KEPT)
   // Its chat may be a background job, which asks the same once the chat has ended
-  for (const id of [needId, ...jobNeedsOf(need.person)]) dismissed.set(id, now)
+  for (const id of [needId, ...(need.kind === 'stopped' ? [] : jobNeedsOf(need.person))]) dismissed.set(id, now)
   saveKept('dismissed', dismissed)
   return { status: 'sent' }
 }

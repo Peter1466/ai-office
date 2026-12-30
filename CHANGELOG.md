@@ -4,6 +4,16 @@ To update: `paseo plugin update ai-office`
 
 **From 0.1.0:** run `paseo plugin update agent-office`. Your copy keeps the id `agent-office`, shows the new name, and keeps your settings. Only if you want the new id too: `paseo plugin remove agent-office`, then `paseo plugin install git:Peter1466/ai-office`.
 
+## 1.0.0
+
+- **Requests without a question mark count:** "Let me know which one you prefer" or "Tell me to go ahead" now needs you, in English and Arabic. Finished answers stay under Ready to look at.
+- **Stopped chats count too:** a chat that ended on a provider error or a usage limit needs you. With **Alerts** on, you are told once about a chat outside Paseo.
+- **Pull requests outlive their chat:** open ones stay for 14 days, merged and closed ones for the rest of the day.
+- **One file in two worktrees:** a quiet warning names both branches.
+- **Every chat, whatever you look at:** finished answers and warnings no longer shrink when you look at one chat.
+- **"?" instead of nothing** in the sidebar when the count can't be read.
+- **Setup:** clearer steps when git, Claude Code or Codex is missing or signed out. Every change is now also loaded on the newest Paseo.
+
 ## 0.9.0
 
 - **Allow once or Deny:** turn on `decide` and a shell command that a Claude Code or Codex chat in Paseo waits on shows whole in the office, with both buttons. It is off unless you turn it on, and never allows anything for good.

@@ -90,10 +90,51 @@ jobs:
           cache-dependency-path: .github/paseo/package-lock.json
       - run: npm ci --ignore-scripts --no-audit --no-fund
         working-directory: .github/paseo
-      - name: The plugin installs from git and runs
+      - name: The plugin installs from git and runs on the oldest supported Paseo
         run: node scripts/load.mjs
         env:
           PASEO_BIN: .github/paseo/node_modules/.bin/paseo
+          IS_OLDEST: true
+
+  # Not in ok's needs: a new Paseo release must not block unrelated pull requests
+  load-newest:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      # The newest version can't be locked ahead of time, so this job gets no secrets and only reads
+      - name: The plugin installs from git and runs on the newest Paseo
+        id: load
+        continue-on-error: true
+        # Below the job's, so one that hangs is a warning too
+        timeout-minutes: 4
+        run: |
+          npm install --prefix "$RUNNER_TEMP/paseo" --ignore-scripts --no-audit --no-fund @getpaseo/cli@latest
+          node scripts/load.mjs | tee "$RUNNER_TEMP/load.log"
+        shell: bash
+        env:
+          PASEO_BIN: ${{ runner.temp }}/paseo/node_modules/.bin/paseo
+      - name: Say how the newest Paseo did
+        env:
+          OUTCOME: ${{ steps.load.outcome }}
+        run: |
+          if [ "$OUTCOME" != success ]; then
+            echo "::warning title=Newest Paseo::The office did not load on the newest Paseo. See the load-newest job."
+          fi
+          {
+            echo "### Newest Paseo: $OUTCOME"
+            echo '```'
+            cat "$RUNNER_TEMP/load.log" || echo "Paseo did not install"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
   rules:
     runs-on: ubuntu-24.04

@@ -11,7 +11,7 @@ export function writeSummary({ now, needs, prs, people, ready }, { isReading, is
     if (isAboutPrs && isUnread) shown.push('- could not read pull requests')
     return [`${title} (${lines.length})`, ...(shown.length ? shown : ['- none']), '']
   }
-  const named = pr => `#${pr.number} ${pr.title}`
+  const named = pr => pr.isChatClosed ? `#${pr.number} ${clip(pr.title, 120)} (chat closed)` : `#${pr.number} ${pr.title}`
   const open = prs.filter(pr => pr.state === 'open' || pr.state === 'draft')
   const mine = needs.filter(n => !n.isOther), said = list => list.map(n => `${n.who} in ${n.session}: ${n.text}`)
   // Offers and old replies are listed apart, and only when there are any

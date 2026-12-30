@@ -1,5 +1,7 @@
 // @ts-nocheck
 // What needs the person, why somebody is not moving, and what looks wrong.
+import path from 'node:path'
+import { locate, readCheckout } from './checkout.ts'
 import { isAnswered, readPermission } from './decide.ts'
 import { RECENT } from './scan.ts'
 import { settings } from './settings.ts'
@@ -21,13 +23,21 @@ const isTurnOver = (p, session) => !p.t.current() && (session.status !== 'busy' 
 export const isHeld = (session, record) => /wait|input|permission/i.test(session.status || '') || !!session.waitingFor
   || (!!record?.requiresAttention && record.attentionReason === 'permission')
 
+// Why somebody's last turn did not finish; while a lead is still at it, the next try may go through
+export const stopOf = p => p.t.current() || (p.lead && p.status !== 'idle') ? '' : p.t.stopped
+const STOPS = { limit: 'Stopped at a usage limit', error: 'Stopped before it was done' }
+// A chat opened again starts with old turns, which only Paseo could say were not seen
+export const isFromBefore = (at, { record, tool, startedAt }) => !record && tool !== 'codex' && at < startedAt
+// Whether somebody on a chat's team is still at it, however quiet their log
+export const hasBusyMate = (session, people) => people.some(m => !m.lead && m.session === session && (/^(working|thinking|waiting)$/.test(m.status) || m.doubt === 'failed'))
+
 // people is one session's: the lead first, then the team
 export function needsOf({ session, record, name, people, now, requests = [], readAt = 0 }) {
   const needs = [], isCodex = session.tool === 'codex'
   // Only a chat Paseo holds can be answered from the panel
   const add = (p, kind, id, at, text, context = '', options = [], answer = 'none', descriptions = [], permission = null) => {
-    // A reply holds nothing up, so it can grow old and be cleared
-    const canDismiss = kind === 'reply'
+    // These hold no step up, so they can grow old and be cleared
+    const canDismiss = kind === 'reply' || kind === 'stopped'
     if (isCodex && !codexAnswers.isOn) answer = 'none'
     needs.push({
       tool: session.tool || 'claude', id: `${p.id}:${id}`, person: p.id, agentId: record?.id || '', who: p.name, session: name, kind,
@@ -77,6 +87,9 @@ export function needsOf({ session, record, name, people, now, requests = [], rea
     const q = lead.t.question(isTurnOver(lead, session))
     if (q) { const { question, context } = findQuestion(q.text); add(lead, 'reply', q.at, q.at, plainWords(question), plainWords(context), [], settings().replies && lead.status === 'idle' ? 'text' : 'none') }
   }
+  // The end of a teammate wakes the lead, who may go on
+  const why = lead && stopOf(lead)
+  if (why && !hasBusyMate(session.sessionId, people) && !isFromBefore(lead.t.stoppedAt, { ...session, record })) add(lead, 'stopped', `stopped:${lead.t.stoppedAt}`, lead.t.stoppedAt, STOPS[why])
   return needs
 }
 
@@ -84,7 +97,7 @@ const listed = names => names.length > 2 ? `${names.length} agents` : names.join
 
 export function blockerOf(p, { session, record, people }, needs, now) {
   if (isOver(p)) return null
-  const need = needs.find(n => n.person === p.id)
+  const need = needs.find(n => n.person === p.id && n.kind !== 'stopped')
   if (need) return { kind: 'you', text: 'Needs you', since: need.at }
   if (p.lead) {
     const workers = people.filter(w => !w.lead && !isOver(w) && (w.status !== 'thinking' || now - w.updatedAt < STILL_THINKING))
@@ -98,27 +111,65 @@ export function blockerOf(p, { session, record, people }, needs, now) {
   return slow ? { kind: 'stuck', text: `Stuck ${Math.floor((now - slow.at) / MINUTE)}m`, since: slow.at } : null
 }
 
+// Its chat may not be in view, so a warning names both
+const nameIn = p => p.chat ? `${p.name} in ${clip(p.chat, 40)}` : p.name
+const nameBranch = root => { const { branch, folder } = readCheckout(root) || {}; return branch ? `on ${clip(branch, 60)}` : `in ${clip(folder || base(root), 60)}` }
+// Who changed each file, by where it really is; with one writer there is nothing to compare
+function groupWrites(writes) {
+  const files = new Map()
+  if (new Set(writes.map(w => w.p)).size < 2) return files
+  for (const { p, at, file: written } of writes) {
+    const place = path.isAbsolute(written) ? locate(path.dirname(written)) : { root: '' }, file = place.folder ? path.join(place.folder, path.basename(written)) : written
+    const { by = new Map() } = files.get(file) || {}
+    by.set(p, Math.max(at, by.get(p) || 0))
+    files.set(file, { ...place, by })
+  }
+  return files
+}
+// Two chats at work on the same file of one repository, each in a worktree of its own; one line for each pair of people
+function listOtherBranches(files) {
+  const paths = new Map(), pairs = new Map()
+  for (const [file, { root, commonDir, by }] of files) {
+    if (!root) continue
+    const key = `${commonDir}\n${path.relative(root, file)}`
+    paths.set(key, [...(paths.get(key) || []), ...[...by].map(([p, at]) => ({ p, at, file, root }))])
+  }
+  for (const same of paths.values()) for (const [i, a] of same.entries()) for (const b of same.slice(i + 1)) {
+    if (a.root === b.root || a.p.session === b.p.session) continue
+    const [one, two] = [a, b].sort((x, y) => x.p.id.localeCompare(y.p.id)), id = `other-branch:${one.p.id}:${two.p.id}`
+    pairs.set(id, [...(pairs.get(id) || []), { one, two, at: Math.max(a.at, b.at) }])
+  }
+  return [...pairs].map(([id, found]) => {
+    const [{ one, two, at }] = found.sort((x, y) => y.at - x.at || x.one.file.localeCompare(y.one.file))
+    const more = found.length > 1 ? ` and ${found.length - 1} more` : ''
+    return { id, kind: 'other-branch', text: `${nameIn(one.p)} ${nameBranch(one.root)} and ${nameIn(two.p)} ${nameBranch(two.root)} both changed ${base(one.file)}${more}`, people: [one.p.id, two.p.id], at }
+  })
+}
+
 // Writes and risky calls come from the background reading of each person's transcript
 export function warningsOf(people, tallyOf, now) {
-  const warnings: any[] = [], writers = new Map()
+  const warnings: any[] = [], writes = []
   for (const p of people) {
     const tally = tallyOf(p)
     // A handover is not a clash: both writers have to be at work, not idle or waiting for the other
-    if (['working', 'thinking', 'waiting'].includes(p.status) && p.blocker?.kind !== 'agent') for (const [file, at] of tally?.writes || []) if (now - at <= RECENT) writers.set(file, [...(writers.get(file) || []), { p, at }])
+    if (['working', 'thinking', 'waiting'].includes(p.status) && p.blocker?.kind !== 'agent') for (const [file, at] of tally?.writes || []) if (now - at <= RECENT) writes.push({ p, at, file })
     const done = (tally?.prod || []).map(x => x.at).filter(at => now - at <= RECENT)
     const open = [...(tally?.risky?.values() || [])].filter(at => now - at <= RECENT && !isOver(p))
     const count = done.length > 1 ? ` (${done.length} times)` : ''
-    if (done.length || open.length) warnings.push({ id: `prod:${p.id}`, kind: 'prod-write', text: `Looks like a write on production by ${p.name}${count}`, people: [p.id], at: Math.max(...done, ...open) })
+    if (done.length || open.length) warnings.push({ id: `prod:${p.id}`, kind: 'prod-write', text: `Looks like a write on production by ${nameIn(p)}${count}`, people: [p.id], at: Math.max(...done, ...open) })
     if (p.blocker?.kind === 'stuck') {
       const slow = pendingOf(p).find(d => d.at === p.blocker.since)
-      warnings.push({ id: `stuck:${p.id}`, kind: 'stuck', text: `${p.name} has been on one step for ${p.blocker.text.slice(6)}: ${slow?.text || ''}`, people: [p.id], at: p.blocker.since })
+      warnings.push({ id: `stuck:${p.id}`, kind: 'stuck', text: `${nameIn(p)} has been on one step for ${p.blocker.text.slice(6)}: ${slow?.text || ''}`, people: [p.id], at: p.blocker.since })
     }
     if (p.lead && p.status === 'idle' && p.proof?.state === 'failed')
-      warnings.push({ id: `failing:${p.id}`, kind: 'failing', text: `${p.name} stopped with a failed check: ${p.proof.command}`, people: [p.id], at: p.proof.checkedAt, checkedAt: p.proof.checkedAt })
+      warnings.push({ id: `failing:${p.id}`, kind: 'failing', text: `${nameIn(p)} stopped with a failed check: ${p.proof.command}`, people: [p.id], at: p.proof.checkedAt, checkedAt: p.proof.checkedAt })
   }
-  for (const [file, all] of writers) {
-    if (all.length < 2) continue
-    warnings.push({ id: `same-file:${file}`, kind: 'same-file', text: `${all.map(w => w.p.name).join(' and ')} both changed ${base(file)}`, people: all.map(w => w.p.id), at: Math.max(...all.map(w => w.at)) })
+  const files = groupWrites(writes)
+  for (const [file, { by }] of files) {
+    if (by.size < 2) continue
+    const all = [...by.keys()]
+    warnings.push({ id: `same-file:${file}`, kind: 'same-file', text: `${all.map(nameIn).join(' and ')} both changed ${base(file)}`, people: all.map(p => p.id), at: Math.max(...by.values()) })
   }
-  return warnings.map(w => ({ ...w, text: clip(mask(w.text), 200) }))
+  warnings.push(...listOtherBranches(files))
+  return warnings.map(w => ({ ...w, text: clip(mask(w.text), 400) }))
 }

@@ -7,18 +7,18 @@ import { createHash } from 'node:crypto'
 import { dismissedAt, hasAskedCheck, hasAskedFix, isDismissed } from './answer.ts'
 import { CLAUDE, areSessionsUnsure, listCrew, liveSessions as claudeSessions, readJson, sessionFile } from './claude.ts'
 import { readCheckout } from './checkout.ts'
-import { liveSessions as codexSessions, readStrays } from './codex.ts'
-import { blockerOf, isHeld, needsOf, warningsOf, OLD_AFTER } from './attention.ts'
+import { areHoldersUnknown, liveSessions as codexSessions, readStrays } from './codex.ts'
+import { blockerOf, hasBusyMate, isFromBefore, isHeld, needsOf, stopOf, warningsOf, OLD_AFTER } from './attention.ts'
 import { canDecide } from './decide.ts'
-import { fixOf, isSettled, isUnreadable, prState, sameFilesOf } from './github.ts'
+import { fixOf, isCurrent, isSettled, isUnreadable, prState, sameFilesOf } from './github.ts'
 import { isOtherProvider, listOthers, makeOther, OTHER, titleOf } from './others.ts'
 import { readRoster } from './roster.ts'
 import { filesOf, lastChangeOf, proofOf } from './proof.ts'
 import { readReview } from './review.ts'
 import { view } from './keep.ts'
 import { placeOf } from './place.ts'
-import { isAwaiting, opened, openedBy, tallies } from './scan.ts'
-import { canSetNotify, isShownName, isStandingTeam, nicknameOf, settings } from './settings.ts'
+import { isAwaiting, opened, openedBy, rememberChats, tallies } from './scan.ts'
+import { canSetNotify, fingerprintShow, isShownName, isStandingTeam, nicknameOf, settings } from './settings.ts'
 import { writeSummary } from './summary.ts'
 import { newVersion } from './update.ts'
 import { follow, isLogGone, Transcript } from './transcript.ts'
@@ -118,9 +118,6 @@ const person = (t, extra) => ({
   startedAt: t.born, updatedAt: t.mtime, t, ...extra,
 })
 
-// Whether somebody on a chat's team is still at it, however quiet their log
-const hasBusyMate = (session, people) => people.some(m => !m.lead && m.session === session && (/^(working|thinking|waiting)$/.test(m.status) || m.doubt === 'failed'))
-
 // A lead with nothing running and nothing to show goes home, like anybody else
 function isResting(p, { want, people, flagged, tally, now }) {
   // A chat in doubt cannot be called idle
@@ -208,15 +205,13 @@ function teamOf(s, file, isWaiting) {
 
 // A finished turn with nothing left running, that raised no need and that nobody has looked at
 function listReady(p, { record, name, people, startedAt, hiddenUntil, now }) {
-  const final = p.t.final, id = `${p.id}:${final?.at}`
+  const final = p.t.outcome, id = `${p.id}:${final?.at}`
   const isDone = p.lead && p.status === 'idle' && !p.t.current() && !p.isShellRunning && !p.blocker && !p.doubt && !hasBusyMate(p.session, people)
   // Until the whole log is read this far, a command started just now is not known
   if (!isDone || !(fileOf(p)?.offset >= p.t.offset) || !final) return []
-  // A resumed or forked chat starts with old answers, which only Paseo could say were not seen
-  const isFromBefore = !record && p.tool === 'claude' && final.at < startedAt
   // Paseo clears its own mark once the chat has been seen
-  if (isFromBefore || final.at <= hiddenUntil || record?.requiresAttention === false || now - final.at > READY_KEPT || isDismissed({ id })) return []
-  return [{ id, person: p.id, tool: p.tool, agentId: p.agentId, who: p.name, session: name, text: clip(mask(plainWords(final.text)), 300), at: final.at, isOld: now - final.at > OLD_AFTER, place: p.place }]
+  if (isFromBefore(final.at, { record, tool: p.tool, startedAt }) || final.at <= hiddenUntil || record?.requiresAttention === false || now - final.at > READY_KEPT || isDismissed({ id })) return []
+  return [{ id, person: p.id, tool: p.tool, agentId: p.agentId, who: p.name, session: name, text: clip(mask(plainWords(final.text)), 300) || 'Finished without a written answer', at: final.at, isOld: now - final.at > OLD_AFTER, place: p.place }]
 }
 
 // Paseo keeps one record per agent; the newest one that resumed a session speaks for it
@@ -241,21 +236,36 @@ function paseoRecords() {
 // Offered only when a click could work: an idle Claude chat in Paseo, not yet asked about this commit
 function offerFix(pr, opener, records) {
   const fix = fixOf(pr)
-  const isAskable = fix && pr.head && opener.tool !== 'codex' && opener.status === 'idle' && records.has(opener.sessionId) && !hasAskedFix(pr, fix)
+  const isAskable = opener && fix && pr.head && opener.tool !== 'codex' && opener.status === 'idle' && records.has(opener.sessionId) && !hasAskedFix(pr, fix)
   return isAskable ? { fix, fixPerson: opener.sessionId } : { fix: null, fixPerson: '' }
 }
 
+const MOST_FROM_CLOSED = 30
+// Those of shown chats that are closed, newest first. One whose chat was hidden, or may be by now, is left out
+function listFromClosed(live, now) {
+  const found = new Map(), withheld = new Set(), show = fingerprintShow()
+  for (const { urls, chat } of opened.values()) {
+    if (chat) for (const [url, at] of urls) if (chat.isShown && chat.show === show) found.set(url, at); else withheld.add(url)
+  }
+  // An open chat lists its own, or is hidden
+  for (const s of live) for (const url of opened.get(s.sessionId)?.urls.keys() || []) withheld.add(url)
+  return [...found].filter(([url]) => !withheld.has(url) && isCurrent(url, now)).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, MOST_FROM_CLOSED)
+}
+
 // Newest first
-function pullRequests(sessions, records) {
-  const urls = new Map()
+function pullRequests(sessions, records, live, isEverybody) {
+  const urls = new Map(), now = Date.now()
   for (const s of sessions) {
     try { const file = logOf(s); if (file) for (const [url, at] of openedBy(s.sessionId, file, crewFiles(s)).urls) urls.set(url, { at, opener: s }) } catch { /* never break the office */ }
   }
+  // While a session file is half written, or lsof has not answered, an open chat would read as closed
+  if (isEverybody && !areSessionsUnsure() && !areHoldersUnknown()) for (const [url, at] of listFromClosed(live, now)) urls.set(url, { at, opener: null })
+  const states = new Map([...urls.keys()].map(url => [url, prState(url)]))
   const listed = [...urls].sort((a, b) => b[1].at - a[1].at).map(([url]) => url)
-  const prs = listed.map(prState).filter(Boolean)
+  const prs = listed.map(url => states.get(url)).filter(Boolean)
   return {
-    prs: prs.map(({ paths, head, isConflicting, isMergeUnknown, ...pr }) => ({ ...pr, sameFiles: sameFilesOf({ ...pr, paths }, prs), ...offerFix({ ...pr, head, isConflicting }, urls.get(pr.url).opener, records) })),
-    isReading: !listed.every(isSettled), isUnread: listed.some(isUnreadable),
+    prs: prs.map(({ paths, head, isConflicting, isMergeUnknown, ...pr }) => ({ ...pr, sameFiles: sameFilesOf({ ...pr, paths }, prs), isChatClosed: !urls.get(pr.url).opener, ...offerFix({ ...pr, head, isConflicting }, urls.get(pr.url).opener, records) })),
+    isReading: !listed.every(isSettled), isUnread: listed.some(url => urls.get(url).opener && isUnreadable(url)),
   }
 }
 
@@ -334,11 +344,17 @@ function readOffice(asked, isCounting = false) {
   const want = asked || (sessions.some(s => s.sessionId === kept) || agents.some(o => o.isListed && OTHER + o.agent.id === kept) ? kept : 'all')
   const others = agents.map(o => ({ ...o, isHere: o.isListed && (want === 'all' || want === OTHER + o.agent.id) }))
   const chosen = want === 'all' ? sessions : sessions.filter(s => s.sessionId === want)
-  const people = [], needs = [], asking = new Set(), rooms = [], hidden = new Map()
+  // "everyone" is all shown chats, whose signals are listed whatever is in view; "people" is who is in view
+  const people = [], everyone = [], needs = [], asking = new Set(), rooms = [], hidden = new Map()
   // A chat's answers up to this time are not listed as ready
   const hideAnswers = (id, until) => hidden.set(id, Math.max(until, hidden.get(id) || 0))
   // Remembered before the dismissed ones go, so a job does not bring a dismissed question back
-  const unanswered = found => { found.forEach(n => asking.add(n.person)); return found.filter(n => !isDismissed(n)) }
+  const unanswered = found => {
+    for (const n of found) if (n.kind !== 'stopped') asking.add(n.person)
+    const open = found.filter(n => !isDismissed(n))
+    // A question open from before says more than the stop after it
+    return open.filter(n => n.kind !== 'stopped' || !open.some(o => o !== n && o.person === n.person))
+  }
   let isScanning = false
   const seats = chosen.length + others.filter(o => o.isHere).length
   const numberOf = i => seats > 1 ? ` ${i + 1}` : ''
@@ -349,11 +365,12 @@ function readOffice(asked, isCounting = false) {
     const found = unanswered(needsOf({ session: s, record, name: nick(s.name), people: [lead], now })).map(n => ({ ...n, place }))
     return { lead: { ...lead, blocker: found.length ? { kind: 'you', text: 'Needs you', since: found[0].at } : null }, found }
   }
-  for (const s of chosen) {
-    const number = numberOf(chosen.indexOf(s))
+  for (const s of sessions) {
+    const isInView = chosen.includes(s), number = isInView ? numberOf(chosen.indexOf(s)) : ''
     const addUnread = doubt => {
       const { lead, found } = readUnread(s, number, doubt)
-      people.push(lead); needs.push(...found.map(n => ({ ...n, isOther: false })))
+      everyone.push(lead); if (isInView) people.push(lead)
+      needs.push(...found.map(n => ({ ...n, isOther: false })))
     }
     try {
       if (s.error) throw s.error
@@ -376,13 +393,13 @@ function readOffice(asked, isCounting = false) {
         const tally = !isCounting && fileOf(p)
         p.agentId = record?.id || ''
         p.tool = s.tool || 'claude'
+        p.chat = room.name
         // Codex never logs that it waits for an approval, so outside Paseo an unanswered request for one is only a hint
         // In Paseo the daemon knows; where it has not said, the same hint stands
         p.isMaybeWaiting = p.tool === 'codex' && (!record || !requests) && !asked.some(n => n.person === p.id) && isEscalated(p)
         p.isUnreadable = p.t.isUnreadable || /^(missing|failed)$/.test(p.doubt || '')
         p.doubt ||= p.isUnreadable ? 'format' : ''
-        // While a lead is still at it, the next try may go through
-        p.stopped = p.t.current() || (p.lead && p.status !== 'idle') ? '' : p.t.stopped
+        p.stopped = stopOf(p)
         p.place = place
         p.checkout = isCounting ? null : checkoutOf(p, s)
         p.blocker = blockerOf(p, room, fresh, now)
@@ -401,24 +418,27 @@ function readOffice(asked, isCounting = false) {
       const cost = record?.sessionMetrics?.find(m => m.label === 'Cost')?.value
       if (cost) mine[0].cost = String(cost)
       // Its files are read in the background, for the pull requests it opened
-      isScanning ||= !isCounting && !openedBy(s.sessionId, file, crewFiles(s)).isRead
-      people.push(...mine); needs.push(...asked.map(n => ({ ...n, isOther: false })))
+      const isRead = isCounting || openedBy(s.sessionId, file, crewFiles(s)).isRead
+      isScanning ||= isInView && !isRead
+      everyone.push(...mine); if (isInView) people.push(...mine)
+      needs.push(...asked.map(n => ({ ...n, isOther: false })))
       rooms.push({ lead: mine[0], record, name: room.name, people: mine, startedAt: s.startedAt })
       if (asked.some(n => n.person === s.sessionId)) hideAnswers(s.sessionId, Infinity)
     // One unreadable session must not empty the office
     } catch (error) { warnOnce(s.sessionId, 'a chat could not be read', error); addUnread('failed') }
   }
-  // Every other live chat can still be waiting on the person: its lead only, from the tail of its log
+  // A chat that is not shown can still be waiting on the person: its lead only, from the tail of its log
   for (const s of live) {
-    if (chosen.includes(s)) continue
-    const addHeld = doubt => needs.push(...readUnread(s, '', doubt).found.map(n => ({ ...n, isOther: !isShown(s) })))
+    if (sessions.includes(s)) continue
+    const addHeld = doubt => needs.push(...readUnread(s, '', doubt).found.map(n => ({ ...n, isOther: true })))
     try {
       if (s.error) throw s.error
       const file = logOf(s)
       if (!file) { addHeld('missing'); continue }
       const record = records.get(s.sessionId), people = [leadOf(s, file, '')]
       const found = unanswered(needsOf({ session: s, record, name: nick(s.name), people, now, requests: readRequests(s, record, people, roster.fresh), readAt: roster.fresh?.at }))
-      needs.push(...found.map(n => ({ ...n, place: record ? null : placeOf(s), isOther: !isShown(s), ...(!isShown(s) && { answer: 'none', permission: null }) })))
+      // Whether its team is still at it is not read, so a stop of its lead says nothing
+      needs.push(...found.filter(n => n.kind !== 'stopped').map(n => ({ ...n, place: record ? null : placeOf(s), isOther: true, answer: 'none', permission: null })))
     } catch (error) { warnOnce(s.sessionId, 'a chat could not be read', error); addHeld('failed') }
   }
   // Agents known only through Paseo: a desk when shown, and what they wait on either way
@@ -437,9 +457,11 @@ function readOffice(asked, isCounting = false) {
   needs.push(...jobNeeds(live, asking, now, hideAnswers))
   // Last, when every need of this reading is known
   const ready = rooms.flatMap(({ lead, ...room }) => listReady(lead, { ...room, hiddenUntil: hidden.get(lead.id) || 0, now })).sort((a, b) => b.at - a.at)
+  // Hidden ones too, and on every count: the last name a chat had says whether its pull requests are shown
+  rememberChats(live.map(s => ({ id: s.sessionId, isShown: isShown(s) })), now)
   // A count is asked all day long, so it never reaches GitHub
-  const { prs, isReading, isUnread } = isCounting ? { prs: [], isReading: false, isUnread: false } : pullRequests(chosen, records)
-  const warnings = warningsOf(people, fileOf, now)
+  const { prs, isReading, isUnread } = isCounting ? { prs: [], isReading: false, isUnread: false } : pullRequests(chosen, records, live, want === 'all')
+  const warnings = isCounting ? [] : warningsOf(everyone, fileOf, now)
   const flagged = new Set([...needs.filter(n => !n.isOld), ...warnings].flatMap(x => x.people || x.person))
   const gone = new Set(people.filter(p => isResting(p, { want, people, flagged, tally: fileOf(p), now })))
   const homeOf = (p, at) => ({ id: p.id, name: p.name, task: p.task, agentId: p.agentId, at, last: p.lastAction?.text || '', place: p.place, review: p.review || null, checkout: p.checkout })
@@ -454,7 +476,7 @@ function readOffice(asked, isCounting = false) {
     // The chat being looked at comes first. Longest stuck first among those holding a chat, newest first among the rest
     needs: needs.sort((a, b) => !!a.isOther - !!b.isOther || !!a.isOld - !!b.isOld || isOwn(b) - isOwn(a) || rankOf(a) - rankOf(b) || (rankOf(a) ? b.at - a.at : a.at - b.at)), warnings: warnings.sort((a, b) => b.at - a.at),
     // Somebody waiting on the person is shown as that and nothing else, with the question as the step
-    people: [...people.filter(p => !gone.has(p)), ...seated].map(({ t, isShellOver, ...p }) => {
+    people: [...people.filter(p => !gone.has(p)), ...seated].map(({ t, isShellOver, chat, ...p }) => {
       const need = p.blocker?.kind === 'you' && needs.find(n => n.person === p.id)
       if (!need) return p
       // Codex logs the wrapper of a step, which says nothing while the person is asked
@@ -501,5 +523,7 @@ export const countNeeds = () => ({ needs: readOffice('all', true).state.needs.fi
 
 export const officeSummary = session => {
   const { state, isReading, isUnread } = readOffice(session || 'all')
-  return { text: writeSummary(state, { isReading, isUnread }) }
+  // The day of one chat holds its own answers only
+  const ready = state.selected === 'all' ? state.ready : state.ready.filter(r => r.person === state.selected)
+  return { text: writeSummary({ ...state, ready }, { isReading, isUnread }) }
 }

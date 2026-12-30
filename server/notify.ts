@@ -7,7 +7,7 @@ import { settings, writeNotify } from './settings.ts'
 const EVERY = 30_000
 // Something gone this long is forgotten, and would be news if it came back
 const FORGOTTEN = 60 * 60_000
-const NEEDS = { question: 'has a question', plan: 'is waiting for plan approval', permission: 'needs a permission', reply: 'is waiting for your reply', background: 'has a background job waiting for you' }
+const NEEDS = { question: 'has a question', plan: 'is waiting for plan approval', permission: 'needs a permission', reply: 'is waiting for your reply', background: 'has a background job waiting for you', stopped: 'stopped before it was done' }
 const WARNINGS = { stuck: 'An agent has been on one step for a long time', failing: 'An agent stopped with a failed check' }
 let timer = null, isPrimed = false, isBusy = false
 

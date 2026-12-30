@@ -23,6 +23,7 @@ process.on('exit', () => {
   // Chrome's children can still be writing; a leftover temp folder is not a failed check
   try { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5 }) } catch {}
 })
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => process.exit(1))
 const errors = []
 const report = text => errors.push(text)
 let step = 'starting Chrome'

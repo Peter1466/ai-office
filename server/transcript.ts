@@ -22,6 +22,8 @@ const BOOKKEEPING = new Set(['agent-name', 'agent-setting', 'ai-title', 'api-req
 const UNREAD_ROWS = 20
 // Claude writes this row only once its retries are over; a rate limit that is "API Error" is the provider's own trouble
 const readFailure = ({ error, message }) => error === 'billing_error' || (error === 'rate_limit' && !/^API Error/.test(resultText(message.content))) ? 'limit' : 'error'
+// The answer ends before its end, and nothing goes on by itself
+const CUT_OFF = new Set(['max_tokens', 'model_context_window_exceeded', 'refusal'])
 const isTalk = row => ((row.type === 'user' || row.type === 'assistant') && row.message?.content != null) || row.type === 'call-started'
 // A shell command that ran and failed says its exit code; a refusal or a permission notice does not
 
@@ -59,8 +61,10 @@ export class Transcript {
     this.said = null; this.ask = null; this.isEnded = false; this.lastAt = 0
     // The last finished answer, which only the person's next message ends
     this.final = null
-    // Why the last turn did not finish: "error" or "limit"
-    this.stopped = ''
+    // Why the last turn did not finish: "error" or "limit", and since when
+    this.stopped = ''; this.stoppedAt = 0
+    // The last thing done since the person wrote, which is what a turn without a written answer leaves
+    this.workedAt = 0
     // Codex logs no busy flag, so its turns are followed here
     this.isBusy = false; this.isDone = false; this.rowAt = 0
     this.strangeRows = 0
@@ -119,7 +123,7 @@ export class Transcript {
   // A turn the process was killed in is never ended in the log, and the chat opened again is not in it
   dropTurnBefore(at) {
     if (this.rowAt >= at || !(this.isBusy || this.pending.size)) return this
-    this.isBusy = false; this.pending.clear(); this.said = null
+    this.isBusy = false; this.pending.clear(); this.said = null; this.workedAt = 0
     return this
   }
   note(entry) { this.log.push(entry); if (this.log.length > LOG_SIZE) this.log.shift() }
@@ -132,12 +136,15 @@ export class Transcript {
   }
   // A new prompt ends the turn before it: what was asked there stays open until the person writes
   startTurn(isFromUser) {
-    if (isFromUser) this.ask = this.final = null
+    // A command such as /usage, or a notification, goes on with nothing, so a stop stays
+    if (isFromUser) { this.ask = this.final = null; this.workedAt = 0; this.stopped = '' }
     else if (this.said && findQuestion(this.said.text)) this.ask = this.said
-    this.said = null; this.isEnded = false; this.stopped = ''
+    this.said = null; this.isEnded = false
   }
-  // An answer from before is not what this turn came to
-  stop(why) { this.stopped = why; this.said = this.final = null; this.isEnded = false }
+  // The same stop again, with nothing done in between, is still that stop. An answer from before is not what this turn came to
+  stop(why, at) { if (this.stopped !== why) this.stoppedAt = at; this.stopped = why; this.said = this.final = null; this.isEnded = false }
+  // What a turn that is over came to, in words or without any
+  get outcome() { return this.final || (this.workedAt && !this.stopped ? this.said || { text: '', at: this.workedAt } : null) }
   question(isTurnOver) { return isTurnOver && this.said && findQuestion(this.said.text) ? this.said : this.ask }
   take(row) {
     const at = Date.parse(row.timestamp) || Date.now()
@@ -155,17 +162,20 @@ export class Transcript {
     const content = row.message?.content
     if (row.type === 'assistant' && Array.isArray(content)) {
       this.lastAt = at
-      if (content.length) this.stopped = ''
-      if (row.message.model && !row.message.model.startsWith('<')) this.model = row.message.model
+      // Claude writes some answers itself, such as after a stop, and those are nobody's work
+      const isOwn = !row.message.model?.startsWith('<')
+      if (content.length && isOwn) { this.workedAt = at; this.stopped = '' }
+      if (row.message.model && isOwn) this.model = row.message.model
       for (const b of content) {
         if (b.type === 'tool_use') this.startTool(b.id, b.name, b.input, at)
         else if (b.type === 'text' && b.text.trim()) {
           this.note({ kind: 'say', text: clip(mask(plainWords(b.text)), 400), at })
+          if (!isOwn) continue
           this.said = { text: b.text, at }; this.isEnded = row.message.stop_reason === 'end_turn'
           if (this.isEnded) this.final = this.said
         }
       }
-      if (row.isApiErrorMessage) this.stop(readFailure(row))
+      if (row.isApiErrorMessage || CUT_OFF.has(row.message.stop_reason)) this.stop(readFailure(row), at)
     } else if (row.type === 'user') {
       this.lastAt = at
       const results = Array.isArray(content) ? content.filter(b => b.type === 'tool_result') : []
@@ -183,7 +193,9 @@ export class Transcript {
       if (isFromUser || typeof content === 'string') this.pending.clear()
     } else if (row.type === 'system' && row.subtype === 'turn_duration') {
       this.isBusy = false; this.isDone = true; this.pending.clear()
-      if (row.stopped) this.stop(row.stopped)
+      if (row.stopped) this.stop(row.stopped, at)
+      // The person ended it, so it came to nothing they do not know
+      if (row.isCancelled) { this.said = null; this.workedAt = 0 }
     }
   }
   current() { return [...this.pending.values()].at(-1) }

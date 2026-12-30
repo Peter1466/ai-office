@@ -29,7 +29,8 @@ const permission = z.object({
 const need = z.object({
   tool, provider: z.string().default(""),
   id: z.string(), person: z.string(), agentId: z.string(), who: z.string(), session: z.string(),
-  kind: z.enum(["question", "plan", "permission", "reply", "background"]),
+  // "stopped": the last turn ended on an error of the provider or a usage limit, and the chat goes on only when told to
+  kind: z.enum(["question", "plan", "permission", "reply", "background", "stopped"]),
   text: z.string(), context: z.string(), options: z.array(z.string()), at: z.number(),
   descriptions: z.array(z.string()).default([]),
   // What the panel may send: one of the options, a short text, allow or deny, or nothing, which leaves only opening the chat
@@ -61,8 +62,9 @@ const ready = z.object({
   text: z.string(), at: z.number(), isOld: z.boolean().default(false), place: place.nullable().default(null),
 });
 
+// "other-branch": the same file of one repository changed in two worktrees; listed, never counted
 const warning = z.object({
-  id: z.string(), kind: z.enum(["same-file", "prod-write", "stuck", "failing"]),
+  id: z.string(), kind: z.enum(["same-file", "other-branch", "prod-write", "stuck", "failing"]),
   text: z.string(), people: z.array(z.string()), url: z.string().optional(), at: z.number(),
 });
 
@@ -78,6 +80,7 @@ export const officeRpc = defineRpc({
     update: z.object({ current: z.string(), latest: z.string() }).nullable().default(null),
     // The view chosen last: the plain list, or the office
     isList: z.boolean().default(false),
+    // Both cover every chat shown, also those outside the view
     ready: z.array(ready).default([]),
     needs: z.array(need).default([]), warnings: z.array(warning).default([]),
     prs: z.array(z.object({
@@ -95,6 +98,8 @@ export const officeRpc = defineRpc({
       sameFiles: z.array(z.object({ number: z.number(), files: z.array(z.string()), total: z.number() })).default([]),
       // When GitHub last answered about this one, and whether the last try failed
       readAt: z.number().default(0), isStale: z.boolean().default(false),
+      // The chat that opened it is no longer open
+      isChatClosed: z.boolean().default(false),
     })),
     isHidden: z.boolean().default(false),
     // Alerts outside the office; canChange is false when the settings file cannot be written safely
