@@ -61,6 +61,9 @@ const steps = z.object({ done: z.number(), total: z.number(), text: z.string(), 
 // The last finished answer of a lead, when it is long enough to be worth opening in the reader
 const longAnswer = z.object({ id: z.string(), at: z.number() }).nullable().default(null);
 
+// Where a chat was left: what the person asked last, oldest first, and what it answered since, for nobody to ask it again
+const recall = z.object({ asked: z.array(z.object({ text: z.string(), at: z.number() })), answered: z.object({ text: z.string(), at: z.number() }).nullable() }).nullable().default(null);
+
 // A finished turn nobody has looked at yet; quieter than a need and never counted with them. id is what office.dismiss takes
 const ready = z.object({
   tool, provider: z.string().default(""),
@@ -81,7 +84,7 @@ export const officeRpc = defineRpc({
   output: z.object({
     now: z.number(), selected: z.string(), left: z.number(),
     // Leads who went home: no desk, still listed with their chat
-    home: z.array(z.object({ id: z.string(), name: z.string(), task: z.string(), agentId: z.string(), at: z.number(), last: z.string(), place: place.nullable().default(null), review: review.nullable().default(null), checkout: checkout.nullable().default(null), answer: longAnswer })).default([]),
+    home: z.array(z.object({ id: z.string(), name: z.string(), task: z.string(), agentId: z.string(), at: z.number(), last: z.string(), place: place.nullable().default(null), review: review.nullable().default(null), checkout: checkout.nullable().default(null), answer: longAnswer, recall, files: z.array(file).default([]) })).default([]),
     // Set when a newer version is published
     update: z.object({ current: z.string(), latest: z.string() }).nullable().default(null),
     // The view chosen last: the plain list, or the office
@@ -124,7 +127,7 @@ export const officeRpc = defineRpc({
       now: action.nullable(), lastAction: action.nullable(), log: z.array(action),
       model: z.string(), tools: z.number(), startedAt: z.number(),
       agentId: z.string().default(""), blocker: blocker.nullable().default(null),
-      answer: longAnswer,
+      answer: longAnswer, recall,
       tokens: z.object({ input: z.number(), cached: z.number(), output: z.number() }).optional(),
       cost: z.string().optional(), busyMs: z.number().optional(),
       proof: proof.nullable().default(null), canAskCheck: z.boolean().default(false), canAskCodex: z.boolean().default(false), changedAt: z.number().default(0), context: context.nullable().default(null),

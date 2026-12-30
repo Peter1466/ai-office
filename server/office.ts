@@ -209,6 +209,12 @@ function findAnswer(p) {
   const long = p.lead && !p.isUnreadable && p.t.findLong()
   return long ? { id: `${p.id}:${long.at}`, at: long.at, text: long.text } : null
 }
+// From the log alone, so it costs the chat nothing. An answer counts only once its turn is over
+function recallOf(p) {
+  if (!p.lead || p.isUnreadable) return null
+  const asked = p.t.findAsks(), final = p.status === 'idle' ? p.t.final : null
+  return asked.length ? { asked, answered: final?.text && final.at >= asked.at(-1).at ? { text: clip(plainWords(final.text), 300), at: final.at } : null } : null
+}
 const offerAnswer = p => { const found = findAnswer(p); return found && { id: found.id, at: found.at } }
 
 // A finished turn with nothing left running, that raised no need and that nobody has looked at
@@ -411,6 +417,7 @@ function readOffice(asked, isCounting = false, agentId = '') {
         p.doubt ||= p.isUnreadable ? 'format' : ''
         p.stopped = stopOf(p)
         p.answer = offerAnswer(p)
+        p.recall = isCounting ? null : recallOf(p)
         p.place = place
         p.checkout = isCounting ? null : checkoutOf(p, s)
         p.blocker = blockerOf(p, room, fresh, now)
@@ -480,7 +487,7 @@ function readOffice(asked, isCounting = false, agentId = '') {
   const warnings = isCounting ? [] : warningsOf(everyone, fileOf, now)
   const flagged = new Set([...needs.filter(n => !n.isOld), ...warnings].flatMap(x => x.people || x.person))
   const gone = new Set(people.filter(p => isResting(p, { want, people, flagged, tally: fileOf(p), now })))
-  const homeOf = (p, at) => ({ id: p.id, name: p.name, task: p.task, agentId: p.agentId, at, last: p.lastAction?.text || '', place: p.place, review: p.review || null, checkout: p.checkout, answer: p.answer || null })
+  const homeOf = (p, at) => ({ id: p.id, name: p.name, task: p.task, agentId: p.agentId, at, last: p.lastAction?.text || '', place: p.place, review: p.review || null, checkout: p.checkout, answer: p.answer || null, recall: p.recall || null, files: p.files || [] })
   const home = [...[...gone].map(p => homeOf(p, p.t.mtime)), ...wentHome.map(o => homeOf(o.person, o.at))]
   const listed = others.filter(o => o.isListed)
   const isOwn = n => n.person === want || n.person.startsWith(want + ':')

@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import { createReader, isCodexLog } from './codex.ts'
 import { describeTool, peekAt } from './describe.ts'
 import { Steps } from './steps.ts'
-import { clip, findQuestion, isUserQueued, isUserRow, mask, resultText, screenLines, plainWords } from './text.ts'
+import { clip, findQuestion, isCommandRow, isUserQueued, isUserRow, mask, readAsk, resultText, screenLines, plainWords } from './text.ts'
 
 const FIRST_READ = 1024 * 1024
 // How many such parts are searched back for what a long log says earlier
@@ -52,6 +52,12 @@ function findBack(fd, end, pick) {
 const WORTH_READING = 600
 const findLong = row => row.type === 'assistant' && Array.isArray(row.message?.content) && !row.message.model?.startsWith('<') ? row.message.content.findLast(b => b.type === 'text' && b.text.trim().length >= WORTH_READING) : null
 
+// "yes" or "go on" says little, so the last longer request is kept beside it
+const SHORT_ASK = 25
+const isEnough = asks => asks.at(-1)?.text.length >= SHORT_ASK
+const keepAsks = asks => isEnough(asks) ? asks.slice(-1) : [asks.findLast(a => a.text.length >= SHORT_ASK), asks.at(-1)].filter(Boolean)
+const askOf = row => row.type === 'user' && (isUserRow(row) || isCommandRow(row)) ? readAsk(row.message.content) : row.type === 'attachment' && row.attachment?.type === 'queued_command' && isUserQueued(row.attachment) ? readAsk(row.attachment.prompt) : ''
+
 export class Transcript {
   constructor(file) {
     this.file = file; this.reset()
@@ -69,6 +75,8 @@ export class Transcript {
     this.final = null
     // The last one worth opening in the reader, also from the middle of the work; it stays until a newer long one
     this.long = null; this.searchFrom = 0
+    // The last request of the person, and the longer one before it when it is only a word or two
+    this.asks = []; this.askFrom = 0
     this.steps = new Steps()
     // Why the last turn did not finish: "error" or "limit", and since when
     this.stopped = ''; this.stoppedAt = 0
@@ -103,7 +111,7 @@ export class Transcript {
       got = fs.readSync(fd, buf, 0, buf.length, this.offset)
       if (skipPartial && this.translate) context = findBack(fd, this.offset + buf.indexOf(10) + 1, line => line.includes('"type":"turn_context"') && line)
     } finally { fs.closeSync(fd) }
-    if (skipPartial) this.searchFrom = this.offset + buf.indexOf(10) + 1
+    if (skipPartial) this.searchFrom = this.askFrom = this.offset + buf.indexOf(10) + 1
     this.offset += got
     let data = Buffer.concat([this.rest, buf.subarray(0, got)])
     if (skipPartial) data = data.subarray(data.indexOf(10) + 1)
@@ -128,6 +136,22 @@ export class Transcript {
     }
     try { const fd = fs.openSync(this.file, 'r'); try { this.long = findBack(fd, end, pick) || null } finally { fs.closeSync(fd) } } catch { /* gone since the reading */ }
     return this.long
+  }
+  // The same for the last request; on the way back the first long enough one ends the search
+  findAsks() {
+    const end = this.askFrom; this.askFrom = 0
+    if (isEnough(this.asks) || this.asks.length > 1 || !end) return this.asks
+    const translate = this.translate && createReader(), found = []
+    const pick = line => {
+      if (!line.includes(translate ? 'UserMessage' : '"type":"user"') && !line.includes('"queued_command"')) return false
+      try {
+        const row = JSON.parse(line), at = Date.parse(row.timestamp) || this.mtime
+        for (const one of translate ? translate(row) : [row]) { const text = !one.isSidechain && askOf(one); if (text) found.unshift({ text, at }) }
+      } catch { /* not JSON, or not as expected */ }
+      return found.some(a => a.text.length >= SHORT_ASK)
+    }
+    try { const fd = fs.openSync(this.file, 'r'); try { findBack(fd, end, pick) } finally { fs.closeSync(fd) } } catch { /* gone since the reading */ }
+    return this.asks = keepAsks([...found, ...this.asks])
   }
   // A row in a shape this does not know is skipped, never fatal
   readLine(line, isSidechainFile) {
@@ -174,7 +198,8 @@ export class Transcript {
   get outcome() { return this.final || (this.workedAt && !this.stopped ? this.said || { text: '', at: this.workedAt } : null) }
   question(isTurnOver) { return isTurnOver && this.said && findQuestion(this.said.text) ? this.said : this.ask }
   take(row) {
-    const at = Date.parse(row.timestamp) || Date.now()
+    const at = Date.parse(row.timestamp) || Date.now(), asked = askOf(row)
+    if (asked) this.asks = keepAsks([...this.asks, { text: asked, at }])
     if (row.cwd && typeof row.cwd === 'string') this.cwd = row.cwd
     // Shown as what is happening, but not a step of its own: the commands inside are counted
     if (row.type === 'step-started') {

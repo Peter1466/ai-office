@@ -4,6 +4,11 @@ To update: `paseo plugin update ai-office`
 
 **From 0.1.0:** run `paseo plugin update agent-office`. Your copy keeps the id `agent-office`, shows the new name, and keeps your settings. Only if you want the new id too: `paseo plugin remove agent-office`, then `paseo plugin install git:Peter1466/ai-office`.
 
+## 1.7.0
+
+- **Where you left off:** open somebody's card after a break and see what you asked last and what came of it. It takes the place of the empty screen of somebody at rest, comes from the chat's log and uses no tokens. Claude Code and Codex.
+- **Find a chat by its work:** the filter in the list view also looks in the files somebody changed and in your last request.
+
 ## 1.6.0
 
 - **Settings in the office:** the gear now has a switch for every feature, with the setup check below it. No file to edit.

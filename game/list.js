@@ -35,9 +35,9 @@ function readRow(p, d) {
     : p.status === 'working' || p.status === 'thinking' || isShellBusy(p) ? [3, isShellBusy(p) ? 'shell' : p.status, labelOf(p), p.now?.at ?? idle]
     : [4, p.status, labelOf(p), idle]
   // Busy rows sort by when they started, so a new step does not reshuffle them
-  return { id: p.id, name: p.name, role: [toolName(p), p.role].filter(Boolean).join(' · '), task: p.task, agentId: p.agentId, checkout: p.checkout, doubt: doubtLine(p), rank, status, state, since, order: rank === 3 ? p.startedAt : since, text, who: p, step: sayStep(p), left: sayLeft(p) }
+  return { id: p.id, name: p.name, role: [toolName(p), p.role].filter(Boolean).join(' · '), task: p.task, agentId: p.agentId, checkout: p.checkout, doubt: doubtLine(p), rank, status, state, since, order: rank === 3 ? p.startedAt : since, text, who: p, step: sayStep(p), left: sayLeft(p), files: p.files, recall: p.recall }
 }
-const readHome = h => ({ id: h.id, name: h.name, role: '', task: h.task, agentId: h.agentId, checkout: h.checkout, rank: 5, status: 'done', state: 'Went home', since: h.at, order: h.at, text: h.last, isAway: true })
+const readHome = h => ({ id: h.id, name: h.name, role: '', task: h.task, agentId: h.agentId, checkout: h.checkout, rank: 5, status: 'done', state: 'Went home', since: h.at, order: h.at, text: h.last, isAway: true, recall: h.recall, files: h.files })
 const byUrgency = (a, b) => a.rank - b.rank || a.order - b.order || String(a.id).localeCompare(String(b.id))
 const firstOf = rows => [...rows].sort(byUrgency)[0]
 
@@ -103,7 +103,7 @@ function drawGroup(g, rows, now) {
   return box
 }
 
-const matches = (r, words) => [r.name, r.task, r.project, r.state, r.checkout?.branch, r.checkout?.isLinked && r.checkout.folder].filter(Boolean).join(' ').toLowerCase().includes(words)
+const matches = (r, words) => [r.name, r.task, r.project, r.state, r.checkout?.branch, r.checkout?.isLinked && r.checkout.folder, ...(r.files || []).map(f => words.includes('/') ? f.path : f.path.split(/[\\/]/).pop()), ...(r.recall?.asked || []).map(a => a.text)].filter(Boolean).join(' ').toLowerCase().includes(words)
 let filtered = ''
 // Hides what the filter leaves out; rows you are on stay shown or hidden until the words change
 function applyFilter(isFrozen) {

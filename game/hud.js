@@ -1,7 +1,7 @@
 // The text around the 3D view: name tags, the side card, the team list and the header.
 import * as THREE from 'three'
 import { fit, screenHeight } from './screen.js'
-import { $, set, office, workers, LABEL, ago, canChat, openChat, watched, send, sendOnce, sent, statusOf, isTaken, sayAsk, placeLine, isShellBusy, labelOf, toolName, doubtLine, unreadLabel, maybeLine, orderChildren, findShown, hasModifier, sayCheckout, sayStopped, isHalted, lookOf } from './state.js'
+import { $, set, office, workers, LABEL, ago, canChat, openChat, watched, send, sendOnce, sent, statusOf, isTaken, sayAsk, placeLine, isShellBusy, labelOf, toolName, doubtLine, unreadLabel, maybeLine, orderChildren, findShown, hasModifier, stripControls, sayCheckout, sayStopped, isHalted, lookOf } from './state.js'
 import { camera, renderer, frameAll, focusOn } from './view.js'
 import { openReader, closeReader } from './reader.js'
 import { flipChoice, sayChoice } from './choices.js'
@@ -32,8 +32,9 @@ function doing(p) {
   if (p.status === 'waiting') return p.now?.text || 'Waiting for your answer'
   if (p.status === 'thinking') return p.lastAction ? 'Just did: ' + p.lastAction.text : 'Reading the brief'
   if (p.status === 'done') return 'Report handed in'
-  return p.lastAction?.kind === 'error' ? p.lastAction.text : 'Ready for the next task'
+  return p.lastAction?.kind === 'error' ? p.lastAction.text : RESTING
 }
+const RESTING = 'Ready for the next task'
 const JOBS = { 'qa-tester': 'QA', 'Team lead': 'lead' }
 const jobOf = role => JOBS[role] || role.replace(/^.*:/, '').replace(/-/g, ' ')
 const since = ms => { const m = Math.max(1, Math.round(ms / 60000)); return m < 60 ? m + 'm' : Math.floor(m / 60) + 'h' }
@@ -93,6 +94,21 @@ function drawProof(p, data) {
   ask.hidden = !!toolName(p) || (!p.canAskCheck && !status); ask.disabled = office.isStale || isTaken(status)
   set(ask, sayAsk(status, 'Ask it to check'))
   ask.onclick = () => { if (sendOnce(key, { askCheck: p.id }, stamp)) detail() }
+}
+// What you asked last and what came of it, so nobody has to ask the chat where it was
+function drawRecall(p, now) {
+  const box = $('#card .recall'), { asked = [], answered } = p.recall || {}
+  // A single request under way is already the task and the step on the card; what it came to is the news
+  const isOver = !!answered && !p.stopped && !p.isShellRunning && !p.isUnreadable
+  box.hidden = !asked.length; $('#card').classList.toggle('recalled', isOver && p.status === 'idle')
+  const lines = [...asked.map(a => ['You asked', a]), ...answered ? [[`${toolName(p) || 'Claude'} answered`, answered]] : []]
+  const key = JSON.stringify([p.id, lines])
+  if (box.dataset.key !== key) {
+    box.dataset.key = key
+    box.replaceChildren(...lines.map(([, { text }]) => { const line = document.createElement('p'), who = document.createElement('small'); line.dir = 'auto'; line.append(who, stripControls(text)); return line }))
+  }
+  lines.forEach(([who, { at }], i) => set(box.children[i].firstChild, `${who} ${sayAge(at, now)}`))
+  return isOver
 }
 // The first click says where the changes go, and only the second one sends
 let codexAsked = ''
@@ -273,7 +289,7 @@ function drawAway(p, data) {
   $('#card .progress').hidden = true; set($('#card h2'), p.name); set($('#card em'), 'Went home'); set($('#card .role'), placeLine(p.place)); set($('#card .task'), p.task); set($('#card .doing'), p.last); set($('#card .facts'), `went home ${ago(data.now - p.at)} ago`)
   for (const sel of ['.blocked', '.proof', '.second', '.context']) $('#card ' + sel).hidden = true
   drawCheckout($('#card .branch'), p.checkout, p.place)
-  drawReview(p, data.now); drawFiles({ id: p.id }); $('#card ol').replaceChildren()
+  drawRecall(p, data.now); drawReview(p, data.now); drawFiles({ id: p.id }); $('#card ol').replaceChildren()
 }
 export function detail() {
   const data = office.data, p = findShown(office.openId); if (!p) return closeCard()
@@ -283,7 +299,8 @@ export function detail() {
   if (p.isAway) { $('#card').dataset.status = 'done'; return drawAway(p, data) }
   // The monitor would say the work is finished
   $('#card').classList.toggle('halted', !!p.stopped); $('#card').dataset.status = lookOf(p); set($('#card h2'), p.name); set($('#card em'), labelOf(p)); set($('#card .role'), [toolName(p), p.role, p.model.replace(/^claude-/, ''), placeLine(p.place)].filter(Boolean).join(' · ')); set($('#card .task'), p.task); drawCheckout($('#card .branch'), p.checkout, p.place)
-  drawProgress($('#card .progress'), p); set($('#card .doing'), says(p)); set($('#card .facts'), [spent(p), p.busyMs && `${ago(p.busyMs)} working`, p.tool !== 'other' && `${p.tools} actions`, `here for ${ago(data.now - p.startedAt)}`, p.now && `this step ${ago(data.now - p.now.at)}`].filter(Boolean).join(' · '))
+  const isOver = drawRecall(p, data.now), saying = says(p)
+  drawProgress($('#card .progress'), p); set($('#card .doing'), isOver && saying === RESTING ? '' : saying); set($('#card .facts'), [spent(p), p.busyMs && `${ago(p.busyMs)} working`, p.tool !== 'other' && `${p.tools} actions`, `here for ${ago(data.now - p.startedAt)}`, p.now && `this step ${ago(data.now - p.now.at)}`].filter(Boolean).join(' · '))
   const blocked = $('#card .blocked'); blocked.hidden = !p.blocker; if (p.blocker) set(blocked, /\d/.test(p.blocker.text) ? p.blocker.text : `${p.blocker.text} · ${since(data.now - p.blocker.since)}`)
   drawProof(p, data); drawReview(p, data.now); drawCodex(p); drawFiles(p)
   const chat = $('#card .context'); chat.hidden = !p.context; set(chat, chatLine(p.context))
