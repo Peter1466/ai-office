@@ -16,6 +16,7 @@ import { nabil } from './nabil.js'
 import { drawList, onView, setList } from './list.js'
 import { takeTrees, takeCommand } from './worktrees.js'
 import { takeDecision } from './decide.js'
+import { takeTuning, takeTuned } from './tuning.js'
 import { takeRead, drawReader, openAnswer, offerLast } from './reader.js'
 
 const cat = new Cat(); scene.add(cat.g)
@@ -187,6 +188,8 @@ addEventListener('message', e => {
   else if (e.data?.openAnswer) { if (!office.isDemo && office.data) openAnswer(e.data.openAnswer) }
   else if (e.data?.read) { if (!office.isDemo) takeRead(e.data.read) }
   else if (typeof e.data?.command === 'object') { if (!office.isDemo) takeCommand(e.data.command) }
+  else if (e.data?.tuning) { takeTuning(e.data.tuning); if (office.openId) detail() }
+  else if (e.data?.tuned) { takeTuned(e.data.tuned); if (office.openId) detail() }
   else if (e.data?.answered) { const { key, status } = e.data.answered; (key.startsWith('decide:') ? takeDecision : settle)(key, status); drawPanel(); if (office.data) drawAlerts(); if (office.openId) detail() } else if (e.data?.error) { set($('#counts'), 'Lost touch with the office: ' + e.data.error); isFailed = true; office.wanted = null; checkStale() }
 })
 parent.postMessage({ ready: true }, '*')

@@ -45,6 +45,7 @@ Off until you turn them on:
 - Answer a Claude question with its option buttons, when the chat is in Paseo and the question is short enough to show in full. Plans are answered in the chat.
 - With `decide` on, allow once or deny a shell command that a Claude Code or Codex chat in Paseo waits on. The office shows the whole command and its folder, and offers no buttons when it can't. Commands it recognizes as hard to undo ask for a second click. It never allows anything for good.
 - See which chats stopped on a provider error or a usage limit; they count as needing you. **Continue** tells a Claude chat in Paseo to go on, or all of them after a second click.
+- Change the model or effort of a chat in Paseo on its card. It only changes that chat, sends no message, and leaves your defaults for new chats alone.
 - Dismiss a reply you don't need to answer. Replies older than a day fold into Older by themselves.
 - See Claude Code background agents that are blocked on you, and chats that wait for a command still running.
 - See whether tests or a build ran after an agent's last edit, and ask an idle Claude agent to check. When the office can't tell, it says why, for example that a pipe hid the result.

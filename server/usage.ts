@@ -1,8 +1,7 @@
 // @ts-nocheck
 // What a whole chat used, its helpers included, and whether its next message reads the conversation again.
 
-// Below this a cold chat costs too little to mention
-const COLD_FROM = 150_000
+import { LARGE_CHAT } from '../shared/large.ts'
 const HOUR = 60 * 60_000
 
 // Forked helpers start their log with the lead's message that called them, so messages with such a call are kept by id
@@ -29,6 +28,6 @@ export function sumUse(lead, mates, isAtLeast) {
 }
 
 export function readCold({ context, reply }, now) {
-  const isCold = reply.cacheTime > 0 && now - reply.at > reply.cacheTime && context.used > COLD_FROM
+  const isCold = reply.cacheTime > 0 && now - reply.at > reply.cacheTime && context.used > LARGE_CHAT
   return isCold ? { since: reply.at, tokens: context.used } : null
 }

@@ -6,6 +6,8 @@ import { getWanted, setWanted, watchWanted } from "./reading";
 import { View } from "react-native";
 import { answerRpc, askCheckRpc, askCodexRpc, askFixRpc, chooseRpc, decideRpc, dismissRpc, officeRpc, readAnswerRpc, rememberRpc, removeCommandRpc, resumeRpc, setupRpc, summaryRpc, worktreesRpc } from "../shared/office";
 import { page } from "./page";
+import { Tuner } from "./tuner";
+import type { TuneAsk } from "./tuning";
 import { isWindowBehind, watchWindow } from "./web";
 
 // The chat in front in this workspace; while the office itself has the focus, the one before it, and at first the one it was opened from
@@ -55,6 +57,9 @@ function OfficeView({ theme, navigation, agentId = "" }: Pick<PluginScreenProps,
   const worktrees = useRef<Awaited<ReturnType<typeof readWorktrees>>["rows"]>([]);
   // What is on its way, so one click is never sent twice
   const sending = useRef(new Set<string>());
+  // Whose card is open, and what changes the model or effort of that chat
+  const [card, setCard] = useState("");
+  const tuner = useRef<((ask: TuneAsk) => void) | null>(null);
   const { data, error, refetch, isFetchedAfterMount } = useQuery({
     queryKey: ["office", session, agentId],
     queryFn: () => readOffice({ session, isPanel: true, agentId }),
@@ -238,6 +243,15 @@ function OfficeView({ theme, navigation, agentId = "" }: Pick<PluginScreenProps,
     deliver(key, () => sendDismiss({ needId: id }));
   };
 
+  const post = (message: Parameters<HtmlFrameHandle["postMessage"]>[0]) => frame.current?.postMessage(message);
+  // Helpers carry the chat of their lead, whose settings are not theirs
+  const tuned = data?.people.find((p) => p.id === card && p.lead && p.agentId);
+  const tune = ({ person, kind, id, turn }: { person?: unknown; kind?: unknown; id?: unknown; turn?: unknown }) => {
+    if (typeof person !== "string" || typeof id !== "string" || typeof turn !== "number" || (kind !== "model" && kind !== "effort")) return;
+    if (error || !tuned || tuned.id !== person || !tuner.current) return post({ tuned: { person, kind, turn, status: "failed" } });
+    tuner.current({ kind, id, turn });
+  };
+
   return (
     <View style={{ flex: 1, backgroundColor: theme.colors.surface0 }}>
       <HtmlFrame
@@ -247,7 +261,8 @@ function OfficeView({ theme, navigation, agentId = "" }: Pick<PluginScreenProps,
         autoHeight={false}
         onMessage={(message) => {
           if (typeof message !== "object" || message === null) return;
-          if ("ready" in message) setIsReady(true);
+          // A page that starts anew has no card open
+          if ("ready" in message) { setIsReady(true); setCard(""); }
           if ("isSeen" in message) setIsSeen(message.isSeen === true);
           if ("isFocused" in message) checkWindow();
           if ("session" in message && typeof message.session === "string") setPicked({ session: message.session, agentId });
@@ -266,9 +281,12 @@ function OfficeView({ theme, navigation, agentId = "" }: Pick<PluginScreenProps,
           if ("resume" in message && typeof message.resume === "string") resume(message.resume);
           if ("choose" in message && typeof message.choose === "object" && message.choose !== null) choose(message.choose);
           if ("remember" in message && typeof message.remember === "object" && message.remember !== null) remember(message.remember);
+          if ("card" in message && typeof message.card === "string") setCard(message.card);
+          if ("tune" in message && typeof message.tune === "object" && message.tune !== null) tune(message.tune);
           if ("dismiss" in message && typeof message.dismiss === "string") dismiss(message.dismiss);
         }}
       />
+      {tuned && <Tuner key={`${tuned.id} ${tuned.agentId}`} person={tuned.id} agentId={tuned.agentId} handle={tuner} post={post} />}
     </View>
   );
 }
