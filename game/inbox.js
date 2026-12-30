@@ -1,7 +1,7 @@
 // The one panel: what needs you first, then pull requests, warnings, today and the team.
 import { $, set, office, names, canChat, openChat, openUrl, isGithub, byTurn, TURN, isDone, watched, send, sent, sendOnce, statusOf, isTaken, SAID, sayAsk, isSheet, placeLine, toolName, waited, showLabel, hasModifier } from './state.js'
 import { show, closeCard } from './hud.js'
-import { drawDecision, isOffered, watchDecisions } from './decide.js'
+import { drawDecision, drawUnsure, isOffered, watchDecisions } from './decide.js'
 import { focusOn, reframe } from './view.js'
 import { readTrees, drawTreeRows, readTreesState, resetTrees, hasTrees } from './worktrees.js'
 
@@ -109,7 +109,7 @@ function needRow(n) {
   // A background job has no desk, so without a chat it is only read
   const isChat = canChat(n.agentId), open = isChat ? () => openChat(n.agentId) : n.kind === 'background' ? null : () => show(n.person), label = isChat ? 'Open chat' : showLabel(n.person)
   const meta = [el('em', 'ask', ASKS[n.kind]), tool(n), offer(n), el('b', '', n.who), el('i', '', n.session), isNew(n.at) && el('mark', '', 'New'), age(n.at)]
-  const parts = [...wording(n, n.context), where(n), hint(n)]
+  const parts = [...wording(n, n.context), where(n), hint(n), drawUnsure(n)]
   const b = isPlain(n) ? row(open, meta, ...parts, choices(n), open && go(label)) : answerRow(n, meta, parts, open, label)
   b.dataset.person = n.person; b.dataset.id = n.id; return b
 }
@@ -117,7 +117,7 @@ function needRow(n) {
 function otherRow(n) {
   const isChat = canChat(n.agentId), open = isChat ? () => openChat(n.agentId) : null
   const meta = [el('em', 'quiet', ASKS[n.kind]), tool(n), offer(n), el('b', '', n.session), isNew(n.at) && el('mark', '', 'New'), age(n.at, 'waiting ')]
-  const parts = [...wording(n, n.kind === 'background' && n.context), where(n), hint(n)]
+  const parts = [...wording(n, n.kind === 'background' && n.context), where(n), hint(n), drawUnsure(n)]
   const b = isPlain(n) ? row(open, meta, ...parts, choices(n), isChat && go('Open chat')) : answerRow(n, meta, parts, open, 'Open chat')
   b.classList.add('other'); b.dataset.id = n.id; return b
 }
