@@ -57,9 +57,10 @@ You need:
 
 Then:
 
-1. In Paseo, open **Settings → Plugins** and turn on **Enable plugins**.
-2. Under **Plugin source**, enter `git:Peter1466/ai-office` and choose **Install plugin**.
-3. Open a Claude or Codex chat in Paseo and click **Office** above the message box.
+1. In Paseo, open **Settings → Plugins → Installed** and choose **Turn on**.
+2. Open the **···** menu at the top right, choose **Install from source**, enter `git:Peter1466/ai-office` and choose **Install**. It can take a minute.
+3. Paseo asks **Allow plugin in this app?** Choose **Allow**. Without it the office stays "blocked" and nothing shows.
+4. Click **AI Office** in the sidebar. No chats yet? **See a demo** shows made-up people. Beside a chat, **Office** above the message box opens it too.
 
 Built and used on macOS. Every change also runs its tests on Windows and Linux, but nobody has used the office there yet.
 
@@ -100,7 +101,7 @@ The switches and the rest live in `~/.config/agent-office/settings.json`. You ca
 }
 ```
 
-- `show`: only sessions whose name contains one of these. Questions from the others are still listed under "Other chats". After you change it, pull requests of chats that are already closed leave the list.
+- `show`: only sessions whose name contains one of these. The office says how many chats are hidden, and **Show this chat** or a switch under the gear adds one chat by its name; the same place hides it again. That chat's name goes into the settings file, and later chats whose name contains it show too. If its name changes later, it may be hidden again until you show it once more. A chat shown by a wider word of yours has no switch. Questions from hidden chats are still listed under "Other chats". After you edit the list or hide a chat, pull requests of chats that are already closed leave the list.
 - `nicknames`: a shorter name for a session. Without one, a chat has the name you gave it in Paseo. `show` and `nicknames` match that name or the one Claude Code or Codex gave it.
 - `cannotMerge`: repos where someone else merges, so an approved PR there isn't shown as your move.
 - `workflow`: give every new Claude chat you start in Paseo the team workflow below. Off unless you turn it on.
@@ -142,7 +143,7 @@ It can't recognize every dangerous command, and a script can do anything. Read i
 
 A test reads the source and catches the ordinary ways of running another program or connecting somewhere else. It is a check on mistakes, not a sandbox, and it cannot see what the GitHub CLI itself contacts.
 
-- It sends something to a chat only when you click an answer, send a reply, click **Ask it to check**, **Ask it to fix**, **Ask Codex** or **Continue**, or, with `decide` on, click **Allow once** or **Deny**. New chats you start in Paseo get extra instructions from it for progress bars, and for explanations and the team workflow if you turn those on. A switch changes its own line in the office's settings file, and nothing else in it. It installs no Claude Code hooks and never edits your Claude or Codex settings.
+- It sends something to a chat only when you click an answer, send a reply, click **Ask it to check**, **Ask it to fix**, **Ask Codex** or **Continue**, or, with `decide` on, click **Allow once** or **Deny**. New chats you start in Paseo get extra instructions from it for progress bars, and for explanations and the team workflow if you turn those on. A switch changes its own line in the office's settings file, and showing or hiding a chat changes `show`, and nothing else in it. It installs no Claude Code hooks and never edits your Claude or Codex settings.
 - The programs: the GitHub CLI for pull requests; `git`, only to read and never over the network, when you open **Worktrees**, copy a remove command or archive a workspace; `ps` to say which app a chat runs in; `lsof` to see which program holds a Codex chat open; and, only when you open **Check setup**, the version of the Codex command. It never updates itself.
 - What it stores from your session logs: the paths of changed files and their folders, the check commands it saw (passwords hidden) and whether they passed, folders commands ran in, token counts, ids and times. For a chat that opened a pull request: when it was last seen open and whether your settings showed it, never its name, for 14 days. From GitHub: pull request links, titles, states, sizes, changed file paths and reviewer names. Also what it already asked or notified you about, what you dismissed or looked at, and the view you chose. Apart from the Codex review files above, no chat messages and no command output.
 - It tries to hide passwords and keys in the text it shows, but no filter catches everything. Be careful when you share your screen.
@@ -200,6 +201,8 @@ paseo plugin remove ai-office
 rm -r ~/.cache/agent-office        # its own small cache
 ```
 
+If you installed it from Paseo's own plugin list, the update command gives you the newest version Paseo has approved, which can be behind the one on GitHub. A copy that runs from a folder is updated there, for example with `git pull`.
+
 If you installed version 0.1.0, your copy is still called `agent-office`: use that name instead of `ai-office` in the commands here.
 
 On a Mac, if `paseo` is not found, use `/Applications/Paseo.app/Contents/Resources/bin/paseo`, or do it in **Settings → Plugins**.
@@ -208,6 +211,7 @@ On a Mac, if `paseo` is not found, use `/Applications/Paseo.app/Contents/Resourc
 
 | What you see | What to do |
 |---|---|
+| AI Office says "blocked", or there is no AI Office in the sidebar | Open it in **Settings → Plugins** and choose **Allow on this device** |
 | No Office button | Check that plugins are on, and that `paseo plugin ls` shows `ai-office` as `running` |
 | Nobody in the office | Start a Claude Code or Codex chat. Only running sessions show, and agents with nothing to do go home after 3 minutes (the Team list still shows chats that went home). **See a demo** shows made-up people |
 | Something is missing | Open **Check setup** in the office |

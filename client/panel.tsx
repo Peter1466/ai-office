@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { getWanted, setWanted, watchWanted } from "./reading";
 import { View } from "react-native";
-import { answerRpc, askCheckRpc, askCodexRpc, askFixRpc, chooseRpc, decideRpc, dismissRpc, officeRpc, readAnswerRpc, rememberRpc, removeCommandRpc, resumeRpc, setupRpc, summaryRpc, worktreesRpc } from "../shared/office";
+import { answerRpc, askCheckRpc, askCodexRpc, askFixRpc, chooseRpc, decideRpc, dismissRpc, officeRpc, readAnswerRpc, rememberRpc, removeCommandRpc, resumeRpc, setupRpc, showChatRpc, summaryRpc, worktreesRpc } from "../shared/office";
 import { page } from "./page";
 import { Tuner } from "./tuner";
 import type { TuneAsk } from "./tuning";
@@ -49,6 +49,7 @@ function OfficeView({ theme, navigation, agentId = "" }: Pick<PluginScreenProps,
   const sendDecide = useRpc(decideRpc);
   const sendChoice = useRpc(chooseRpc);
   const sendRemember = useRpc(rememberRpc);
+  const sendShow = useRpc(showChatRpc);
   const readSetup = useRpc(setupRpc);
   const readWorktrees = useRpc(worktreesRpc);
   const readRemoveCommand = useRpc(removeCommandRpc);
@@ -190,6 +191,16 @@ function OfficeView({ theme, navigation, agentId = "" }: Pick<PluginScreenProps,
     deliver(key, () => sendChoice({ name, isOn }));
   };
 
+  // Only a chat the latest reading lists, and no more chats than it says go along
+  const showChat = ({ id, isOn }: { id?: unknown; isOn?: unknown }) => {
+    if (typeof id !== "string" || typeof isOn !== "boolean") return;
+    const key = `show:${id}`;
+    const row = data?.shows.find((s) => s.id === id);
+    if (error || !row) return reply(key, data && !error ? "gone" : "failed");
+    if (!row.canChange || !data?.choices.canChange) return reply(key, "refused");
+    deliver(key, () => sendShow({ id, isOn, others: row.others }));
+  };
+
   const sendWorktrees = (isFresh: boolean) => {
     const key = `worktrees:${isFresh}`;
     if (sending.current.has(key)) return;
@@ -280,6 +291,7 @@ function OfficeView({ theme, navigation, agentId = "" }: Pick<PluginScreenProps,
           if ("askCodex" in message && typeof message.askCodex === "string") askCodex(message.askCodex);
           if ("resume" in message && typeof message.resume === "string") resume(message.resume);
           if ("choose" in message && typeof message.choose === "object" && message.choose !== null) choose(message.choose);
+          if ("showChat" in message && typeof message.showChat === "object" && message.showChat !== null) showChat(message.showChat);
           if ("remember" in message && typeof message.remember === "object" && message.remember !== null) remember(message.remember);
           if ("card" in message && typeof message.card === "string") setCard(message.card);
           if ("tune" in message && typeof message.tune === "object" && message.tune !== null) tune(message.tune);

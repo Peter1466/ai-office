@@ -29,7 +29,7 @@ export default async function checkCard(check) {
   await click('#card .close')
   // A chat the settings leave out is alive, and the panel says so
   await post({ ...office(12), selected: 'kept-out', isHidden: true, people: [], needs: [], warnings: [] }); await run('__step(600)'); await openTab('needs')
-  check('a hidden chat is not called ended', await text('#items .empty') === 'This chat is hidden by your `show` setting. Choose Everyone at the top left for the other chats.' && await run(`document.querySelector('#title').textContent === 'Hidden by your show setting' && document.querySelector('#pick').value === 'kept-out'`))
+  check('a hidden chat is not called ended', await text('#items .empty') === 'This chat is hidden. Choose Everyone at the top left for the other chats.' && await run(`document.querySelector('#title').textContent === 'This chat is hidden' && document.querySelector('#pick').value === 'kept-out'`))
   await post({ ...office(12), selected: 'gone-now', people: [], needs: [], warnings: [] }); await run('__step(600)')
   check('an ended session stays picked in the picker', await run(`document.querySelector('#pick').selectedOptions[0]?.textContent`) === 'Ended session')
 }

@@ -22,7 +22,7 @@ export default async function checkCodexpeople(check) {
   check('a Codex question says whose it is, and only that one', await run(`[...document.querySelectorAll('#items .item[data-person]')].filter(i => [...i.querySelectorAll('.meta em')].some(e => e.textContent === 'Codex')).map(i => i.dataset.id).join()`) === 'n3')
   check('a guess is not counted as needing you', await text('#tabs [data-tab=needs] span') === '4' && await text('#chips [data-status=waiting]') === '4 need you')
   if (!await run(`!!document.querySelector('[data-id=o1]')`)) await click('#items .group')
-  check('a Codex question in a terminal says to answer it there, and a Claude one does not', await text('[data-id=o1] .hint') === 'Answer it in its terminal' && await run(`document.querySelectorAll('#items .hint').length`) === 1)
+  check('a question in a terminal says to answer it there, for Codex and Claude alike', await text('[data-id=o1] .hint') === 'Answer it where it runs' && await run(`document.querySelectorAll('#items .hint').length`) === 2)
   await openTab('team')
   check('the team list names the tool only for Codex', (await text('#list [data-id=p1]')).includes('Codex · executor · ') && !(await text('#list [data-id=p0]')).includes('Codex'))
   check('a possible approval is said as a guess', (await text('#list [data-id=p9]')).includes('May be waiting for your OK. Open its chat to check.') && await sign(9) === 'May be waiting')

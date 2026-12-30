@@ -28,15 +28,21 @@ export function flipChoice(name) {
   return sendOnce(key, { choose: { name, isOn: !isOn } }, isOn)
 }
 
+// A name, a few words under it and a switch; the chats list under the gear looks the same
+export function drawSwitchRow({ label, about, said, isOn, onFlip }) {
+  const box = el('div', 'item choice'), words = el('span', 'words'), flip = press('alerts', '', onFlip)
+  words.append(label, about); if (said) words.append(said)
+  flip.setAttribute('role', 'switch'); flip.setAttribute('aria-checked', isOn); flip.setAttribute('aria-labelledby', label.id); flip.setAttribute('aria-describedby', about.id)
+  box.append(words, flip); return { box, flip }
+}
 function choiceRow([name, title, text, needed]) {
   const { canChange, on } = office.data.choices, isHeld = !!needed && !on[needed] && !on[name], why = sayChoice(name)
-  const box = el('div', 'item choice'), words = el('span', 'words'), flip = press('alerts', '', () => { if (flipChoice(name)) drawPanel() })
   const label = el('b', '', title), about = el('span', 'ctx', isHeld ? `${text} Needs ${CHOICES.find(c => c[0] === needed)[1]}.` : text)
-  label.id = 'choice-' + name; about.id = 'about-' + name; words.append(label, about)
-  if (why) { const said = el('span', 'state', why); said.setAttribute('role', 'status'); words.append(said) }
-  flip.setAttribute('role', 'switch'); flip.setAttribute('aria-checked', on[name]); flip.setAttribute('aria-labelledby', label.id); flip.setAttribute('aria-describedby', about.id)
+  label.id = 'choice-' + name; about.id = 'about-' + name
+  const said = why && el('span', 'state', why); if (said) said.setAttribute('role', 'status')
+  const { box, flip } = drawSwitchRow({ label, about, said, isOn: on[name], onFlip: () => { if (flipChoice(name)) drawPanel() } })
   flip.dataset.role = 'choice:' + name; flip.disabled = office.isStale || !canChange || isHeld
-  box.append(words, flip); return box
+  return box
 }
 export function drawChoices() {
   const { choices } = office.data; if (!choices) return []

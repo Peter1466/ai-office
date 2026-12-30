@@ -122,6 +122,12 @@ export default async function checkClient(check) {
   reading.choices = { canChange: true, on: { notify: false } }
   check('a switch is passed on, with its name and state only', await ask({ choose: { name: 'notify', isOn: true, more: 1 } }) === JSON.stringify([[['office.choose', { name: 'notify', isOn: true }]], [answer('choice:notify', 'sent')]]))
   check('but not one the reading does not have, nor half of one', await ask({ choose: { name: 'show', isOn: true } }) === JSON.stringify([[], [answer('choice:show', 'refused')]]) && await ask({ choose: { name: 'notify', isOn: 'yes' } }) === '[[],[]]')
+  const chat = { id: 'c1', name: 'Demo', project: 'demo', isOn: false, isHere: true, others: 2, canChange: true }; reading.shows = [chat, { ...chat, id: 'c2', canChange: false }]
+  const shown = (status, id) => JSON.stringify([[], [answer('show:' + id, status)]])
+  check('a listed chat is shown, with the count the reading says', await ask({ showChat: { id: 'c1', isOn: true, others: 9, more: 1 } }) === JSON.stringify([[['office.show_chat', { id: 'c1', isOn: true, others: 2 }]], [answer('show:c1', 'sent')]]))
+  check('but not one the reading does not have or cannot change, nor half of one', await ask({ showChat: { id: 'zz', isOn: true } }) === shown('gone', 'zz') && await ask({ showChat: { id: 'c2', isOn: true } }) === shown('refused', 'c2') && await ask({ showChat: { id: 'c1' } }) === '[[],[]]' && await ask({ showChat: { id: 7, isOn: true } }) === '[[],[]]')
+  reading.choices = { canChange: false, on: {} }; check('nor any while the file cannot be written', await ask({ showChat: { id: 'c1', isOn: true } }) === shown('refused', 'c1'))
+  reading.choices = { canChange: true, on: { notify: false } }; delete reading.shows
   reading.people[1].canAskCodex = false; check('Codex is not asked for somebody who cannot', await ask({ askCodex: 'p1' }) === JSON.stringify([[], [answer('codex:p1', reading.people[1].status === 'idle' ? 'refused' : 'busy')]]) && await ask({ askCodex: 'zz' }) === JSON.stringify([[], [answer('codex:zz', 'gone')]]))
   reading.people[1].canAskCodex = true; check('and only the id goes on for one who can', await ask({ askCodex: 'p1' }) === JSON.stringify([[['office.ask_codex', { person: 'p1' }]], [answer('codex:p1', 'sent')]]))
   const stop = reading.needs[1], resumed = (status, id = stop.id) => JSON.stringify([[], [answer('resume:' + id, status)]])

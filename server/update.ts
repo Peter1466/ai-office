@@ -1,5 +1,6 @@
 // @ts-nocheck
 // Once a day, reads the version number published on GitHub; it sends nothing and never updates by itself.
+import { readInstall } from './installed.ts'
 import { settings } from './settings.ts'
 import { version } from './version.ts'
 
@@ -39,6 +40,6 @@ export function newVersion(read = fetch) {
   // An update problem must never break the reading it is part of
   try {
     if (settings().checkUpdates && Date.now() >= askAt) { askAt = Date.now() + RETRY; void ask(read) }
-    return settings().checkUpdates && isNewer(latest, version) ? { current: version, latest } : null
+    return settings().checkUpdates && isNewer(latest, version) ? { current: version, latest, ...readInstall() } : null
   } catch { return null }
 }

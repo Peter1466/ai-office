@@ -25,7 +25,7 @@ export const isHeld = (session, record) => /wait|input|permission/i.test(session
 
 // Why somebody's last turn did not finish; while a lead is still at it, the next try may go through
 export const stopOf = p => p.t.current() || (p.lead && p.status !== 'idle') ? '' : p.t.stopped
-const STOPS = { limit: 'Stopped at a usage limit', error: 'Stopped before it was done' }
+const STOPS = { limit: 'Stopped at a usage limit', error: 'Stopped before it was done', login: 'Claude could not sign in. Run claude auth login in a terminal, or fix your API key, then continue.' }
 // A chat opened again starts with old turns, which only Paseo could say were not seen
 export const isFromBefore = (at, { record, tool, startedAt }) => !record && tool !== 'codex' && at < startedAt
 // Whether somebody on a chat's team is still at it, however quiet their log

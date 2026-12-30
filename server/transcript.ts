@@ -23,7 +23,7 @@ export const BOOKKEEPING = new Set(['agent-name', 'agent-setting', 'ai-title', '
   'last-prompt', 'mode', 'permission-mode', 'pr-link', 'progress', 'queue-operation', 'relocated', 'session-owner', 'summary', 'system', 'tools-used'])
 const UNREAD_ROWS = 20
 // Claude writes this row only once its retries are over; a rate limit that is "API Error" is the provider's own trouble
-const readFailure = ({ error, message }) => error === 'billing_error' || (error === 'rate_limit' && !/^API Error/.test(resultText(message.content))) ? 'limit' : 'error'
+const readFailure = ({ error, message }) => error === 'authentication_failed' ? 'login' : error === 'billing_error' || (error === 'rate_limit' && !/^API Error/.test(resultText(message.content))) ? 'limit' : 'error'
 // The answer ends before its end, and nothing goes on by itself
 const CUT_OFF = new Set(['max_tokens', 'model_context_window_exceeded', 'refusal'])
 const isTalk = row => ((row.type === 'user' || row.type === 'assistant') && row.message?.content != null) || row.type === 'call-started'

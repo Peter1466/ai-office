@@ -228,6 +228,12 @@ export function openedBy(id, file, crew = []) {
   return state
 }
 
+// A name added to "show" only widens it, so a chat that was shown still is
+export function carryShownChats(before) {
+  const show = fingerprintShow()
+  for (const { chat } of opened.values()) if (chat?.isShown && chat.show === before) { chat.show = show; save() }
+}
+
 // A pull request outlives its chat on the list for this long
 const CHAT_GONE_KEPT = 14 * 24 * 60 * 60_000
 // Whether each open chat is shown, kept for when it is closed. Told again now and then, so its last day is known
