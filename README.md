@@ -13,8 +13,11 @@ Every working agent is a person with a desk. Idle ones go home after 3 minutes a
 - **List view:** the same people as plain rows, grouped by project, those who need you first. It works from the keyboard and with a screen reader, and draws no 3D.
 - **What it can't read:** a chat whose log is missing, fails or is in an unknown shape says so instead of disappearing, and old pull request details are marked. **Check setup** says what the office found on your computer and what to do about it.
 - **Was it checked?** Whether tests or a build ran after an agent's last edit. When the office can't tell, it says so. **Ask it to check** sends the agent a short message.
+- **Branch:** the branch and worktree each agent works in, on its card and its row.
 - **Files:** what each agent changed. Edits made through shell commands can be missing.
 - **PRs:** the next step for each pull request your agents opened, its size, and which others change the same files.
+- **Worktrees:** every worktree of the projects in view, with its branch, who works in it, its pull request, and what deleting it would lose: "3 changed files, 2 commits on no remote". It says "Nothing to lose" only when it could read everything, and otherwise "Can't tell" and why. It copies the command that removes one, and never deletes anything itself.
+- **Before you archive** a workspace in Paseo, it warns about what Paseo does not name: a changed `.env` file, another worktree inside, or a rebase or merge that is not finished.
 - **Codex review:** if you turn it on, Codex reviews what Claude built, and the lead's card says what it answered.
 - **Ask it to fix:** for failing checks or merge conflicts, one click asks the idle Claude chat in Paseo that opened the pull request.
 - **Warnings:** two agents editing the same file, a step that has hung, what looks like a write on a production database. They are hints, not a safety net: no warning does not mean nothing happened.
@@ -102,15 +105,15 @@ Without settings, every running Claude Code and Codex session shows. To change t
 
 | | |
 |---|---|
-| **Reads** | Claude Code, Codex and Paseo files on your computer, its own settings and workflow files, and the Codex review files in its cache. It never edits your Claude Code, Codex or Paseo files and never opens your Codex or Claude login |
-| **Runs** | `gh`, `lsof`, `ps`, `codex`, and no other program |
+| **Reads** | Claude Code, Codex and Paseo files on your computer, its own settings and workflow files, and the Codex review files in its cache. In the projects your agents work in, git's own files, and `.env` files only when you archive a worktree, compared in memory and never shown or kept. It never edits your Claude Code, Codex or Paseo files and never opens your Codex or Claude login |
+| **Runs** | `gh`, `git`, `lsof`, `ps`, `codex`, and no other program |
 | **Contacts** | GitHub only: through your own GitHub CLI login to read pull requests and to check that you are signed in, and once a day to read the newest version number of the office. With `codexReview` on, your Claude chat, not the office, runs Codex, which sends code to OpenAI |
 | **Stores** | Small files of its own in `~/.cache/agent-office`, readable only by you. With `codexReview` on, your chats also save each request for a review, Codex's answer and its log of the run there, which can quote your code and any other file Codex opened |
 
 A test reads the source and catches the ordinary ways of running another program or connecting somewhere else. It is a check on mistakes, not a sandbox, and it cannot see what the GitHub CLI itself contacts.
 
 - It writes to a chat only when you click an answer, send a reply or click **Ask it to check** or **Ask it to fix**. The **Alerts** switch changes `notify` in the office's own settings file, and nothing else in it. It installs no Claude Code hooks and never edits your Claude or Codex settings.
-- The programs: the GitHub CLI for pull requests; `ps` to say which app a chat runs in; `lsof` to see which program holds a Codex chat open; and, only when you open **Check setup**, the version of the Codex command. It never updates itself.
+- The programs: the GitHub CLI for pull requests; `git`, only to read and never over the network, when you open **Worktrees**, copy a remove command or archive a workspace; `ps` to say which app a chat runs in; `lsof` to see which program holds a Codex chat open; and, only when you open **Check setup**, the version of the Codex command. It never updates itself.
 - What it stores from your session logs: the paths of changed files and their folders, the check commands it saw (passwords hidden) and whether they passed, token counts, ids and times. From GitHub: pull request links, titles, states, sizes, changed file paths and reviewer names. Also what it already asked or notified you about, what you dismissed or looked at, and the view you chose. Apart from the Codex review files above, no chat messages and no command output.
 - It tries to hide passwords and keys in the text it shows, but no filter catches everything. Be careful when you share your screen.
 
