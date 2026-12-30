@@ -12,6 +12,7 @@ import { fixOf, isSettled, isUnreadable, prState, sameFilesOf } from './github.t
 import { listOthers, makeOther, OTHER, titleOf } from './others.ts'
 import { readRoster } from './roster.ts'
 import { filesOf, proofOf } from './proof.ts'
+import { readReview } from './review.ts'
 import { view } from './keep.ts'
 import { placeOf } from './place.ts'
 import { isAwaiting, openedBy, tallies } from './scan.ts'
@@ -373,7 +374,9 @@ function readOffice(asked, isCounting = false) {
           p.isShellRunning ||= p.lead && p.status === 'idle' && !p.isShellOver && isAwaiting(tally, Math.max(p.startedAt, now - SHELL_HOLDS))
           p.tokens = { ...tally.tokens }; p.busyMs = tally.busy
           Object.assign(p, filesOf(tally, s.cwd))
-          p.proof = proofOf(tally, p.lead ? teamTallies(s, file) : [])
+          const team = p.lead ? teamTallies(s, file) : []
+          p.proof = proofOf(tally, team)
+          if (p.lead) p.review = readReview(s.sessionId, Math.max(0, ...[tally, ...team].map(t => t.edit?.at || 0)))
           p.context = tally.context.used || tally.context.compactions ? { ...tally.context } : null
         }
         p.canAskCheck = p.lead && s.tool !== 'codex' && !!record && s.status === 'idle' && /^(stale|none|failed|unknown)$/.test(p.proof?.state || '') && !hasAskedCheck(p)

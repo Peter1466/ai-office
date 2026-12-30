@@ -9,7 +9,7 @@ import { mask, resultText } from './text.ts'
 const FILES_SHOWN = 30
 const CHECKS_KEPT = 200
 // An agent's own state and scratch files are not the project's
-const PRIVATE = /\/(\.git|\.omc)\/|\/claude-\d+\/|\/\.claude\/(projects|jobs)\//
+const PRIVATE = /\/(\.git|\.omc)\/|\/claude-\d+\/|\/\.claude\/(projects|jobs)\/|\/agent-office\/reviews\//
 const DOCS = /\.(md|mdx|markdown|txt|rst|adoc)$|(^|\/)(LICENSE|CHANGELOG|NOTICE|README)$/i
 const BUILD_TEXT = /(^|\/)(CMakeLists|(requirements|constraints)[\w.-]*)\.txt$|(^|\/)requirements\/[^/]+\.txt$/i
 const TEMPORARY = /^(\/private)?\/(tmp|var\/folders|dev)(\/|$)|\$\{?\w*(TMP|TEMP|SCRATCH)/i
