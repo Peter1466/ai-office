@@ -89,15 +89,33 @@ addEventListener('keydown', e => {
 })
 addEventListener('keyup', e => keys.delete(keyOf(e))); addEventListener('blur', () => keys.clear())
 
-const ray = new THREE.Raycaster(); let down = null
-renderer.domElement.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY] })
+const ray = new THREE.Raycaster(), REACH = 14; let down = null, pressed = null
+function aimAt(e) {
+  const r = renderer.domElement.getBoundingClientRect()
+  ray.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2), camera)
+  return r
+}
+// Somebody walking is small and moves on, so a click just beside them counts
+function findWalker(e, r) {
+  const toScreen = (pos, y) => { const v = new THREE.Vector3(pos.x, y, pos.z).project(camera); return new THREE.Vector3(r.left + (v.x + 1) / 2 * r.width, r.top + (1 - v.y) / 2 * r.height, 0) }
+  const at = new THREE.Vector3(e.clientX, e.clientY, 0), near = new THREE.Vector3()
+  const farFrom = w => new THREE.Line3(toScreen(w.body.pos, 0), toScreen(w.body.pos, 1.8)).closestPointToPoint(at, true, near).distanceTo(at)
+  return [...workers.values()].filter(w => w.body.isWalking).map(w => [farFrom(w), w]).sort((a, b) => a[0] - b[0]).find(([far]) => far < REACH)?.[1]
+}
+function findPerson(e) {
+  const r = aimAt(e), hit = ray.intersectObjects([...[...workers.values()].map(w => w.body.g), nabil.body.g])[0]
+  if (hit) return hit.object.userData.id === 'nabil' ? nabil : workers.get(hit.object.userData.id)
+  return findWalker(e, r)
+}
+renderer.domElement.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY]; pressed = office.room && findPerson(e) })
 renderer.domElement.addEventListener('pointerup', e => {
   const room = office.room
   if (!down || !room || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 6) return
-  const r = renderer.domElement.getBoundingClientRect()
-  ray.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2), camera)
-  const people = [...workers.values()], hit = ray.intersectObjects([...people.map(w => w.body.g), nabil.body.g])[0]
-  if (hit) return hit.object.userData.id === 'nabil' ? nabil.greet() : meet(workers.get(hit.object.userData.id))
+  // Whoever was there at the press, as they may have walked on by now
+  const person = pressed || findPerson(e), people = [...workers.values()]
+  if (person === nabil) return nabil.greet()
+  if (workers.has(person?.id)) return meet(workers.get(person.id))
+  aimAt(e)
   const owner = people.find(w => ray.intersectObjects(w.desk.screens)[0]); if (owner) return show(owner.id)
   const rack = Object.values(room.racks).find(r => ray.intersectObject(r.g)[0]); if (rack) return say(`${rack.name}: ${rack.note}. Agents come here when they query it.`)
   const sofa = ray.intersectObject(room.couch)[0]; if (sofa) return goSit(sofa.point)
