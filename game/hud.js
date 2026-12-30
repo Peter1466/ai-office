@@ -33,11 +33,28 @@ function doing(p) {
 const JOBS = { 'qa-tester': 'QA', 'Team lead': 'lead' }
 const jobOf = role => JOBS[role] || role.replace(/^.*:/, '').replace(/-/g, ' ')
 const since = ms => { const m = Math.max(1, Math.round(ms / 60000)); return m < 60 ? m + 'm' : Math.floor(m / 60) + 'h' }
+const sayAge = (at, now) => now - at < 60000 ? 'just now' : `${since(now - at)} ago`
 // Whether a check ran after the last edit, in words that only say what the log shows
 function proofLine(p, now) {
   const proof = p.proof; if (!proof) return ''
-  if (proof.state === 'passed') { const m = Math.floor((now - proof.checkedAt) / 60000); return m < 1 ? 'Checked just now' : `Checked ${since(now - proof.checkedAt)} ago` }
+  if (proof.state === 'passed') return 'Checked ' + sayAge(proof.checkedAt, now)
   return { failed: 'Check failed', stale: 'Edited since the last check', none: 'No check seen', unknown: "Can't tell if this was checked" }[proof.state]
+}
+const SKIPPED = { off: 'it is turned off', 'no-git': 'not a git repository', 'not-installed': 'Codex is not installed', 'not-signed-in': 'Codex is not signed in', 'no-tokens': 'no tokens left', 'model-refused': 'the model was refused', 'too-long': 'it took too long', failed: 'it failed' }
+// What Codex's last review said; no answer is never called running
+function reviewLine(r, now) {
+  if (!r) return ''
+  if (r.state === 'asked') return `Codex review, round ${r.round}: no answer yet · ${since(now - r.at)}`
+  if (r.state === 'approved') return r.isEdited ? 'Edited since Codex approved' : `Codex approved in round ${r.round} · ${sayAge(r.at, now)}`
+  if (r.state === 'changes') return `Codex asked for ${r.count === 1 ? '1 change' : `${r.count || ''} changes`.trim()} in round ${r.round}`
+  if (r.state === 'unclear') return 'Codex answered without a clear verdict'
+  return ['No Codex review', SKIPPED[r.reason]].filter(Boolean).join(': ') + (r.round > 1 ? `, round ${r.round}` : '')
+}
+// The review line borrows the colours of the check line
+const toneOf = r => r?.state === 'changes' || r?.isEdited && r.state === 'approved' ? 'stale' : r?.state === 'approved' ? 'passed' : 'none'
+function drawReview(p, now) {
+  const line = $('#card .review'), text = reviewLine(p.review, now)
+  line.hidden = !text; line.dataset.state = toneOf(p.review); set(line, text)
 }
 // A failed check is only worth a sign once the agent has stopped
 const hasStoppedOnFailure = p => p.proof?.state === 'failed' && p.status !== 'working' && p.status !== 'thinking'
@@ -216,7 +233,7 @@ export function closeCard() {
 // Somebody who went home has a task, a last step and a place, and nothing that is happening now
 function drawAway(p, data) {
   set($('#card h2'), p.name); set($('#card em'), 'Went home'); set($('#card .role'), placeLine(p.place)); set($('#card .task'), p.task); set($('#card .doing'), p.last); set($('#card .facts'), `went home ${ago(data.now - p.at)} ago`)
-  for (const sel of ['.blocked', '.proof', '.context']) $('#card ' + sel).hidden = true
+  for (const sel of ['.blocked', '.proof', '.review', '.context']) $('#card ' + sel).hidden = true
   drawFiles({ id: p.id }); $('#card ol').replaceChildren()
 }
 export function detail() {
@@ -227,7 +244,7 @@ export function detail() {
   $('#card').dataset.status = p.status; set($('#card h2'), p.name); set($('#card em'), labelOf(p)); set($('#card .role'), [toolName(p), p.role, p.model.replace(/^claude-/, ''), placeLine(p.place)].filter(Boolean).join(' · ')); set($('#card .task'), p.task)
   set($('#card .doing'), says(p)); set($('#card .facts'), [spent(p), p.busyMs && `${ago(p.busyMs)} working`, p.tool !== 'other' && `${p.tools} actions`, `here for ${ago(data.now - p.startedAt)}`, p.now && `this step ${ago(data.now - p.now.at)}`].filter(Boolean).join(' · '))
   const blocked = $('#card .blocked'); blocked.hidden = !p.blocker; if (p.blocker) set(blocked, /\d/.test(p.blocker.text) ? p.blocker.text : `${p.blocker.text} · ${since(data.now - p.blocker.since)}`)
-  drawProof(p, data); drawFiles(p)
+  drawProof(p, data); drawReview(p, data.now); drawFiles(p)
   const chat = $('#card .context'); chat.hidden = !p.context; set(chat, chatLine(p.context))
   $('#card ol').replaceChildren(...p.log.slice().reverse().map(e => {
     const li = document.createElement('li'), s = document.createElement('span'), m = document.createElement('small')
