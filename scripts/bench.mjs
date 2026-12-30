@@ -1072,7 +1072,7 @@ async function checkResume(check) {
     check(`the result ${status} is said, and ${isAgain ? 'it can be tried again' : 'the button is spent'}`, await text(said) === words && await isOff(one) !== isAgain && await run(`document.querySelector('${said}').getAttribute('role')`) === 'status')
   }
   await fresh(stops('ready')); await click(one); await answered('s0', 'gone'); const isSpent = await isOff(one)
-  for (let i = 0; i < 60 && await isOff(one); i++) { await sleep(200); await run('__step(5)') }
+  for (let i = 0; i < 60 && await isOff(one); i++) { await sleep(200); await post(stops('ready')); await run('__step(5)') }
   check('a stop that is still listed can be continued again after "It already went on"', isSpent && !await isOff(one) && await text(one) === 'Continue')
   await fresh(stops('early', 'sent', 'codex', 'terminal'))
   const clock = await run(`new Date(${soon}).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })`)
