@@ -85,6 +85,7 @@ Without settings, every running Claude Code and Codex session shows. To change t
   "nicknames": { "my very long session name": "Website" },
   "cannotMerge": ["my-company/app"],
   "workflow": true,
+  "explain": true,
   "codexReview": false,
   "decide": false,
   "notify": true
@@ -95,6 +96,7 @@ Without settings, every running Claude Code and Codex session shows. To change t
 - `nicknames`: a shorter name for a session.
 - `cannotMerge`: repos where someone else merges, so an approved PR there isn't shown as your move.
 - `workflow`: give every new Claude chat you start in Paseo the team workflow below. Off unless you turn it on.
+- `explain`: ask every new Claude or Codex chat you start in Paseo to explain things short and visual: the answer first, then small steps, tables and arrow lines, which **Read** draws as boxes. Off unless you turn it on.
 - `codexReview`: after Claude's own review, let Codex review medium and large tasks, at most twice. Needs `workflow` and a signed-in Codex. **It sends your code to OpenAI.** Off unless you turn it on.
 - `codexModel`: the model Codex reviews with. Empty means Codex's own default.
 - `notify`: a notification when an agent is stuck or stops with a failed check, or a chat outside Paseo asks you something. It contains no chat text. Off unless you turn it on, here or with the **Alerts** switch in the office.

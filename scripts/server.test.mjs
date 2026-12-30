@@ -623,6 +623,19 @@ test('the workflow goes to new Claude chats only when it is turned on, and keeps
   } finally { fs.rmSync(own, { force: true }); configure(BASE) }
 })
 
+test('new Claude and Codex chats are asked to explain short and visual only when that is turned on', async () => {
+  const { addWorkflow, EXPLAIN } = await load('workflow.ts')
+  try {
+    for (const provider of ['claude', 'codex']) {
+      const chat = { provider, systemPrompt: 'Be brief.' }
+      for (const off of [undefined, {}, { explain: false }, { explain: 'yes' }]) { configure(off); assert.equal(addWorkflow(chat), chat) }
+      configure({ explain: true }); assert.equal(addWorkflow(chat).systemPrompt, 'Be brief.\n\n' + EXPLAIN)
+    }
+    configure({ explain: true }); const other = { provider: 'opencode' }; assert.equal(addWorkflow(other), other)
+    configure({ explain: true, workflow: true }); assert.ok(addWorkflow({ provider: 'claude' }).systemPrompt.endsWith('\n\n' + EXPLAIN))
+    assert.equal(addWorkflow({ provider: 'codex' }).systemPrompt, EXPLAIN, 'the team workflow stays with Claude')
+  } finally { configure(BASE) }
+})
 const reviewing = { ...BASE, workflow: true, codexReview: true }
 const CLAUDE_CHAT = { provider: 'claude', systemPrompt: 'Be brief.' }
 const readText = file => fs.readFileSync(new URL('../' + file, import.meta.url), 'utf8').replaceAll('\r\n', '\n').trim()
