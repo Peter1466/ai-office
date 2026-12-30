@@ -424,6 +424,15 @@ test('a user prompt sent as blocks ends the pending calls', () => {
   assert.equal(s.read().people[0].now, null)
 })
 
+test('a teammate who was stopped leaves at once, and is back when asked for more', () => {
+  const stopped = [called('w1', 'Read', { file_path: '/tmp/demo/a' }), { ...asked('[Request interrupted by user for tool use]'), interruptedBySystem: true }]
+  const s = makeSession([asked('Start')], { status: 'busy', team: { film: { rows: stopped }, other: { rows: [called('w2', 'Read', { file_path: '/tmp/demo/b' })] } } })
+  const team = () => s.read().people.filter(p => !p.lead).map(p => p.id)
+  assert.deepEqual(team(), ['agent-other'])
+  fs.appendFileSync(path.join(s.file.slice(0, -6), 'subagents', 'agent-film.jsonl'), lines([asked('Go on')]))
+  assert.deepEqual(team().sort(), ['agent-film', 'agent-other'])
+})
+
 test('a handover from an idle lead is not a file clash', async () => {
   const touch = id => [called(id, 'Edit', { file_path: '/tmp/demo/handover.go' }), result(id)]
   const s = makeSession([asked('Start'), ...touch('v1'), said('Handing over.')], { team: { next: { rows: [...touch('v2'), called('v3', 'Read', { file_path: '/tmp/demo/a' })] } } })
@@ -5593,3 +5602,33 @@ test('a stopped Codex chat says why it has no Continue, and gets one once answer
     assert.deepEqual([(await resume({ needId: stopOf(broken.id).id }, paseo)).status, sent.length], ['sent', 1])
   } finally { codexAnswers.isOn = false }
 }))
+
+test('the settings are looked at once for a team, however large it is', () => {
+  const countLooks = size => {
+    const s = makeSession([asked('Start')], { team: Object.fromEntries(Array.from({ length: size }, (_, i) => [`large${size}-${i}`, { rows: [asked('Do it')] }])) })
+    s.read()
+    const look = fs.statSync
+    let looks = 0
+    fs.statSync = (file, ...more) => { looks += file === process.env.AGENT_OFFICE_SETTINGS; return look(file, ...more) }
+    try { s.read() } finally { fs.statSync = look }
+    fs.rmSync(path.join(process.env.CLAUDE_CONFIG_DIR, 'sessions', s.id + '.json'))
+    return looks
+  }
+  const small = countLooks(2)
+  assert.ok(small > 0)
+  assert.equal(countLooks(30), small)
+})
+
+test('a log that grows does not have the whole cache written again at once, and anything else does', () => {
+  const file = path.join(HOME, 'cache-seldom', 'pulls.json'), log = path.join(HOME, 'seldom.jsonl')
+  write(log, lines([asked('Start')]))
+  const script = `const fs = await import('node:fs'), { save, scanFile } = await import(${JSON.stringify(pathToFileURL(path.join(SERVER, 'scan.ts')).href)})
+    const sleep = ms => new Promise(r => setTimeout(r, ms)), readOffset = () => JSON.parse(fs.readFileSync(process.env.AGENT_OFFICE_CACHE, 'utf8')).scans[0][1].offset, said = []
+    const grow = async () => { fs.appendFileSync(${JSON.stringify(log)}, ${JSON.stringify(lines([asked('More')]))}); await scanFile(${JSON.stringify(log)}, false) }
+    await scanFile(${JSON.stringify(log)}, false); await sleep(2400); const first = readOffset(); said.push(first > 0)
+    await grow(); await sleep(2400); said.push(readOffset() === first)
+    save(); await sleep(2400); said.push(readOffset() > first)
+    console.log(said.join())`
+  const run = spawnSync(process.execPath, ['--input-type=module', '-e', script], { env: { ...process.env, AGENT_OFFICE_CACHE: file }, encoding: 'utf8' })
+  assert.equal(run.stdout.trim(), 'true,true,true', run.stderr)
+})

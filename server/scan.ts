@@ -130,7 +130,9 @@ function forgetOld(tally, now) {
 
 // What was learned is kept on disk, so the board is full again straight after a reload
 export const tallies = new Map(), opened = new Map(), views = new Map()
-let saving = null
+// What GitHub said and who is shown is kept at once. How far each log was read only saves reading its end again
+const SOON = 2000, LATER = 60_000
+let saving = null, savedBy = Infinity
 // All that is kept of a chat: never its name, its folder or its tool
 const CHAT_FIELDS = 'seenAt,isShown,show'
 // One kept by an earlier version is not known to be shown
@@ -148,9 +150,12 @@ function restore() {
     for (const [url, pr, readAt] of kept.views) views.set(url, { pr, readAt, askedAt: pr.state === 'merged' || pr.state === 'closed' ? Date.now() : 0, isBusy: false })
   } catch { /* first run, or an unreadable cache: everything is read again */ }
 }
-export function save() {
-  saving ||= setTimeout(() => {
-    saving = null
+export function save(wait = SOON) {
+  const by = performance.now() + wait
+  if (by >= savedBy) return
+  clearTimeout(saving); savedBy = by
+  saving = setTimeout(() => {
+    savedBy = Infinity
     const kept = {
       version: 10,
       // A half read line is read again next time, so the offset stops before it
@@ -163,7 +168,7 @@ export function save() {
       fs.writeFileSync(CACHE + '.tmp', JSON.stringify(kept), { mode: 0o600 })
       fs.renameSync(CACHE + '.tmp', CACHE)
     } catch { /* the cache is only a head start */ }
-  }, 2000)
+  }, wait)
   saving.unref?.()
 }
 restore()
@@ -176,7 +181,7 @@ export async function scanFile(file, isSide) {
   if (size < tally.offset || (tally.ino && ino !== tally.ino)) tallies.set(file, tally = newTally())
   tally.ino = ino
   if (size > tally.offset) {
-    save()
+    save(tally.isRead ? LATER : SOON)
     const translate = isCodexLog(file) ? createReader() : null
     for await (const chunk of fs.createReadStream(file, { start: tally.offset, end: size - 1, highWaterMark: 1024 * 1024 })) {
       tally.offset += chunk.length

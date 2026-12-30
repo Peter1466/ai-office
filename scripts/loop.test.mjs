@@ -1,11 +1,16 @@
-// The draw loop on a made-up clock. Run: node --test scripts/loop.test.mjs
+// The draw loop, the desk screens and the still parts, on a made-up clock. Run: node --test scripts/loop.test.mjs
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import * as THREE from 'three'
+import { bake, pin, rig } from '../game/bake.js'
+import { Person } from '../game/person.js'
 import { startLoop } from '../game/loop.js'
 
 globalThis.innerWidth = globalThis.innerHeight = 800
 globalThis.document = { hidden: false, addEventListener() {} }
 globalThis.IntersectionObserver = class { observe() {} }
+globalThis.matchMedia = () => ({ matches: false })
+const { paintScreen } = await import('../game/screen.js')
 
 function run(fps) {
   const seen = { frames: 0, shadows: 0, changes: [] }
@@ -101,4 +106,71 @@ test('a paused view draws nothing and still says it is seen; hidden says it is n
   setPaused(false)
   assert.equal(typeof tick, 'function'); assert.deepEqual(said, [true, false, true])
   document.addEventListener = was
+})
+
+// A screen that keeps the drawing steps of its last picture, and how often it was sent to the graphics card
+function makeScreen() {
+  const scr = { w: 640, h: 384, key: null, sent: 0, steps: [] }; let steps = []
+  scr.t = { set needsUpdate(_) { scr.sent++; scr.steps = steps; steps = [] } }
+  scr.ctx = new Proxy({}, {
+    get: (_, k) => k === 'measureText' ? s => ({ width: s.length * 11 }) : (...all) => { steps.push([k, ...all]); return { addColorStop() {} } },
+    set: (_, k, v) => { steps.push([k, v]); return true },
+  })
+  return scr
+}
+const START = Date.UTC(2025, 0, 1, 12), LINES = ['+const total = 1', ' return total', '-old line'], OUT = ['ok first', 'FAIL second', 'third 3']
+const SCREENS = {
+  code: { kind: 'code', peek: { lines: LINES } },
+  shell: { kind: 'terminal', peek: { lines: ['npm test'], out: OUT } },
+  'shell with no output': { kind: 'terminal', peek: { lines: ['npm test', 'and more'] } },
+  web: { kind: 'web', text: 'Reading a page', peek: { out: OUT } },
+  'web still loading': { kind: 'web', text: 'Reading a page' },
+  team: { kind: 'team', peek: { lines: ['Please look at this'] } },
+  search: { kind: 'read', peek: { lines: ['total'], out: OUT } },
+  reading: { kind: 'read', peek: { out: [...OUT, ...OUT, ...OUT, ...OUT] } },
+  'reading still loading': { kind: 'read', text: 'Reading a file' },
+}
+
+test('a desk screen always shows what a fresh drawing would, and is drawn again only when that differs', t => {
+  t.mock.timers.enable({ apis: ['Date'], now: START })
+  for (const [name, act] of Object.entries(SCREENS)) for (const status of ['working', 'thinking']) for (const isRunning of [true, false]) for (const isStill of [false, true]) {
+    const scr = makeScreen(), what = [name, status, isRunning, isStill].join(), doing = { ...act, at: START }; let sent = 0
+    for (let ms = 7; ms < 63_000; ms += ms < 9000 ? 13 : 331) {
+      t.mock.timers.setTime(START + ms)
+      const p = { status, name: 'Alex', log: [], [isRunning ? 'now' : 'lastAction']: doing }, fresh = makeScreen()
+      paintScreen(scr, p, ms / 1000, isStill); paintScreen(fresh, p, ms / 1000, isStill); sent++
+      assert.deepEqual(scr.steps, fresh.steps, `${what} at ${ms} ms`)
+    }
+    assert.ok(scr.sent < sent * .6, `${what}: sent ${scr.sent} times of ${sent}`)
+    if (isStill && !isRunning) assert.equal(scr.sent, 1, what)
+  }
+})
+
+test('a desk screen follows its person: another command, more output, another status', () => {
+  const scr = makeScreen(), at = Date.now(), p = { status: 'working', name: 'Alex', log: [], lastAction: { at, ...SCREENS.shell } }
+  const isRepainted = change => { const was = scr.sent; Object.assign(p, change); paintScreen(scr, p, 5, true); return scr.sent > was }
+  assert.equal(isRepainted({}), true); assert.equal(isRepainted({}), false)
+  assert.equal(isRepainted({ lastAction: { at, ...SCREENS.shell, peek: { lines: ['npm test'], out: [...OUT, 'fourth'] } } }), true)
+  assert.equal(isRepainted({ lastAction: { at, ...SCREENS.shell, peek: { lines: ['npm run page'], out: [...OUT, 'fourth'] } } }), true)
+  assert.equal(isRepainted({ status: 'thinking' }), true); assert.equal(isRepainted({ status: 'waiting' }), true); assert.equal(isRepainted({ status: 'working' }), true)
+})
+
+test('what never moves within its parent is worked out once, and still follows that parent', () => {
+  const root = new THREE.Group(), joint = new THREE.Group(); root.add(joint)
+  joint.add(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial())); bake(joint)
+  const [still] = joint.children
+  root.position.x = 3; joint.position.y = 2; root.updateMatrixWorld()
+  assert.deepEqual([still.matrixAutoUpdate, still.matrixWorld.elements.slice(12, 15)], [false, [3, 2, 0]])
+  rig(root, [joint], new THREE.Sphere())
+  const skin = root.children.find(o => o.isSkinnedMesh); root.position.x = 5; root.updateMatrixWorld()
+  assert.deepEqual([skin.matrixAutoUpdate, skin.matrixWorld.elements[12], skin.getVertexPosition(0, new THREE.Vector3()).x], [false, 5, .5])
+  const cup = new THREE.Object3D(); cup.position.set(0, 1, 0); joint.add(cup); pin(cup); root.updateMatrixWorld()
+  assert.deepEqual([cup.matrixAutoUpdate, cup.matrixWorld.elements.slice(12, 15)], [false, [5, 3, 0]])
+  assert.ok(skin.customDepthMaterial, 'the shadow of a skinned mesh has a material of its own')
+})
+
+test('what a person carries stays put in their hands, and follows them', () => {
+  const { g, items } = new Person('p1', {}); g.position.x = 4; g.updateMatrixWorld()
+  for (const [name, item] of Object.entries(items)) item.traverse(o => assert.equal(o.matrixAutoUpdate, false, name))
+  assert.ok(Math.abs(items.cup.matrixWorld.elements[12] - 4.265) < .001)
 })

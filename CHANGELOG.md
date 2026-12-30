@@ -4,6 +4,16 @@ To update: `paseo plugin update ai-office`
 
 **From 0.1.0:** run `paseo plugin update agent-office`. Your copy keeps the id `agent-office`, shows the new name, and keeps your settings. Only if you want the new id too: `paseo plugin remove agent-office`, then `paseo plugin install git:Peter1466/ai-office`.
 
+## 1.10.0
+
+- **Lighter while people work:** with eight agents at their desks, the open office makes your computer do about a quarter less work. It also saves its reading of your logs far less often.
+- **Show a hidden chat with one click:** Everyone and the list say how many chats your settings hide, and one click shows them.
+- **Clearer when stuck:** the first steps, an empty office and an old Paseo version now say what to do next, and the note about a new version fits the way you installed.
+- **Names hold still:** zoomed out, a name in a crowd stays under the pointer. Before, it could slip away and make all the others shake.
+- **A stopped helper leaves at once.** Before, one you had stopped could seem at work for 15 more minutes.
+- **Codex questions stay:** a question Codex asks while it keeps working now stays under **Needs you** until you write.
+- **Logs that can't be read:** the office says sooner when it can't read a Claude Code log.
+
 ## 1.9.0
 
 - **Change the model and the effort** of a chat on its card, without opening the chat. For Claude Code and Codex chats in Paseo. Only that chat changes, and no message is sent. For a large chat the card says first that its next message may read the chat again.

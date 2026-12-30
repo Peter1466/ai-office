@@ -87,6 +87,8 @@ export class Transcript {
     this.workedAt = 0
     // Codex logs no busy flag, so its turns are followed here
     this.isBusy = false; this.isDone = false; this.rowAt = 0
+    // Somebody stopped it, and nothing was asked of it since
+    this.wasInterrupted = false
     this.strangeRows = 0
     this.translate = isCodexLog(this.file) ? createReader() : null
   }
@@ -193,7 +195,7 @@ export class Transcript {
     // A command such as /usage, or a notification, goes on with nothing, so a stop stays
     if (isFromUser) { this.ask = this.final = null; this.workedAt = 0; this.stopped = '' }
     else if (this.said && findQuestion(this.said.text)) this.ask = this.said
-    this.said = null; this.isEnded = false
+    this.said = null; this.isEnded = false; this.wasInterrupted = false
   }
   // The same stop again, with nothing done in between, is still that stop. An answer from before is not what this turn came to
   stop(why, at, resetsAt = 0) { if (this.stopped !== why) this.stoppedAt = at; this.stopped = why; this.resetsAt = why === 'limit' ? resetsAt : 0; this.said = this.final = null; this.isEnded = false }
@@ -253,6 +255,7 @@ export class Transcript {
       const isFromUser = isUserRow(row)
       this.startTurn(isFromUser)
       if (isFromUser || typeof content === 'string') this.pending.clear()
+      this.wasInterrupted = resultText(content).startsWith('[Request interrupted')
     } else if (row.type === 'system' && row.subtype === 'turn_duration') {
       this.isBusy = false; this.isDone = true; this.pending.clear()
       if (row.stopped) this.stop(row.stopped, at, row.resetsAt)
