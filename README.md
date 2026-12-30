@@ -2,7 +2,7 @@
 
 Your Claude Code and Codex agents, working in a 3D office you can watch. Claude agents wear orange, Codex agents wear a black hoodie.
 
-![The office](docs/office.png)
+![Claude Code and Codex agents at work in a 3D office. One raises a question, it is answered with one click in the Needs you panel, and the agent goes back to work. Then a card shows an agent's progress, checks and tokens.](docs/office.webp)
 
 Every working agent is a person with a desk. Idle ones go home after 3 minutes and come back when they are needed. You see who is working, who is stuck, and what is waiting for you. (Nabil, who brings the coffee, is not an agent.)
 
