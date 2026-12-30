@@ -22,7 +22,7 @@ A test of speed compares a size with a quarter of it (`assertLinear`), not with 
 
 ## Machines
 
-- **Macs run on main only**, in `macs`: arm64 (`macos-15`) in two parts and Intel in three. GitHub often lets a Mac job wait 5 or 10 minutes for a machine, while the tests take 3. At most five macOS jobs run at once on the free plan, across all runs. `macs` is not part of `ok`, so it blocks no pull request, but `release` waits for it. A red run on main with only `macs` failed means the merge broke Macs, and nothing is released until that is fixed. Run the tests on a Mac before a merge that could.
+- **Macs run on main only**, in `macs`: arm64 (`macos-15`) in two parts and Intel in three. GitHub often lets a Mac job wait 5 or 10 minutes for a machine, while the tests take 3. At most five macOS jobs run at once on the free plan, across all runs. `macs` is not part of `ok`, so it blocks no pull request. `release` stops when a Mac test failed, and waits 3 minutes at most for the others (`scripts/wait-macs.sh`): when GitHub has no Mac free it releases with a warning, and the run stays open until they ran or were given up after 15 minutes. A red run on main with only `macs` failed means the merge broke Macs. Run the tests on a Mac before a merge that could.
 - **A job that "was not acquired by Runner"** never ran. Use "Re-run failed jobs". Nothing retries by itself: that would need a token that may write to Actions.
 
 The times and failures these choices rest on are in the pull request that made them.

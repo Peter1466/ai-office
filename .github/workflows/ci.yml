@@ -242,18 +242,24 @@ jobs:
           PASSED: ${{ join(needs.*.result, ' ') == 'success success success success success' }}
 
   release:
-    # Only after every check passed on main, Macs included. A version that is already released is left alone
+    # Only after ok on main, and never past a failed Mac test. A version that is already released is left alone
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-    needs: [ok, macs]
+    needs: ok
     runs-on: ubuntu-24.04
-    timeout-minutes: 3
+    timeout-minutes: 6
     permissions:
       contents: write
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       # No npm install in this job: nothing from the registry runs next to the token
+      - name: No Mac test failed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: bash scripts/wait-macs.sh
       - name: Publish the version if it is new
         env:
           GH_TOKEN: ${{ github.token }}
