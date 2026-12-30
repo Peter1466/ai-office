@@ -628,7 +628,7 @@ async function checkDecide(check) {
   await say('sent'); check('and says Denied', await text(state) === 'Denied')
   for (const [status, words] of [['gone', 'Already answered'], ['refused', "The office can't answer this one. Open the chat"], ['unsure', "Sent, but the office can't tell if it arrived. Look in the chat"], ['changed', 'It changed. Reading it again…']]) {
     await start(); await rest(); await click(allow); await say(status)
-    check(`a ${status} answer is said plainly and stays put`, await text(state) === words && await isOff(allow))
+    check(`the answer "${status}" is said plainly and stays put`, await text(state) === words && await isOff(allow))
   }
   await sent(); await post(ask({ command: 'npm run other', seal: 's5b' })); await run('__step(3)')
   check('the new reading of a changed one says to read it again', await text(state) === 'It changed since you read it. Read it again.' && !(await isOff(allow)))
