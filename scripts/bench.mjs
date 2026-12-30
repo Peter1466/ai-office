@@ -1,5 +1,5 @@
 // Runs the real page in headless Chrome: draw calls, frame rate and CPU, or repeatable screenshots.
-// node scripts/bench.mjs [perf|shots|list|smoke|panel|readme] [project root] [output folder]
+// node scripts/bench.mjs [perf|shots|list|smoke|panel|readme|video] [project root] [output folder]
 // ONLY=client,decide,stopped,blind,reader,proof runs only those parts of panel
 import fs from 'node:fs'
 import os from 'node:os'
@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 import { office, showcase, showcaseAnswer, showcaseTrees } from '../game/demo.mjs'
 import { seatPeople } from '../game/seats.mjs'
+import { makeFilm } from './video.mjs'
 
 const here = fileURLToPath(new URL('..', import.meta.url))
 const [mode = 'perf', root = here, out = path.join(os.tmpdir(), 'ai-office-bench')] = process.argv.slice(2)
@@ -2025,6 +2026,8 @@ if (mode === 'smoke') {
   await click('#card .close', 10); await click('#fit', 120); await click('#tabs [data-tab=needs]', 10)
   for (let i = 0; i < 9; i++) { await send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 690, y: 480, deltaX: 0, deltaY: -120 }); await run('__step(8)') }
   await run('__step(60)'); await picture('needs-you')
+} else if (mode === 'video') {
+  await makeFilm({ send, run, post, visit, html, game, root, out, here })
 } else if (mode === 'list') {
   const shot = async name => (await sleep(300), fs.writeFileSync(path.join(out, name + '.png'), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64')))
   const size = (width, height) => send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
