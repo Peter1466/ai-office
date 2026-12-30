@@ -34,6 +34,13 @@ const need = z.object({
 
 // Whether a check (test, build, lint) ran after the last edit; a fact from the log, never a judgement
 const proof = z.object({ state: z.enum(["passed", "failed", "stale", "none", "unknown"]), command: z.string(), checkedAt: z.number(), editedAt: z.number() });
+// What the review folder of a chat says about Codex's last review; the page owns the words
+const review = z.object({
+  state: z.enum(["asked", "approved", "changes", "unclear", "skipped"]), round: z.number(), count: z.number().default(0),
+  reason: z.enum(["", "off", "no-git", "not-installed", "not-signed-in", "no-tokens", "model-refused", "too-long", "failed"]).default(""),
+  // Whether the lead or the team changed a file after that review was asked for
+  at: z.number(), isEdited: z.boolean().default(false),
+});
 const file = z.object({ path: z.string(), at: z.number(), via: z.enum(["edit", "shell"]) });
 // Tokens held in the conversation now, and at the last time it was compacted
 const context = z.object({ used: z.number(), compactions: z.number(), tokensBeforeCompaction: z.number().optional() });
@@ -96,6 +103,7 @@ export const officeRpc = defineRpc({
       tokens: z.object({ input: z.number(), cached: z.number(), output: z.number() }).optional(),
       cost: z.string().optional(), busyMs: z.number().optional(),
       proof: proof.nullable().default(null), canAskCheck: z.boolean().default(false), context: context.nullable().default(null),
+      review: review.nullable().default(null),
       files: z.array(file).default([]), fileCount: z.number().default(0),
       // The turn is over, but a command it started in the background still runs
       isShellRunning: z.boolean().default(false),
