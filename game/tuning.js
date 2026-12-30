@@ -10,7 +10,7 @@ let watching = '', tuning = null, result = null
 // The panel reads the models only for the card that is open
 export function watchCard(id) {
   if (office.isDemo || watching === id) return
-  watching = id; tuning = result = null; send({ card: id })
+  watching = id; tuning = result = null; changedAt = -Infinity; send({ card: id })
 }
 // What was said about a change is over once Paseo reports another value later, such as one picked in the chat itself
 const SETTLED = 2000
@@ -22,13 +22,17 @@ const isResting = p => p.status === 'idle' || p.status === 'done'
 // Only the result of the last click of its kind counts
 export function takeTuned(got) {
   const key = keyOf(got.person, got.kind), asked = sent.get(key); if (asked?.stamp !== got.turn) return
-  sent.delete(key); if (got.person !== watching) return
+  sent.delete(key); changedAt = Date.now(); if (got.person !== watching) return
   const p = office.data.people.find(p => p.id === watching)
   result = { ...got, id: asked.id, at: Date.now(), isMidTurn: !!p && !isResting(p) }
 }
 
 const nameOf = (list, id) => stripControls(list.find(one => one.id === id)?.label || id)
 const isChanging = kind => sent.has(keyOf(watching, kind))
+// To apply some changes Paseo starts Claude anew, and for a moment the chat is in no reading
+const RESTART = 10000
+let changedAt = -Infinity
+export const isRestarting = id => watching === id && (isChanging('model') || isChanging('effort') || Date.now() - changedAt < RESTART)
 function sayResult({ offer }, p) {
   if (isChanging('model') || isChanging('effort')) return 'Changing…'
   if (!result) return ''

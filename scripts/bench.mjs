@@ -399,6 +399,8 @@ async function checkTuning(check) {
   await post(chat()); await run('__step(5)'); const rested = await text('.said'); await post(chat({ status: 'working' })); await run('__step(5)'); check('but not of a turn that starts later', rested === 'Effort is now Extra high.' && await text('.said') === rested)
   await post(chat()); await tell(); await pick(model, 'small'); await asked(); const first = await run('__turn'); await pick(model, 'old'); await asked(); await end({ turn: first, status: 'failed', reason: 'late' })
   check('of two quick picks the result of the first says nothing', await text('.said') === 'Changing…' && await value(model) === 'old'); await tell({ model: 'old' }); await end(); check('and the last one counts', await text('.said') === 'Model is now Old 4.')
+  // Paseo starts Claude anew for some changes, and a reading in between has nobody
+  const empty = chat(); empty.people.shift(); await post(empty); await run('__step(5)'); check('the card stays while the chat starts anew after a change', !await run(`document.querySelector('#card').hidden`)); await post(chat()); await run('__step(5)')
   // Real keys: a closed list picks by its first letter
   await tell(); await asked(); await run(`document.querySelector('#card ${model}').focus()`)
   for (const key of ['s', 'o']) { await send('Input.dispatchKeyEvent', { type: 'keyDown', key, code: 'Key' + key.toUpperCase(), windowsVirtualKeyCode: key.toUpperCase().charCodeAt(0), text: key }); await send('Input.dispatchKeyEvent', { type: 'keyUp', key, code: 'Key' + key.toUpperCase() }) }
@@ -416,6 +418,7 @@ async function checkTuning(check) {
   await asked(); await run(`document.querySelector('#card .close').click(); __step(5)`); check('closing the card says so', await asked() === '{"card":""}')
   await post(chat({ agentId: '' })); await openCard(); check('a chat outside Paseo has none', await isOff(box)); await run(`document.querySelector('#card .close').click()`); await post(chat()); await openCard(); check('a card opened again waits for its lists', await isOff(box) && await text('.said') !== 'Changing…')
   await tell(); await post({ error: 'lost' }); await run('__step(5)'); check('an office out of date changes nothing', await isOff(model, 'disabled') && await isOff(effort, 'disabled'))
+  await post(empty); await run('__step(5)'); check('but without a change the card of a chat that ended closes', await run(`document.querySelector('#card').hidden`)); await post(chat()); await openCard()
   const away = chat(); away.people.shift(); away.home = [{ id: 'p0', name: 'Worker 0', task: 'A task', agentId: 'agent-1', at: away.now, last: '', place: null, review: null, checkout: null, answer: null, recall: null, files: [] }]; await post(away); await run('__step(5)'); check('somebody who went home has none', await isOff(box) && !await run(`document.querySelector('#card').hidden`))
 }
 async function checkSpend(check) {

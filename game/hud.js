@@ -8,7 +8,7 @@ import { flipChoice, sayChoice } from './choices.js'
 import { drawProgress, drawSteps, shortStep } from './progress.js'
 import { sayHeld, sayCold } from './spend.js'
 import { drawCardResume } from './resume.js'
-import { drawTuning, watchCard } from './tuning.js'
+import { drawTuning, watchCard, isRestarting } from './tuning.js'
 
 // The side card gets its own drawing at the sharpness of the display, not a stretched copy of the small one
 export const cardScreen = { ctx: $('#screen').getContext('2d'), w: 640, h: 384, t: {} }
@@ -307,7 +307,7 @@ function drawAway(p, data) {
   drawRecall(p, data.now); drawReview(p, data.now); drawFiles({ id: p.id }); $('#card ol').replaceChildren()
 }
 export function detail() {
-  const data = office.data, p = findShown(office.openId); if (!p) return closeCard()
+  const data = office.data, p = findShown(office.openId); if (!p) return isRestarting(office.openId) ? undefined : closeCard()
   $('#card').classList.toggle('away', !!p.isAway); watchCard(p.isAway ? '' : p.id)
   $('#card .chat').hidden = !canChat(p.agentId); $('#card .chat').onclick = () => openChat(p.agentId)
   const read = $('#card .peruse'); read.hidden = !p.answer; read.disabled = office.isStale; read.onclick = () => openReader({ person: p.id, ...p }, read)
