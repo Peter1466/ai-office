@@ -74,7 +74,7 @@ const warning = z.object({
 export const officeRpc = defineRpc({
   name: "office.state",
   // An empty session means what was chosen last, or everyone; "selected" says which one it became
-  input: z.object({ session: z.string().default(""), isPanel: z.boolean().default(false) }),
+  input: z.object({ session: z.string().default(""), isPanel: z.boolean().default(false), agentId: z.string().default("") }),
   output: z.object({
     now: z.number(), selected: z.string(), left: z.number(),
     // Leads who went home: no desk, still listed with their chat

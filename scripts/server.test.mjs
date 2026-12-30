@@ -3010,6 +3010,38 @@ test('the office opens on everyone, then on what was chosen last while it is lis
   rememberView({ session: 'all' })
 })
 
+test('one chat chosen last follows the chat in front, and everyone stays everyone', () => {
+  configure({ ...BASE, show: ['demo'] })
+  const [a, b, away] = [makeSession([asked('Start')]), makeSession([asked('Start')]), makeSession([asked('Start')], { name: 'private chat' })]
+  for (const s of [a, b, away]) inPaseo(s)
+  const from = (s, want = '') => officeRpc.output.parse(officeState(want, s && 'agent-' + s.id)).selected
+  try {
+    assert.equal(from(b), 'all', 'nobody picked a chat')
+    rememberView({ session: a.id })
+    assert.deepEqual([from(a), from(b), from(null)], [a.id, b.id, a.id])
+    assert.equal(from(b, a.id), a.id, 'a pick in the office wins')
+    assert.equal(from(away), 'all', 'a hidden chat never shows another one in its place')
+    rememberView({ session: 'all' })
+    assert.equal(from(b), 'all')
+  } finally { rememberView({ session: 'all' }); configure(BASE) }
+})
+
+test('a chat has the name it has in Paseo, unless that is its first message cut short', () => {
+  const s = makeSession([asked('Start')], { name: 'demo from the tool' })
+  const nameIn = (title, extra = {}) => { configure({ ...BASE, nicknames: {}, ...extra }); inPaseo(s, { title }); const r = officeRpc.output.parse(officeState('all')); return [r.sessions.find(x => x.id === s.id)?.name, r.people.find(p => p.id === s.id)?.task] }
+  try {
+    assert.deepEqual(nameIn('shop'), ['shop', 'shop'])
+    assert.deepEqual(nameIn(null), ['demo from the tool', 'demo from the tool'])
+    assert.equal(nameIn('x'.repeat(60))[0], 'demo from the tool')
+    assert.equal(nameIn('password: Zq9xVb')[0], 'password: •••')
+    assert.equal(nameIn('shop', { show: ['shop'] })[0], 'shop')
+    assert.equal(nameIn('shop', { show: ['from the tool'] })[0], 'shop', 'the setting matches either name')
+    assert.equal(nameIn('shop', { show: ['other'] })[0], undefined)
+    assert.equal(nameIn('shop', { nicknames: { 'from the tool': 'Short' } })[0], 'Short')
+    assert.equal(nameIn('shop', { nicknames: { 'from the tool': 'Short', shop: 'Mine' } })[0], 'Mine')
+  } finally { configure(BASE) }
+})
+
 test('a kept Codex chat that shows up late is picked then', needsCodex, () => withCodex(async () => {
   configure(BASE)
   const s = makeThread(prompted('Start demo'))

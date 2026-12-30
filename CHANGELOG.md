@@ -4,6 +4,11 @@ To update: `paseo plugin update ai-office`
 
 **From 0.1.0:** run `paseo plugin update agent-office`. Your copy keeps the id `agent-office`, shows the new name, and keeps your settings. Only if you want the new id too: `paseo plugin remove agent-office`, then `paseo plugin install git:Peter1466/ai-office`.
 
+## 1.4.0
+
+- **The office follows you from chat to chat:** if it shows one chat, it now switches to the chat you open in Paseo. Before, it stayed on the last one picked in the office. **Everyone** stays everyone.
+- **Your chat names:** the office shows the name a chat has in Paseo. When that is only a long first message cut short, it shows the name Claude Code or Codex gave it. `show` and `nicknames` match either name.
+
 ## 1.3.0
 
 - **Read:** a long answer opens as a calm page beside the office. The opening words come first, each part is folded under its heading, and steps, tables and code have room. A line like "Request → Check → Reply" is drawn as boxes. Open it with **Read** above the message box of the chat, or at the top of the office. It stays when you write again, uses no tokens and works for Claude Code and Codex, also outside Paseo.

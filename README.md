@@ -94,7 +94,7 @@ Without settings, every running Claude Code and Codex session shows. To change t
 ```
 
 - `show`: only sessions whose name contains one of these. Questions from the others are still listed under "Other chats". After you change it, pull requests of chats that are already closed leave the list.
-- `nicknames`: a shorter name for a session.
+- `nicknames`: a shorter name for a session. Without one, a chat has the name you gave it in Paseo. `show` and `nicknames` match that name or the one Claude Code or Codex gave it.
 - `cannotMerge`: repos where someone else merges, so an approved PR there isn't shown as your move.
 - `workflow`: give every new Claude chat you start in Paseo the team workflow below. Off unless you turn it on.
 - `explain`: ask every new Claude or Codex chat you start in Paseo to explain things short and visual: the answer first, then small steps, tables and arrow lines, which **Read** draws as boxes. Off unless you turn it on.

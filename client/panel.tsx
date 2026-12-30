@@ -1,4 +1,4 @@
-import { openExternalUrl, type PluginAgentPanelProps, type PluginScreenProps, useRpc } from "@getpaseo/plugin/client";
+import { openExternalUrl, type PluginAgentPanelProps, type PluginScreenProps, useRpc, useWorkspaceLayout } from "@getpaseo/plugin/client";
 import { HtmlFrame, type HtmlFrameHandle } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -8,18 +8,31 @@ import { answerRpc, askCheckRpc, askFixRpc, decideRpc, dismissRpc, officeRpc, re
 import { page } from "./page";
 import { isWindowBehind, watchWindow } from "./web";
 
-export function OfficePanel({ theme, navigation }: PluginAgentPanelProps) {
-  return <OfficeView theme={theme} navigation={navigation} />;
+// The chat in front in this workspace; while the office itself has the focus, the one before it, and at first the one it was opened from
+function useChatInFront(workspaceId: string, openedFrom: string) {
+  const focused = useWorkspaceLayout(workspaceId, (state) => {
+    const tab = state.tabs.find((one) => one.id === state.focusedTabId);
+    return tab?.panelId === "paseo/agent" ? String(tab.params.agentId ?? "") : "";
+  });
+  const last = useRef(openedFrom);
+  if (focused) last.current = focused;
+  return last.current;
+}
+
+export function OfficePanel({ theme, navigation, workspaceId, params }: PluginAgentPanelProps) {
+  return <OfficeView theme={theme} navigation={navigation} agentId={useChatInFront(workspaceId, params.agentId)} />;
 }
 
 export function OfficeScreen({ theme, navigation }: PluginScreenProps) {
   return <OfficeView theme={theme} navigation={navigation} />;
 }
 
-// An empty session asks for the view chosen last
-function OfficeView({ theme, navigation }: Pick<PluginScreenProps, "theme" | "navigation">) {
+// An empty session asks for everyone or for one chat, as chosen last; agentId says which chat that is
+function OfficeView({ theme, navigation, agentId = "" }: Pick<PluginScreenProps, "theme" | "navigation"> & { agentId?: string }) {
   const frame = useRef<HtmlFrameHandle>(null);
-  const [session, setSession] = useState("");
+  // A pick holds until another chat comes to the front
+  const [picked, setPicked] = useState({ session: "", agentId });
+  const session = picked.agentId === agentId ? picked.session : "";
   const [isReady, setIsReady] = useState(false);
   const [isSeen, setIsSeen] = useState(true);
   const [isBehind, setIsBehind] = useState(isWindowBehind);
@@ -41,8 +54,8 @@ function OfficeView({ theme, navigation }: Pick<PluginScreenProps, "theme" | "na
   // What is on its way, so one click is never sent twice
   const sending = useRef(new Set<string>());
   const { data, error, refetch, isFetchedAfterMount } = useQuery({
-    queryKey: ["office", session],
-    queryFn: () => readOffice({ session, isPanel: true }),
+    queryKey: ["office", session, agentId],
+    queryFn: () => readOffice({ session, isPanel: true, agentId }),
     // Nothing is read for a view nobody sees, and less while another app is in front
     refetchInterval: !isSeen ? false : isBehind ? 5000 : 1000,
     retry: false,
@@ -217,7 +230,7 @@ function OfficeView({ theme, navigation }: Pick<PluginScreenProps, "theme" | "na
           if ("ready" in message) setIsReady(true);
           if ("isSeen" in message) setIsSeen(message.isSeen === true);
           if ("isFocused" in message) checkWindow();
-          if ("session" in message && typeof message.session === "string") setSession(message.session);
+          if ("session" in message && typeof message.session === "string") setPicked({ session: message.session, agentId });
           if ("open" in message && typeof message.open === "string") openChat(message.open);
           if ("url" in message && typeof message.url === "string") openPr(message.url);
           if ("summary" in message) sendSummary();
