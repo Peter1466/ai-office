@@ -31,7 +31,7 @@ const harness = `(() => {
   const raf = window.requestAnimationFrame.bind(window)
   window.__painted = () => new Promise(done => raf(() => raf(done)))
   if (location.hash !== '#virtual') { window.requestAnimationFrame = f => raf(t => { inFrame = false; f(t); if (inFrame) n.frames++ }); return }
-  let queue = [], clock = 1000; const RealDate = Date, START = new RealDate(2026, 0, 15, 14, 8, 0).getTime()
+  let queue = [], clock = 1000; const RealDate = Date, START = new RealDate(2026, 0, 15, location.search === '?night' ? 23 : 14, 8, 0).getTime()
   window.Date = class extends RealDate { constructor(...a) { a.length ? super(...a) : super(START + clock) } static now() { return START + clock } }
   performance.now = () => clock; window.requestAnimationFrame = f => queue.push(f)
   const timers = []; window.setInterval = f => timers.push(f); window.__timers = () => timers.forEach(f => f())
@@ -265,6 +265,9 @@ async function checkReview(check) {
   // Headless Chrome only calls a page focused after real input, and a row is held only in a focused one
   await send('Emulation.setFocusEmulationEnabled', { enabled: true })
   await size(1400, 900)
+  // The page follows the hour even when the list is all it ever shows
+  await visit(`http://127.0.0.1:${server.address().port}/?night#virtual`); await run('__step(2)'); await post(listed()); await run('__step(10)')
+  check('a page opened in the list at night is dark', await run(`document.body.classList.contains('night')`))
   // Before the first reading
   await start(); await click('#switch'); await post(projects()); await run('__step(10)')
   check('List pressed before the first reading is not undone by it', await isListed())
