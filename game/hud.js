@@ -3,6 +3,7 @@ import * as THREE from 'three'
 import { fit, screenHeight } from './screen.js'
 import { $, set, office, workers, LABEL, ago, canChat, openChat, watched, send, sendOnce, sent, SAID, statusOf, isTaken, sayAsk, placeLine, isShellBusy, labelOf, toolName, doubtLine, unreadLabel, maybeLine, orderChildren, findShown, sayCheckout, sayStopped, isHalted, lookOf } from './state.js'
 import { camera, renderer, frameAll, focusOn } from './view.js'
+import { openReader, closeReader } from './reader.js'
 
 // The side card gets its own drawing at the sharpness of the display, not a stretched copy of the small one
 export const cardScreen = { ctx: $('#screen').getContext('2d'), w: 640, h: 384, t: {} }
@@ -168,7 +169,8 @@ function drawTeam(d) {
     proof.dataset.state = p.proof?.state || ''; set(proof, proofLine(p, d.now)); proof.hidden = !p.proof || p.proof.state === 'unknown'
   }
   for (const h of d.home || []) {
-    const li = rowOf(h.id), isChat = canChat(h.agentId); li.onclick = () => isChat ? openChat(h.agentId) : show(h.id); li.disabled = false; home.push(li)
+    // With something to read, the card offers that and the chat
+    const li = rowOf(h.id), isChat = canChat(h.agentId) && !h.answer; li.onclick = () => isChat ? openChat(h.agentId) : show(h.id); li.disabled = false; home.push(li)
     const [name, role, where, task, step, link] = li.children
     li.dataset.status = 'done'; set(name, h.name); set(role, `Went home · ${ago(d.now - h.at)} ago`); drawCheckout(where, h.checkout); set(task, h.task); set(step, h.last)
     link.dataset.state = 'chat'; set(link, isChat ? 'Open chat' : 'Show details'); link.hidden = false
@@ -198,7 +200,7 @@ function spreadTags(list) {
   const put = [], head = $('#head').getBoundingClientRect(), overlapping = a => put.find(b => Math.abs(a.x - b.x) < (a.w + b.w) / 2 + 3 && a.y > b.y - b.h - 3 && a.y - a.h < b.y + 3)
   const isUnderHead = a => a.x - a.w / 2 < head.right && a.y - a.h < head.bottom
   const isHeld = a => a.el.matches(':hover, :focus-visible') ? 1 : 0
-  const panels = [$('#side'), $('#card')].map(e => e.getBoundingClientRect()).filter(r => r.width)
+  const panels = [$('#side'), $('#card'), $('#reader')].map(e => e.getBoundingClientRect()).filter(r => r.width)
   const isUnderPanel = a => panels.some(r => a.x + a.w / 2 > r.left && a.x - a.w / 2 < r.right && a.y > r.top && a.y - a.h < r.bottom)
   // A tag being pointed at is placed first, so it does not slide away from the pointer as it opens
   for (const a of list.filter(Boolean).sort((p, q) => isHeld(q) - isHeld(p) || q.y - p.y)) {
@@ -229,6 +231,7 @@ export function show(id, isKeepFocus) {
     // They may be in another chat, so everyone is read and the card opens with that reading
     office.wanted = id; return send({ session: 'all' })
   }
+  closeReader()
   if (!office.openId) opener = document.activeElement
   office.openId = id; focusOn(id); $('#card').hidden = false; $('#card').scrollTop = 0; document.body.classList.add('carded'); detail()
   if (!isKeepFocus) $('#card .close').focus({ preventScroll: true })
@@ -257,6 +260,7 @@ export function detail() {
   const data = office.data, p = findShown(office.openId); if (!p) return closeCard()
   $('#card').classList.toggle('away', !!p.isAway)
   $('#card .chat').hidden = !canChat(p.agentId); $('#card .chat').onclick = () => openChat(p.agentId)
+  const read = $('#card .peruse'); read.hidden = !p.answer; read.disabled = office.isStale; read.onclick = () => openReader({ person: p.id, ...p }, read)
   if (p.isAway) { $('#card').dataset.status = 'done'; return drawAway(p, data) }
   // The monitor would say the work is finished
   $('#card').classList.toggle('halted', !!p.stopped); $('#card').dataset.status = lookOf(p); set($('#card h2'), p.name); set($('#card em'), labelOf(p)); set($('#card .role'), [toolName(p), p.role, p.model.replace(/^claude-/, ''), placeLine(p.place)].filter(Boolean).join(' · ')); set($('#card .task'), p.task); drawCheckout($('#card .branch'), p.checkout, p.place)

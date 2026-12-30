@@ -3,7 +3,7 @@ import { HtmlFrame, type HtmlFrameHandle } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { View } from "react-native";
-import { answerRpc, askCheckRpc, askFixRpc, decideRpc, dismissRpc, officeRpc, rememberRpc, removeCommandRpc, setAlertsRpc, setupRpc, summaryRpc, worktreesRpc } from "../shared/office";
+import { answerRpc, askCheckRpc, askFixRpc, decideRpc, dismissRpc, officeRpc, readAnswerRpc, rememberRpc, removeCommandRpc, setAlertsRpc, setupRpc, summaryRpc, worktreesRpc } from "../shared/office";
 import { page } from "./page";
 import { isWindowBehind, watchWindow } from "./web";
 
@@ -34,6 +34,7 @@ function OfficeView({ theme, navigation }: Pick<PluginScreenProps, "theme" | "na
   const readSetup = useRpc(setupRpc);
   const readWorktrees = useRpc(worktreesRpc);
   const readRemoveCommand = useRpc(removeCommandRpc);
+  const fetchAnswer = useRpc(readAnswerRpc);
   // The worktrees the page was last given, which is all it may ask about or open from
   const worktrees = useRef<Awaited<ReturnType<typeof readWorktrees>>["rows"]>([]);
   // What is on its way, so one click is never sent twice
@@ -164,6 +165,21 @@ function OfficeView({ theme, navigation }: Pick<PluginScreenProps, "theme" | "na
       .finally(() => sending.current.delete(key));
   };
 
+  // Only an answer the latest reading lists for that person; its text goes to the page and nowhere else
+  const readAnswer = ({ person, id }: { person?: unknown; id?: unknown }) => {
+    if (typeof person !== "string" || typeof id !== "string") return;
+    const empty = { at: 0, isCut: false, intro: [], sections: [] };
+    const reply = (read: { status: "ready" | "gone" | "failed" }) => frame.current?.postMessage({ read: { ...empty, ...read, person, id } });
+    const isListed = !!data && ([...data.people, ...data.home].some((p) => p.id === person && p.answer?.id === id) || data.ready.some((r) => r.person === person && r.answer?.id === id));
+    if (!isListed) return reply({ status: data ? "gone" : "failed" });
+    const key = `read:${person}:${id}`;
+    if (sending.current.has(key)) return;
+    sending.current.add(key);
+    fetchAnswer({ person, id })
+      .then(reply, () => reply({ status: "failed" }))
+      .finally(() => sending.current.delete(key));
+  };
+
   // Only the three things the office can keep; a failed save costs nothing but the next opening
   const remember = ({ session, isList, isFolded }: { session?: unknown; isList?: unknown; isFolded?: unknown }) => {
     const chosen = { ...(typeof session === "string" && session.length <= 200 && { session }), ...(typeof isList === "boolean" && { isList }), ...(typeof isFolded === "boolean" && { isFolded }) };
@@ -199,6 +215,7 @@ function OfficeView({ theme, navigation }: Pick<PluginScreenProps, "theme" | "na
           if ("readWorktrees" in message && typeof message.readWorktrees === "boolean") sendWorktrees(message.readWorktrees);
           if ("removeCommand" in message && typeof message.removeCommand === "string") sendRemoveCommand(message.removeCommand);
           if ("answer" in message && typeof message.answer === "object" && message.answer !== null) answer(message.answer);
+          if ("readAnswer" in message && typeof message.readAnswer === "object" && message.readAnswer !== null) readAnswer(message.readAnswer);
           if ("decide" in message && typeof message.decide === "object" && message.decide !== null) decide(message.decide);
           if ("askCheck" in message && typeof message.askCheck === "string") askCheck(message.askCheck);
           if ("askFix" in message && typeof message.askFix === "string") askFix(message.askFix);
