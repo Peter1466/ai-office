@@ -9,6 +9,8 @@ const EVERY = 30_000
 const FORGOTTEN = 60 * 60_000
 const NEEDS = { question: 'has a question', plan: 'is waiting for plan approval', permission: 'needs a permission', reply: 'is waiting for your reply', background: 'has a background job waiting for you', stopped: 'stopped before it was done' }
 const WARNINGS = { stuck: 'An agent has been on one step for a long time', failing: 'An agent stopped with a failed check' }
+// Where a tap leads when there is no chat to open
+const OFFICE = { type: 'screen', screenId: 'office' }
 let timer = null, isPrimed = false, isBusy = false
 
 export function stopNotify() {
@@ -32,12 +34,12 @@ export function choose({ name, isOn }, notifications) {
 }
 
 function listNews({ needs, warnings, people }) {
-  const news = needs.filter(n => !n.agentId && !n.isOld).map(n => ({ key: n.id, body: `A ${n.tool === 'codex' ? 'Codex' : 'Claude'} chat ${NEEDS[n.kind]}` }))
+  const news = needs.filter(n => !n.agentId && !n.isOld).map(n => ({ key: n.id, body: `A ${n.tool === 'codex' ? 'Codex' : 'Claude'} chat ${NEEDS[n.kind]}`, open: OFFICE }))
   for (const w of warnings) {
     if (!WARNINGS[w.kind]) continue
     const agentId = people.find(p => p.id === w.people[0])?.agentId
     // A later stuck step or a later failed check is news again
-    news.push({ key: `${w.id}:${w.kind === 'stuck' ? w.at : w.checkedAt}`, body: WARNINGS[w.kind], ...(agentId && { open: { type: 'agent', agentId } }) })
+    news.push({ key: `${w.id}:${w.kind === 'stuck' ? w.at : w.checkedAt}`, body: WARNINGS[w.kind], open: agentId ? { type: 'agent', agentId } : OFFICE })
   }
   return news
 }

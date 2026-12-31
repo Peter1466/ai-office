@@ -115,6 +115,8 @@ export const officeRpc = defineRpc({
     // The last long answer of every chat shown, newest first
     answers: z.array(z.object({ person: z.string(), name: z.string(), agentId: z.string(), answer: z.object({ id: z.string(), at: z.number() }) })).default([]),
     needs: z.array(need).default([]), warnings: z.array(warning).default([]),
+    // Pull requests of open chats that GitHub could not be read for, so they are not in prs
+    prsUnread: z.number().default(0),
     prs: z.array(z.object({
       number: z.number(), title: z.string(), url: z.string(),
       state: z.enum(["draft", "open", "merged", "closed"]),
@@ -162,8 +164,10 @@ export const officeRpc = defineRpc({
       files: z.array(file).default([]), fileCount: z.number().default(0),
       // The turn is over, but a command it started in the background still runs
       isShellRunning: z.boolean().default(false),
-      // The last turn did not finish: an error of the provider, or a usage limit. An answer from before it is not its result
-      stopped: z.enum(["", "error", "limit", "login"]).default(""),
+      // The newest command still running in the background: its start, and its words (empty when not known)
+      shell: z.object({ text: z.string(), at: z.number() }).nullable().default(null),
+      // The last turn did not finish: an error of the provider, a usage limit, no sign-in or no model. An answer from before it is not its result
+      stopped: z.enum(["", "error", "limit", "login", "model"]).default(""),
       // Codex only: it may be waiting for an approval, which its log never says; or its log is in a shape not read yet
       isMaybeWaiting: z.boolean().default(false), isUnreadable: z.boolean().default(false),
       // Why this may not be true: no log, a log that failed or is in an unknown shape, an unknown state, or Paseo not answering
@@ -220,7 +224,8 @@ export const countRpc = defineRpc({
   name: "office.count",
   input: z.object({}),
   // answers: the chats in Paseo with a long answer to read, for the pill over their message box
-  output: z.object({ needs: z.number(), answers: z.array(z.object({ agentId: z.string(), person: z.string(), id: z.string() })).default([]) }),
+  // others: all the panel lists under "Other chats": left-out chats, unlisted agents and background jobs
+  output: z.object({ needs: z.number(), others: z.number().default(0), answers: z.array(z.object({ agentId: z.string(), person: z.string(), id: z.string() })).default([]) }),
 });
 
 // Asks the chat that opened a pull request to fix it, on the user's click; the words are fixed on the server

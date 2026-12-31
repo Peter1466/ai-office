@@ -21,7 +21,7 @@ import { resumeOf } from './resume.ts'
 import { view } from './keep.ts'
 import { PASEO } from './paths.ts'
 import { placeOf } from './place.ts'
-import { isAwaiting, listMates, opened, openedBy, rememberChats, tallies } from './scan.ts'
+import { findNewestRun, listMates, opened, openedBy, rememberChats, tallies } from './scan.ts'
 import { fingerprintShow, isShownName, isStandingTeam, listChoices, nicknameOf } from './settings.ts'
 import { listShows } from './shows.ts'
 import { writeSummary } from './summary.ts'
@@ -306,7 +306,7 @@ function pullRequests(sessions, records, live, isEverybody) {
   const prs = listed.map(url => states.get(url)).filter(Boolean)
   return {
     prs: prs.map(({ paths, head, isConflicting, isMergeUnknown, ...pr }) => ({ ...pr, sameFiles: sameFilesOf({ ...pr, paths }, prs), isChatClosed: !urls.get(pr.url).opener, ...offerFix({ ...pr, head, isConflicting }, urls.get(pr.url).opener, records) })),
-    isReading: !listed.every(isSettled), isUnread: listed.some(url => urls.get(url).opener && isUnreadable(url)),
+    isReading: !listed.every(isSettled), unread: listed.filter(url => urls.get(url).opener && isUnreadable(url)).length,
   }
 }
 
@@ -431,7 +431,7 @@ function readOffice(asked, isCounting = false, agentId = '') {
       const room = { session: s, record, name: nick(s.name, s.title), people: mine }
       const place = record ? null : placeOf(s)
       const requests = readRequests(s, record, mine, roster.fresh)
-      const asked = unanswered(needsOf({ ...room, now, requests, readAt: roster.fresh?.at })).map(n => ({ ...n, place, resume: resumeOf(n, s, record, mine[0].t.resetsAt, now) }))
+      const asked = unanswered(needsOf({ ...room, now, requests, readAt: roster.fresh?.at })).map(n => ({ ...n, place, resume: resumeOf(n, s, record, mine[0].t, now) }))
       // An old reply raises no sign and keeps nobody at a desk
       const fresh = asked.filter(n => !n.isOld)
       for (const p of mine) {
@@ -454,7 +454,11 @@ function readOffice(asked, isCounting = false, agentId = '') {
         p.blocker = blockerOf(p, room, fresh, now)
         if (tally?.isRead) {
           // Only a terminal chat says "shell"; for the others the log tells
-          p.isShellRunning ||= p.lead && p.status === 'idle' && !p.isShellOver && isAwaiting(tally, Math.max(p.startedAt, now - SHELL_HOLDS))
+          const run = p.lead && p.status === 'idle' && !p.isShellOver ? findNewestRun(tally, Math.max(p.startedAt, now - SHELL_HOLDS)) : undefined
+          const step = run && p.t.log.find(e => e.id === run[0])
+          p.isShellRunning ||= !!run
+          // Only a shell command's step says what runs; a monitor's does not
+          p.shell = run ? { text: step?.name === 'Bash' ? step.text : '', at: step?.at ?? run[1].at } : null
           p.tokens = { ...tally.tokens }; p.busyMs = tally.busy
           Object.assign(p, filesOf(tally, s.cwd))
           const mates = p.lead ? teamTallies(s, file) : []
@@ -517,7 +521,7 @@ function readOffice(asked, isCounting = false, agentId = '') {
   // Hidden ones too, and on every count: the last name a chat had says whether its pull requests are shown
   rememberChats(live.map(s => ({ id: s.sessionId, isShown: isShown(s) })), now)
   // A count is asked all day long, so it never reaches GitHub
-  const { prs, isReading, isUnread } = isCounting ? { prs: [], isReading: false, isUnread: false } : pullRequests(chosen, records, live, want === 'all')
+  const { prs, isReading, unread } = isCounting ? { prs: [], isReading: false, unread: 0 } : pullRequests(chosen, records, live, want === 'all')
   const warnings = isCounting ? [] : warningsOf(everyone, fileOf, now)
   const flagged = new Set([...needs.filter(n => !n.isOld), ...warnings].flatMap(x => x.people || x.person))
   const gone = new Set(people.filter(p => isResting(p, { want, people, flagged, tally: fileOf(p), now })))
@@ -530,7 +534,7 @@ function readOffice(asked, isCounting = false, agentId = '') {
     answers: everyone.filter(p => p.answer).map(p => ({ person: p.id, name: p.task, agentId: p.agentId, answer: p.answer })).sort((a, b) => b.answer.at - a.answer.at),
     // Alive but left out by the "show" setting, which must not read as ended
     isHidden: want === 'all' ? !sessions.length && !listed.length && live.length + others.length > 0
-      : !chosen.length && (live.some(s => s.sessionId === want) || others.some(o => !o.isListed && OTHER + o.agent.id === want)), prs, update: isCounting ? null : newVersion(), choices: listChoices(),
+      : !chosen.length && (live.some(s => s.sessionId === want) || others.some(o => !o.isListed && OTHER + o.agent.id === want)), prs, prsUnread: unread, update: isCounting ? null : newVersion(), choices: listChoices(),
     shows: isCounting ? [] : listShows({ records, live, agents: agents.map(o => o.agent) }, want, agentId),
     // The chat being looked at comes first. Longest stuck first among those holding a chat, newest first among the rest
     needs: needs.sort((a, b) => !!a.isOther - !!b.isOther || !!a.isOld - !!b.isOld || isOwn(b) - isOwn(a) || rankOf(a) - rankOf(b) || (rankOf(a) ? b.at - a.at : a.at - b.at)), warnings: warnings.sort((a, b) => b.at - a.at),
@@ -548,7 +552,7 @@ function readOffice(asked, isCounting = false, agentId = '') {
       // Until Paseo has answered, the chat asked for must not read as ended
       ...(!roster.listed && want.startsWith(OTHER) ? [{ id: want, name: 'Chat', project: '' }] : [])],
   }
-  return { state, isScanning, isReading: isScanning || isReading, isUnread }
+  return { state, isScanning, isReading: isScanning || isReading, isUnread: unread > 0 }
 }
 export const officeReading = readOffice
 
@@ -590,7 +594,8 @@ export const officeState = (want, agentId) => readOffice(want, false, agentId).s
 // What the panel's badge shows, over every chat
 export function countNeeds() {
   const { needs, answers } = readOffice('all', true).state
-  return { needs: needs.filter(n => !n.isOther && !n.isOld).length, answers: answers.filter(a => a.agentId).map(a => ({ agentId: a.agentId, person: a.person, id: a.answer.id })) }
+  const fresh = needs.filter(n => !n.isOld), others = fresh.filter(n => n.isOther).length
+  return { needs: fresh.length - others, others, answers: answers.filter(a => a.agentId).map(a => ({ agentId: a.agentId, person: a.person, id: a.answer.id })) }
 }
 
 export const officeSummary = session => {

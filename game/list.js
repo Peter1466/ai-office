@@ -1,6 +1,6 @@
 // The plain list view: everyone in view as rows, the most urgent first, without the 3D office.
 import { $, set, office, watched, canChat, openChat, send, isShellBusy, labelOf, sent, toolName, waited, orderChildren, doubtLine, hasModifier, sayStopped, sayCheckout, nameCheckout, sayCount } from './state.js'
-import { show, closeCard, says, proofLine } from './hud.js'
+import { show, closeCard, says, findLongRun, proofLine } from './hud.js'
 import { drawSteps, sayLeft, sayStep } from './progress.js'
 import { emptyOffice, offerHelp } from './inbox.js'
 import { passFocus } from './shows.js'
@@ -29,12 +29,12 @@ $('#switch').onclick = () => chooseView(!office.isList)
 function readRow(p, d) {
   const need = watched(d.needs).filter(n => n.person === p.id).sort((a, b) => a.at - b.at)[0], ready = (d.ready || []).find(r => r.person === p.id && !r.isOld)
   const idle = p.lastAction?.at ?? p.startedAt
-  const [rank, status, state, since, text = says(p)] = need?.kind === 'stopped' ? [0, 'stopped', sayStopped(p) || 'Stopped', need.at, need.text]
+  const [rank, status, state, since, text = says(p, false)] = need?.kind === 'stopped' ? [0, 'stopped', sayStopped(p) || 'Stopped', need.at, need.text]
     : need || p.status === 'waiting' || p.blocker?.kind === 'you' ? [0, 'waiting', 'Needs you', need?.at ?? p.blocker?.since ?? p.now?.at ?? idle, need?.text]
     : p.stopped ? [2, 'stopped', sayStopped(p), idle, '']
     : ready ? [1, 'ready', 'Ready to look at', ready.at, ready.text]
     : p.blocker?.kind === 'stuck' ? [2, 'stuck', 'Stuck', p.blocker.since]
-    : p.status === 'working' || p.status === 'thinking' || isShellBusy(p) ? [3, isShellBusy(p) ? 'shell' : p.status, labelOf(p), p.now?.at ?? idle]
+    : p.status === 'working' || p.status === 'thinking' || isShellBusy(p) ? [3, isShellBusy(p) ? 'shell' : p.status, labelOf(p), (isShellBusy(p) ? p.shell?.at : null) ?? p.now?.at ?? idle]
     : [4, p.status, labelOf(p), idle]
   // Busy rows sort by when they started, so a new step does not reshuffle them
   return {
@@ -42,6 +42,7 @@ function readRow(p, d) {
     name: p.name,
     role: [toolName(p), p.role].filter(Boolean).join(' · '),
     task: p.task,
+    running: findLongRun(p)?.text,
     agentId: p.agentId,
     checkout: p.checkout,
     doubt: doubtLine(p),
@@ -113,7 +114,7 @@ function drawRow(r, now) {
   set(state, r.isGone ? 'Gone' : r.state); set(name, r.name); set(role, r.role); set(at, nameCheckout(r.checkout)); at.title = sayCheckout(r.checkout); set(time, r.isGone ? '' : waited(now - r.since))
   // A doubt comes before the task, so a narrow row never cuts it off
   set(does, (r.doubt ? [r.doubt, r.task] : [[r.step, r.left].filter(Boolean).join(', '), r.proof, r.task, r.text]).filter(Boolean).join(' · ')); does.title = does.textContent
-  tell(b, 'aria-label', [r.name, (r.isGone ? 'gone' : r.state.toLowerCase()), !r.isGone && spoken(now - r.since), r.step, r.left, r.proof, r.task, r.doubt, sayCheckout(r.checkout), r.spend].filter(Boolean).join(', '))
+  tell(b, 'aria-label', [r.name, (r.isGone ? 'gone' : r.state.toLowerCase()), !r.isGone && spoken(now - r.since), !r.isGone && r.running, r.step, r.left, r.proof, r.task, r.doubt, sayCheckout(r.checkout), r.spend].filter(Boolean).join(', '))
   // This line makes a row taller, so it comes and goes only while nobody is on the rows
   if (!isHeld()) spend.hidden = !r.spend
   set(spend, r.spend || ''); spend.title = spend.textContent
