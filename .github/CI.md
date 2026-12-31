@@ -4,7 +4,7 @@ Runs on every pull request and on main (`.github/workflows/ci.yml`). Require the
 
 | Job | Fails when | Run it locally |
 |---|---|---|
-| `check` | install or typecheck fails, a generated file is stale, a prop is lost, or the built page does not draw and open its panel | `npm run page`, `npx tsc --noEmit`, `node scripts/inventory.mjs`, `node scripts/boot.mjs` |
+| `check` | install or typecheck fails, a generated file is stale, the workflow leaves out a test file, a test part or a job, a prop is lost, or the built page does not draw and open its panel | `npm run page`, `npx tsc --noEmit`, `node --test scripts/ci.test.mjs`, `node scripts/inventory.mjs`, `node scripts/boot.mjs` |
 | `walls` | a walking route or keyboard step crosses the glass | `node scripts/walls.mjs` |
 | `tests` | a test fails on Linux or Windows | `node --test scripts/server.test.mjs scripts/loop.test.mjs scripts/logs.test.mjs`, `node --test scripts/reach.test.mjs`, `node scripts/check.mjs` |
 | `load` | installing the checkout from git into a fresh daemon of the oldest supported Paseo does not reach "running" | `node scripts/load.mjs` |
@@ -12,11 +12,11 @@ Runs on every pull request and on main (`.github/workflows/ci.yml`). Require the
 
 `load-newest` does the same on the newest published Paseo. It is not part of `ok`: a failure is a warning on the run and in its summary, and blocks nothing.
 
-`ok` passes only when every job it needs says `success`. A failed, cancelled or skipped one makes it red. A new job that must pass goes in its `needs` and adds one `success` to the string it compares.
+`ok` passes only when every job it needs says `success`. A failed, cancelled or skipped one makes it red. A new job that must pass goes in its `needs` and adds one `success` to the string it compares. A job that must not block goes in the `REPORTS` list of `scripts/ci.test.mjs`, with the reason. `check` fails when a job is in neither, or when the two counts differ.
 
 ## Test parts
 
-`tests` runs `server.test.mjs` in three parts on Linux and Windows, each on its own runner; `macs` has two parts on arm64 and three on Intel. To run one part, as CI does: `TEST_SHARD=2/3 node --test scripts/server.test.mjs`. A test must not depend on an earlier one, or it fails in its part. The parts listed for a system in the matrix must all be there, or the missing tests never run.
+`tests` runs `server.test.mjs` in three parts on Linux and Windows, each on its own runner; `macs` has two parts on arm64 and three on Intel. To run one part, as CI does: `TEST_SHARD=2/3 node --test scripts/server.test.mjs`. A test must not depend on an earlier one, or it fails in its part. `scripts/ci.test.mjs`, run by `check`, fails when a system in `tests` or `macs` does not list each of its parts once. It also fails when a `scripts/*.test.mjs` file is not on a `node --test` line of both jobs (its own file runs in `check` only), and when an action in a workflow is not pinned to a commit or a checkout keeps its token.
 
 A test of speed compares a size with a quarter of it (`assertLinear`), not with a fixed time, as runners differ widely in speed.
 
