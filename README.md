@@ -6,6 +6,22 @@ Your Claude Code and Codex agents, working in a 3D office you can watch. Claude 
 
 Every working agent is a person with a desk. Idle ones go home after 3 minutes and come back when they are needed. You see who is working, who is stuck, and what is waiting for you. (Nabil, who brings the coffee, is not an agent.)
 
+It is free and open source ([MIT](LICENSE)). You need your own Claude Code or Codex.\
+It has no server of its own and no telemetry. It contacts only GitHub: your own `gh` for pull requests, and a daily look for a newer version.\
+It adds one way for your code to reach OpenAI, a Codex review of Claude's work: only if you turn on Codex reviews or click **Ask Codex**. See [Privacy](#privacy).
+
+## Install
+
+Open Claude Code in any folder and paste this:
+
+```text
+Set up https://github.com/Peter1466/ai-office for me.
+```
+
+Claude follows [SETUP.md](SETUP.md) and asks you before it installs an app or turns plugins on. With only Codex, or to do it by hand, see [Set it up yourself](#set-it-up-yourself).
+
+## What you see
+
 - **In the sidebar:** an AI Office row counts what needs you and opens the office full screen. It shows "?" when the count can't be read. **Open AI Office** in the Command Center does the same.
 - **Other agents** that Paseo runs, such as OpenCode or Copilot, get a desk: working, waiting for you or stopped with an error. Answer them in their chat.
 - **Needs you:** every question an agent is waiting on, also one without a question mark, such as "Let me know which one you prefer" (English and Arabic). Click an option to answer it there, or open the chat. Long questions open in the chat, so you never answer one you can't read in full. Most questions are plain text: type your answer there. A chat running outside Paseo is shown with its app and folder, but you can't open or answer it from here. **Dismiss** clears a reply you don't need to answer, and replies older than a day fold away.
@@ -41,11 +57,7 @@ It shows **your own** agents, read from the Claude Code and Codex sessions on yo
 
 ## Set it up with Claude
 
-Open Claude Code in any folder and paste this:
-
-> Set up https://github.com/Peter1466/ai-office for me.
-
-Claude installs [Paseo](https://paseo.sh) if you don't have it (or gives you the download), adds the office, and shows you where to open it. It asks you before it installs an app or turns plugins on.
+After you paste the line under [Install](#install), Claude installs [Paseo](https://paseo.sh) if you don't have it (or gives you the download), adds the office, and shows you where to open it.
 
 **If you are Claude:** the exact steps are in [SETUP.md](SETUP.md) ([plain text](https://raw.githubusercontent.com/Peter1466/ai-office/main/SETUP.md)). Read all of it first, then follow it in order. You don't need to clone this repo.
 
@@ -55,6 +67,7 @@ You need:
 
 - [Claude Code](https://code.claude.com/docs/en/setup) or [Codex](https://developers.openai.com/codex/cli), signed in. Both work side by side.
 - [Paseo](https://paseo.sh/download) 0.22.4 or newer. The office is a plugin that runs inside it.
+- [git](https://git-scm.com/downloads). Paseo downloads the office with it.
 - Optional: the [GitHub CLI](https://cli.github.com), signed in, for the PR list
 
 Then:
@@ -213,6 +226,9 @@ On a Mac, if `paseo` is not found, use `/Applications/Paseo.app/Contents/Resourc
 
 | What you see | What to do |
 |---|---|
+| The install fails | Check that `git --version` works, then read `paseo plugin logs ai-office` |
+| Your Paseo is older than 0.22.4 | Update it: `brew upgrade --cask --greedy paseo` if Homebrew installed it, otherwise [download it](https://paseo.sh/download). Then reopen Paseo |
+| `paseo` is not found | On a Mac, use `/Applications/Paseo.app/Contents/Resources/bin/paseo`, or do it in **Settings → Plugins** |
 | AI Office says "blocked", or there is no AI Office in the sidebar | Open it in **Settings → Plugins** and choose **Allow on this device** |
 | No Office button | Check that plugins are on, and that `paseo plugin ls` shows `ai-office` as `running` |
 | Nobody in the office | Start a Claude Code or Codex chat. Only running sessions show, and agents with nothing to do go home after 3 minutes (the Team list still shows chats that went home). **See a demo** shows made-up people |
