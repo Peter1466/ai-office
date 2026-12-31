@@ -7,7 +7,7 @@ Runs on every pull request and on main (`.github/workflows/ci.yml`). Require the
 | `check` | install or typecheck fails, a generated file is stale, the workflow leaves out a test file, a test part or a job, a prop is lost, or the built page does not draw and open its panel | `npm run page`, `npx tsc --noEmit`, `node --test scripts/ci.test.mjs`, `node scripts/inventory.mjs`, `node scripts/boot.mjs` |
 | `walls` | a walking route or keyboard step crosses the glass | `node scripts/walls.mjs` |
 | `tests` | a test fails on Linux or Windows | `node --test scripts/server.test.mjs scripts/loop.test.mjs scripts/logs.test.mjs`, `node --test scripts/reach.test.mjs`, `node scripts/check.mjs` |
-| `load` | installing the checkout from git into a fresh daemon of the oldest supported Paseo does not reach "running" | `node scripts/load.mjs` |
+| `load` | installing the checkout from git into a fresh daemon of the oldest supported Paseo does not reach "running", or the installed plugin does not answer with a made-up chat as a person and serve its page bundle | `npm ci --prefix .github/paseo --ignore-scripts`, then `PASEO_BIN=.github/paseo/node_modules/.bin/paseo node scripts/load.mjs` |
 | `rules` | a key or private name is found, or shipped files changed without a new version and CHANGELOG.md section | `node scripts/scan.mjs`, `BASE=origin/main node scripts/release.mjs` |
 
 `load-newest` does the same on the newest published Paseo. It is not part of `ok`: a failure is a warning on the run and in its summary, and blocks nothing.
@@ -75,4 +75,5 @@ After a merge, the same checks run on `main`. When they pass, on Intel Macs too,
 ## Upkeep
 
 - The Paseo version used by `load` is pinned in `.github/paseo/`. To move it, change the version there and run `npm install --package-lock-only --ignore-scripts`. It must equal the oldest version in `paseo-plugin.json`, or `load` fails.
+- `load` asks the plugin through the client library that comes with the pinned CLI, which that package marks as internal. `load-newest` runs the same script, so if the newest Paseo moved that library it shows a warning, as for any failure of that job.
 - A pull request runs its own copy of the workflow and scripts, so read changes to `.github/` and `scripts/` with care.
