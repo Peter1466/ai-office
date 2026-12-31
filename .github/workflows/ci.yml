@@ -154,6 +154,8 @@ jobs:
       # No npm install in this job: nothing from the registry runs next to the token
       - name: Find Mac parts that got no machine
         id: sort
+        # Skipped when the run was cancelled, so no parts are listed and mac-again does not start
+        if: ${{ !cancelled() }}
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -169,7 +171,8 @@ jobs:
   # Not named "macs...", so wait-macs.sh does not read it
   mac-again:
     needs: mac-missed
-    if: ${{ !cancelled() && needs.mac-missed.outputs.parts != '' && needs.mac-missed.outputs.parts != '[]' }}
+    # always(): !cancelled() has not been seen to run after a Mac job without a machine
+    if: ${{ always() && needs.mac-missed.outputs.parts != '' && needs.mac-missed.outputs.parts != '[]' }}
     strategy:
       fail-fast: false
       matrix:
