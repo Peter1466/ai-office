@@ -7,7 +7,7 @@ Runs on every pull request and on main (`.github/workflows/ci.yml`). Require the
 | `check` | install or typecheck fails, a generated file is stale, a prop is lost, or the built page does not draw and open its panel | `npm run page`, `npx tsc --noEmit`, `node scripts/inventory.mjs`, `node scripts/boot.mjs` |
 | `walls` | a walking route or keyboard step crosses the glass | `node scripts/walls.mjs` |
 | `tests` | a test fails on Linux or Windows | `node --test scripts/server.test.mjs scripts/loop.test.mjs scripts/logs.test.mjs`, `node --test scripts/reach.test.mjs`, `node scripts/check.mjs` |
-| `load` | installing the checkout from git into a fresh daemon of the oldest supported Paseo does not reach "running", or the installed plugin does not answer with a made-up chat as a person and serve its page bundle | `node scripts/load.mjs` |
+| `load` | installing the checkout from git into a fresh daemon of the oldest supported Paseo does not reach "running", or the installed plugin does not answer with a made-up chat as a person and serve its page bundle | `npm ci --prefix .github/paseo --ignore-scripts`, then `PASEO_BIN=.github/paseo/node_modules/.bin/paseo node scripts/load.mjs` |
 | `rules` | a key or private name is found, or shipped files changed without a new version and CHANGELOG.md section | `node scripts/scan.mjs`, `BASE=origin/main node scripts/release.mjs` |
 
 `load-newest` does the same on the newest published Paseo. It is not part of `ok`: a failure is a warning on the run and in its summary, and blocks nothing.

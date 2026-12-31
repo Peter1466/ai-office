@@ -14,8 +14,8 @@ const home = path.join(tmp, 'home'), repo = path.join(tmp, 'repo')
 const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(PASEO|AGENT_OFFICE)_/.test(name)))
 // The daemon gets folders of its own, so the office can only see the made-up chat
 const user = path.join(tmp, 'user'), claude = path.join(user, 'claude')
-const apart = { ...env, HOME: user, CLAUDE_CONFIG_DIR: claude, CODEX_HOME: path.join(user, 'codex') }
-const run = (file, args, cwd = tmp, vars = apart) => execFileSync(file, args, { cwd, env: vars, encoding: 'utf8', timeout: 120_000, stdio: ['ignore', 'pipe', 'pipe'] })
+const daemonEnv = { ...env, HOME: user, CLAUDE_CONFIG_DIR: claude, CODEX_HOME: path.join(user, 'codex') }
+const run = (file, args, cwd = tmp, vars = daemonEnv) => execFileSync(file, args, { cwd, env: vars, encoding: 'utf8', timeout: 120_000, stdio: ['ignore', 'pipe', 'pipe'] })
 const cli = (...args) => run(paseo, [...args, '--home', home])
 const chat = '00000000-0000-0000-0000-000000000001', task = 'Tidy the demo shop'
 
@@ -25,7 +25,7 @@ function writeChat() {
   write(path.join(claude, 'sessions', chat + '.json'), { pid: process.pid, sessionId: chat, cwd: '/tmp/demo-shop', name: 'Demo shop', startedAt: Date.now(), status: 'idle' })
   write(path.join(claude, 'projects', '-tmp-demo-shop', chat + '.jsonl'), { type: 'user', timestamp: new Date().toISOString(), origin: { kind: 'human' }, promptSource: 'typed', message: { role: 'user', content: task } })
 }
-const limit = (promise, what) => Promise.race([promise, new Promise((_, fail) => setTimeout(() => fail(new Error(`${what} took over 20 s`)), 20_000).unref())])
+const limit = (promise, what) => Promise.race([promise, new Promise((_, fail) => setTimeout(() => fail(new Error(`${what} took over 20 s`)), 20_000))])
 
 // Asks the running plugin as the app would, through the client library that comes with this very CLI
 async function askOffice() {
@@ -34,20 +34,26 @@ async function askOffice() {
   try {
     const entry = createRequire(fs.realpathSync(bin)).resolve('@getpaseo/client/internal/daemon-client')
     ;({ DaemonClient } = await import(pathToFileURL(entry).href))
-  } catch (e) { throw new Error(`the Paseo client library was not found next to the CLI: ${e.message.split('\n')[0]}`) }
+    if (!DaemonClient) throw new Error('it has no DaemonClient')
+  } catch (e) { throw new Error(`the Paseo client library was not found next to the CLI, which must be installed with npm, not the app's: ${e.message.split('\n')[0]}`) }
   const { listen } = JSON.parse(cli('daemon', 'status', '--json'))
+  if (!listen) throw new Error('the daemon did not say where it listens')
   const client = new DaemonClient({ url: `ws://${listen}/ws`, clientId: 'ci-load', clientType: 'cli' })
   try {
     await limit(client.connect(), 'connecting')
     const ask = (name, input) => limit(client.invokePluginRpc('ai-office', name, input), name)
-    const { people, sessions } = await ask('office.state', { session: 'all', isPanel: false })
-    await ask('office.count', {})
+    // The chat by name: the view "all" sends an idle lead home after a while
+    const { people, sessions } = await ask('office.state', { session: chat, isPanel: false })
+    const { needs } = await ask('office.count', {})
     const [lead] = people
     const isShown = people.length === 1 && lead.lead && lead.session === chat && lead.recall?.asked.some(a => a.text === task) && sessions.some(s => s.id === chat)
-    console.log(isShown ? 'ok    the office answers with the made-up chat as a person' : `FAIL  the office answered without the made-up chat: ${JSON.stringify({ people, sessions }).slice(0, 300)}`)
+    const seen = { people: people.length, lead: lead?.lead, session: lead?.session, asked: lead?.recall?.asked.map(a => a.text), sessions: sessions.map(s => s.id) }
+    console.log(isShown ? 'ok    the office answers with the made-up chat as a person' : `FAIL  the office answered without the made-up chat: ${JSON.stringify(seen)}`)
+    const isCounted = Number.isInteger(needs)
+    if (!isCounted) console.log(`FAIL  office.count answered with needs ${JSON.stringify(needs)}`)
     const bundle = (await limit(client.getPluginCatalog(), 'the plugin list')).find(p => p.id === 'ai-office')?.clientBundle
     console.log(bundle ? `ok    the page bundle is served (${Math.round(bundle.length / 1024)} KB)` : 'FAIL  no page bundle is served')
-    return isShown && !!bundle
+    return isShown && isCounted && !!bundle
   } finally { await client.close() }
 }
 
