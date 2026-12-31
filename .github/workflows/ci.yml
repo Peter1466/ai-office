@@ -134,6 +134,15 @@ jobs:
           node --test scripts/reach.test.mjs
           node scripts/check.mjs
           node scripts/page.mjs
+      - name: The plugin installs from git and runs on a Mac
+        if: startsWith(matrix.part, '2/')
+        timeout-minutes: 4
+        run: |
+          npm ci --prefix .github/paseo --ignore-scripts --no-audit --no-fund
+          node scripts/load.mjs
+        env:
+          PASEO_BIN: .github/paseo/node_modules/.bin/paseo
+          IS_OLDEST: true
 
   # Turns red for a failed Mac job, and lists the parts that GitHub had no machine for
   mac-missed:
