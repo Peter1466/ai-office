@@ -32,8 +32,8 @@ test('a job that never got a machine is tried again, with its system and part', 
   assert.deepEqual(sortMacJobs(jobs), { missed: [{ os: 'macos-15-intel', part: '2/3' }], failed: [] })
 })
 
-test('a job that failed, timed out or has no result counts as failed', () => {
-  for (const conclusion of ['failure', 'timed_out', null]) {
+test('a job that failed, timed out or was skipped counts as failed', () => {
+  for (const conclusion of ['failure', 'timed_out', 'skipped']) {
     assert.deepEqual(sortMacJobs([buildJob('macs (macos-15, 1/2)', { conclusion })]), { missed: [], failed: ['macs (macos-15, 1/2)'] })
   }
 })
@@ -45,8 +45,21 @@ test('a job cancelled after it had started counts as failed, not as missed', () 
   }
 })
 
+test('a failed job without a runner or steps is failed, not missed', () => {
+  const jobs = [buildJob('macs (macos-15, 1/2)', { ...UNSTARTED, conclusion: 'failure' })]
+  assert.deepEqual(sortMacJobs(jobs), { missed: [], failed: ['macs (macos-15, 1/2)'] })
+})
+
+test('a Mac job with an unexpected name still counts, and is never taken as missed', () => {
+  const name = 'macs (macos-15, 2/2, node22)'
+  for (const over of [{ conclusion: 'failure' }, UNSTARTED]) {
+    assert.deepEqual(sortMacJobs([buildJob('macs (macos-15, 1/2)'), buildJob(name, over)]), { missed: [], failed: [name] })
+  }
+})
+
 test('other jobs with similar names are ignored', () => {
-  const jobs = ['mac-again (macos-15, 1/2)', 'tests (ubuntu-24.04, 1/3)', 'mac-missed'].map(name => buildJob(name, { conclusion: 'failure' }))
+  const others = ['mac-again (macos-15, 1/2)', 'tests (ubuntu-24.04, 1/3)', 'mac-missed'].map(name => buildJob(name, { conclusion: 'failure' }))
+  const jobs = [buildJob('macs (macos-15, 1/2)'), ...others]
   assert.deepEqual(sortMacJobs(jobs), { missed: [], failed: [] })
 })
 
@@ -57,17 +70,24 @@ test('the script writes the missed parts and passes when nothing failed', () => 
   assert.match(done.stdout, /^::warning::GitHub had no Mac for macos-15 2\/2 /m)
 })
 
-test('the script fails when a Mac test failed', () => {
+test('the script fails when a Mac job failed', () => {
   const done = runScript(JSON.stringify({ jobs: [buildJob('macs (macos-15, 1/2)', { conclusion: 'failure' })] }))
   assert.equal(done.status, 1)
   assert.equal(done.output, 'parts=[]\n')
-  assert.match(done.stdout, /^::error::A Mac test failed: macs \(macos-15, 1\/2\)$/m)
+  assert.match(done.stdout, /^::error::A Mac job failed: macs \(macos-15, 1\/2\)$/m)
 })
 
-test('the script fails when it reads no Mac job', () => {
+test('the script asks for another reading when it can not read the jobs', () => {
   for (const input of ['{"jobs":[]}', JSON.stringify({ jobs: [buildJob('tests (ubuntu-24.04, 1/3)')] }), '{"message":"Not Found"}', '']) {
     const done = runScript(input)
-    assert.equal(done.status, 1, `passed on ${input}`)
+    assert.equal(done.status, 2, `wrong exit on ${input}`)
     assert.equal(done.output, '')
   }
+})
+
+test('the script asks for another reading while a Mac job is still open', () => {
+  const jobs = [buildJob('macs (macos-15, 1/2)', { conclusion: 'failure' }), buildJob('macs (macos-15, 2/2)', { conclusion: null })]
+  const done = runScript(JSON.stringify({ jobs }))
+  assert.equal(done.status, 2)
+  assert.equal(done.output, '')
 })

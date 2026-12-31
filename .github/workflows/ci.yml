@@ -102,7 +102,7 @@ jobs:
   # Five parts, as only five macOS jobs run at once
   macs:
     if: ${{ github.event_name == 'push' }}
-    # A part that got no machine is tried again below, so it must not turn the run red by itself
+    # Should keep a part without a machine from turning the run red (not shown); mac-missed reads every part
     continue-on-error: true
     strategy:
       fail-fast: false
@@ -135,10 +135,11 @@ jobs:
           node scripts/check.mjs
           node scripts/page.mjs
 
-  # Turns red for a failed Mac test, and lists the parts that GitHub had no machine for
+  # Turns red for a failed Mac job, and lists the parts that GitHub had no machine for
   mac-missed:
     needs: macs
-    if: ${{ !cancelled() && github.event_name == 'push' }}
+    # After a Mac job without a machine, only always() jobs have been seen to run
+    if: ${{ always() && github.event_name == 'push' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     permissions:
@@ -156,7 +157,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: gh api "repos/$GH_REPO/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" | node scripts/mac-missed.mjs
+        # The pipe's exit code is the script's: 2 means read again
+        run: |
+          for try in 1 2 3; do
+            status=0; gh api "repos/$GH_REPO/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" | node scripts/mac-missed.mjs || status=$?
+            [ "$status" = 2 ] || exit "$status"
+            sleep 5
+          done
+          echo "::error::GitHub did not say how the Macs went"; exit 1
 
   # Not named "macs...", so wait-macs.sh does not read it
   mac-again:
