@@ -67,7 +67,7 @@ test('the script writes the missed parts and passes when nothing failed', () => 
   const done = runScript(JSON.stringify({ jobs: [buildJob('macs (macos-15, 2/2)', UNSTARTED)] }))
   assert.equal(done.status, 0)
   assert.equal(done.output, 'parts=[{"os":"macos-15","part":"2/2"}]\n')
-  assert.match(done.stdout, /^::warning::GitHub had no Mac for macos-15 2\/2 /m)
+  assert.match(done.stdout, /^::warning::GitHub had no Mac for macos-15 2\/2: it is tried once more$/m)
 })
 
 test('the script fails when a Mac job failed', () => {

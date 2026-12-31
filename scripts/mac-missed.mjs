@@ -33,7 +33,7 @@ async function reportMacJobs() {
   }
   const { missed, failed } = sorted
   fs.appendFileSync(process.env.GITHUB_OUTPUT, `parts=${JSON.stringify(missed)}\n`)
-  for (const { os, part } of missed) console.log(`::warning::GitHub had no Mac for ${os} ${part} in 15 minutes: it is tried once more`)
+  for (const { os, part } of missed) console.log(`::warning::GitHub had no Mac for ${os} ${part}: it is tried once more`)
   for (const name of failed) console.log(`::error::A Mac job failed: ${name}`)
   if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Macs\n\nParts with no machine, tried once more: ${missed.length}\nJobs that failed: ${failed.length}\n`)
   if (failed.length) process.exitCode = 1
