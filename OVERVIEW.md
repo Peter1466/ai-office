@@ -1,6 +1,6 @@
 See every Claude Code and Codex session on your computer as people in a 3D office, even ones you didn't start in Paseo, and which are waiting on you.
 
-Each session is a team lead at a desk, and its subagents are teammates. You see each one's task, its current step, and who is stuck. Claude agents wear orange and Codex agents a black hoodie. A chat you started outside Paseo is shown with its app and folder, but you can't open or answer it from the office.
+Each session is a team lead at a desk, and its subagents are teammates. You see each one's task, its current step, and who is stuck. Claude agents wear orange and Codex agents a black hoodie. A chat you started outside Paseo is shown with its app and folder, but you can't open or answer it from the office; its card says to answer it where it runs.
 
 ## How it works
 
@@ -41,16 +41,16 @@ Off until you turn them on:
 - Read a long answer as a calm page, with each part folded under its heading, using the Read button above the message box.
 - See finished answers you haven't looked at yet, under Ready to look at.
 - Switch to a plain list view that works from the keyboard and with a screen reader. The office opens as that list when 3D can't start.
-- Open Check setup to see what the office found on your computer and what to do about it.
+- Open Check setup to see what the office found on your computer and what to do about it. One line at the top of the settings says whether anything needs fixing, and takes you to it.
 - Answer a Claude question with its option buttons, when the chat is in Paseo and the question is short enough to show in full. Plans are answered in the chat.
 - With `decide` on, allow once or deny a shell command that a Claude Code or Codex chat in Paseo waits on. The office shows the whole command and its folder, and offers no buttons when it can't. Commands it recognizes as hard to undo ask for a second click. It never allows anything for good.
-- See which chats stopped on a provider error or a usage limit; they count as needing you. **Continue** tells a Claude chat in Paseo to go on, or all of them after a second click.
+- See which chats stopped on a provider error or a usage limit; they count as needing you. **Continue** tells a Claude chat in Paseo to go on, or all of them after a second click; one whose model is not available says so instead.
 - Change the model or effort of a chat in Paseo on its card. It only changes that chat, sends no message, and leaves your defaults for new chats alone.
 - See the model and effort of every helper on its card, and tell its lead which ones the next helpers of that role should start with. The one at work keeps its own.
 - Dismiss a reply you don't need to answer. Replies older than a day fold into Older by themselves.
-- See Claude Code background agents that are blocked on you, and chats that wait for a command still running.
+- See Claude Code background agents that are blocked on you, and chats that wait for a command still running; a command over a minute says what it is and how long it has run.
 - See whether tests or a build ran after an agent's last edit, and ask an idle Claude agent to check. When the office can't tell, it says why, for example that a pipe hid the result.
-- See the next step for each pull request your agents opened, its size, and which others change the same files, also after the chat that opened it closed.
+- See the next step for each pull request your agents opened, its size, and which others change the same files, also after the chat that opened it closed. If `gh` cannot read one of an open chat, the list says so.
 - See the branch and worktree each agent works in.
 - Open Worktrees to see the worktrees of every project with a live chat or an open workspace, up to 100, who works in it, and what deleting it would lose, and copy the command that removes it. When it can't read everything, it says it can't tell.
 - Get a warning in Paseo's archive dialog about a changed `.env` file, another worktree inside, or an unfinished rebase or merge.
@@ -78,7 +78,7 @@ Off until you turn them on:
 - It does not edit your Claude Code, Codex or Paseo files, and never opens a login file. It sends something to a chat only when you click an answer, send a reply, ask it to check, to fix, to ask Codex, to continue or how to start its next helpers, or, with `decide` on, allow or deny a command, and then that agent's provider receives it. With `workflow` on, the provider also receives the workflow text. With `codexReview` on, your Claude chat, not the office, runs Codex, which sends code to OpenAI, including other files it opens while reading.
 - What the panel shows, including text from your chats, is sent to the Paseo app you view it in.
 - It keeps small files of its own in `~/.cache/agent-office`: what it has read from session logs, such as changed file paths, when a chat that opened a pull request was last open, check commands and pull request links, titles and changed file paths, what it already asked or notified you about, what you dismissed or looked at, and the view you chose. With `codexReview` on, or after Ask Codex, your chats also save each request for a review, Codex's answer and its log of the run there, which can quote your code and any other file Codex opened.
-- It runs only `gh`, `git`, `lsof`, `ps` and `codex`. `git` only reads, never uses the network, and runs when you open Worktrees, copy a remove command or archive a workspace. Then `.env` files are compared in memory with those of the main folder, and never shown or kept. `ps` and `lsof` find which app a chat outside Paseo runs in and which Codex chats are open. The office asks `codex` only for its version, in Check setup.
+- It runs only `gh`, `git`, `lsof`, `ps` and `codex`. `git` only reads, never uses the network, and runs when you open Worktrees, copy a remove command or archive a workspace. Then `.env` files are compared in memory with those of the main folder, and never shown or kept. `ps` and `lsof` find which app a chat outside Paseo runs in and which Codex chats are open. In Check setup the office asks `codex` for its version and whether it is signed in; of the second question only the exit code is used.
 - It runs `gh pr view`, read only, with your own GitHub login, for pull requests your sessions opened, and `gh auth status` in Check setup, whose output is never shown.
 - Once a day it reads the newest version number from GitHub. You can turn this off with `checkUpdates`. It never updates itself.
 - It tries to hide passwords and keys in the text it shows, but no filter catches everything. Be careful when you share your screen.

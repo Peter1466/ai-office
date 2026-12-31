@@ -217,7 +217,8 @@ function readEscalation(text) {
 // Why a turn failed, from the error on its last line; errors on the way are not logged, and one the person stopped has none
 function readFailure({ error, reason }) {
   if (!error) return reason === 'budget_limited' ? 'limit' : ''
-  return /usage_limit|spend_limit|session_budget/.test(JSON.stringify(error.codex_error_info ?? '')) ? 'limit' : 'error'
+  if (/usage_limit|spend_limit|session_budget/.test(JSON.stringify(error.codex_error_info ?? ''))) return 'limit'
+  return /model_not_found/.test(JSON.stringify([error.codex_error_info, error.message])) ? 'model' : 'error'
 }
 const endTurn = ({ payload, timestamp }) => ({ type: 'system', subtype: 'turn_duration', timestamp, stopped: readFailure(payload), isCancelled: payload.type === 'turn_aborted' && !readFailure(payload) })
 // The latest reset among the limits that are used up

@@ -227,21 +227,38 @@ export async function copy(button, text, shown) {
   }
   set(button, 'Copied'); return true
 }
-const askSetup = () => { setup = office.isDemo ? { rows: DEMO_SETUP } : null; if (!office.isDemo) send({ setup: true }) }
+const askSetup = () => { set($('#told'), ''); setup = office.isDemo ? { rows: DEMO_SETUP } : null; if (!office.isDemo) send({ setup: true }) }
+// One line in every state, so nothing below jumps when the answer arrives
+function drawSetupLine(rows) {
+  if (!setup || setup.error) return el('p', 'setup-line', setup ? '' : 'Checking setup…')
+  const bad = setup.rows.filter(r => r.state === 'problem'), list = bad.length ? bad : setup.rows.filter(r => r.state === 'unknown')
+  if (!list.length) return el('p', 'setup-line', 'Setup check: all fine')
+  const first = rows[setup.rows.indexOf(list[0])]; first.tabIndex = -1
+  const line = press('setup-line', `Setup check: ${list.length} ${bad.length ? 'to fix' : 'could not be checked'}: ${list.map(r => r.title).join(', ')}`, () => { first.scrollIntoView({ block: 'nearest' }); first.focus() }); line.title = line.textContent; line.dataset.role = 'setup-line'
+  return line
+}
 // What the office found on this machine, one row for each thing it needs
 function setupRows() {
   const again = press('act', 'Check again', () => { askSetup(); draw() }), bar = el('div', 'bar'); bar.append(el('h2', '', 'Check setup'), again); again.dataset.role = 'again'
-  const top = [...drawChoices(), ...drawShowRows(), bar]
-  if (!setup) return [...top, el('p', 'empty', 'Checking…')]
-  if (setup.error) return [...top, el('p', 'empty', 'Could not check: ' + setup.error)]
-  return [...top, ...setup.rows.map(r => {
+  const found = (setup?.rows || []).map(r => {
     const b = row(null, [el('em', r.state, FOUND[r.state]), el('b', '', r.title)], el('span', 'what', r.found), r.fix && el('span', 'ctx', r.fix))
     b.classList.add('full', 'setup'); return b
-  })]
+  })
+  const top = [drawSetupLine(found), ...drawChoices(), ...drawShowRows(), bar]
+  if (!setup) return [...top, el('p', 'empty', 'Checking…')]
+  if (setup.error) return [...top, el('p', 'empty', 'Could not check: ' + setup.error)]
+  return [...top, ...found]
 }
 function prRows(prs) {
   const done = prs.filter(isDone), rows = prs.slice(0, prs.length - Math.max(0, done.length - PAST)).map(prRow)
   return done.length > PAST ? [...rows, el('p', 'empty', `${done.length - PAST} older not shown`)] : rows
+}
+// Without gh an empty list would read as none opened
+function unreadRow(count) {
+  const check = press('act', 'Check setup', () => showTab('setup')), words = `${count} pull request${count === 1 ? '' : 's'} can't be read. The GitHub CLI (gh) may be missing, signed out, or without access to ${count === 1 ? 'it' : 'them'}.`
+  const actions = el('span', 'actions'); actions.append(check)
+  const b = row(null, [], el('span', 'what', words), actions); b.classList.add('full'); check.dataset.role = 'again'
+  return b
 }
 function todayRows() {
   if (!report) return [el('p', 'empty', EMPTY.today)]
@@ -264,14 +281,14 @@ function draw() {
   for (const b of $('#tabs').children) { const t = b.dataset.tab, n = b.querySelector('span'); b.setAttribute('aria-selected', open && t === tab); if (n) { n.hidden = !counts[t]; set(n, String(counts[t])) } }
   const isToggled = $('#body').hidden === open; $('#body').hidden = !open; drawFold(open)
   $('#list').hidden = tab !== 'team'; const box = $('#items'); box.hidden = tab === 'team'
-  const list = all[tab], key = JSON.stringify([tab, list, tab === 'worktrees' && readTreesState(), tab === 'setup' && d.choices, d.shows, tab === 'needs' && d.ready, report, setup, seenAt, d.selected, d.people.map(p => p.id), isOthersOpen, isAwayOpen, isOlderOpen, isReadyOpen, d.canOpen, office.isDemo, office.isList, office.isStale, (d.home || []).map(h => h.id), [...sent], getResumeAsked(), emptyOffice(d), list && names(all.warnings.flatMap(w => w.people))])
+  const list = all[tab], unread = tab === 'prs' && d.prsUnread, key = JSON.stringify([tab, list, unread, tab === 'worktrees' && readTreesState(), tab === 'setup' && d.choices, d.shows, tab === 'needs' && d.ready, report, setup, seenAt, d.selected, d.people.map(p => p.id), isOthersOpen, isAwayOpen, isOlderOpen, isReadyOpen, d.canOpen, office.isDemo, office.isList, office.isStale, (d.home || []).map(h => h.id), [...sent], getResumeAsked(), emptyOffice(d), list && names(all.warnings.flatMap(w => w.people))])
   if (tab !== 'team' && key !== drawn) {
     // Coming from another tab is not the rows moving under the pointer
     const isGuarded = tab === 'needs' || tab === drawnTab && (tab === 'prs' || tab === 'worktrees')
     drawn = key; drawnTab = tab; const active = box.contains(document.activeElement) ? document.activeElement : null, held = active?.closest('[data-id]'), at = held ? -1 : [...box.children].indexOf(active)
     const caret = active?.tagName === 'INPUT' ? [active.selectionStart, active.selectionEnd] : null
     const tops = () => new Map([...box.querySelectorAll('.item[data-id]')].map(e => [e.dataset.id, e.offsetTop])), before = tops()
-    box.replaceChildren(...tab === 'today' ? todayRows() : tab === 'setup' ? setupRows() : tab === 'worktrees' ? drawTreeRows() : tab === 'needs' ? needRows(list) : list.length ? tab === 'prs' ? prRows(list) : warningRows(list) : [el('p', 'empty', EMPTY[tab])])
+    box.replaceChildren(...tab === 'today' ? todayRows() : tab === 'setup' ? setupRows() : tab === 'worktrees' ? drawTreeRows() : tab === 'needs' ? needRows(list) : unread ? [unreadRow(unread), ...prRows(list)] : list.length ? tab === 'prs' ? prRows(list) : warningRows(list) : [el('p', 'empty', EMPTY[tab])])
     if (isGuarded && before.size && [...tops()].some(([id, y]) => before.get(id) !== y)) movedAt = performance.now()
     if (active && !held && active.dataset.role) box.querySelector(`[data-role="${active.dataset.role}"]`)?.focus()
     else if (at >= 0) box.children[at]?.focus()
@@ -299,7 +316,8 @@ $('#fold').onclick = () => { const isFolded = !$('#body').hidden; if (isFolded) 
 // Nothing typed, sent or summarized crosses between a demo and the real office
 export function resetPanel() { closeReader(); sent.clear(); drafts.clear(); resetResume(); resetTrees(); report = setup = null; if (tab === 'today') ask(); if (tab === 'setup') askSetup(); if (tab === 'worktrees' && !$('#body').hidden) readTrees(false) }
 export function takeReport(r) { report = r; draw() }
-export function takeSetup(r) { setup = r; draw() }
+// Said here, not by the line: a redraw would say it again
+export function takeSetup(r) { setup = r; draw(); const line = tab === 'setup' && $('#items .setup-line'); if (line) set($('#told'), line.textContent) }
 $('#open-setup').onclick = () => showTab('setup')
 export function nextNeed() {
   showTab('needs'); const rows = $('#items').querySelectorAll('.item[data-person]'); if (!rows.length) return

@@ -36,6 +36,11 @@ const probe = (program, args, limit) => new Promise(resolve => {
     !error ? { is: 'ok', version: readVersion(out) } : { is: error.code === 'ENOENT' ? 'missing' : error.killed ? 'hung' : 'failed', version: '' }))
 })
 
+// Only the exit code is used: what login status prints can hold part of a key
+const isCodexSignedOut = limit => new Promise(resolve => {
+  run('codex', ['login', 'status'], { timeout: limit, killSignal: 'SIGKILL', windowsHide: true }, error => resolve(error?.code === 1))
+})
+
 function describeChats(chats) {
   const found = chats.map(checkChat), of = kind => found.filter(f => f === kind).length
   return { unreadable: of('unreadable'), text: `${count(chats.length, 'chat')} open: ${of('read')} read, ${of('unreadable')} unreadable, ${of('unasked')} with nothing asked yet.` }
@@ -56,7 +61,7 @@ async function checkCodex(askCodex, limit) {
   if (!fs.existsSync(CODEX)) return off(`Nothing found in ${folder}.`, 'If you use Codex and its folder is elsewhere, set CODEX_HOME for Paseo.')
   const [lsof, codex] = await Promise.all([probe('lsof', ['-v'], limit), askCodex()])
   const { unreadable, text } = describeChats(listChats().filter(s => s.tool === 'codex'))
-  const command = codex.is === 'ok' ? `codex ${codex.version}`.trim() + ' is installed.'
+  const command = codex.is === 'ok' ? `codex ${codex.version}`.trim() + ` is installed${codex.isSignedOut ? ', but says it is not signed in. If Codex chats fail, run codex login in a terminal' : ''}.`
     : codex.is === 'missing' ? 'The codex command was not found. That is fine: chats are read from their logs.' : 'The codex command did not say its version.'
   // Asked after the chats were listed, which is what asks lsof
   const isUnknown = lsof.is === 'hung' || lsof.is === 'failed' || areHoldersUnknown()
@@ -69,9 +74,10 @@ async function checkCodex(askCodex, limit) {
 
 async function checkReview(askCodex) {
   const say = (state, found, fix) => makeRow('review', 'Codex review', state, found, fix), { workflow, codexModel } = readChoices()
-  if (!workflow) return say('problem', 'It needs the team workflow, which is off.', 'Set workflow to true.')
+  if (!workflow) return say('problem', 'It needs the team workflow, which is off.', 'Turn on Team workflow above.')
   const codex = await askCodex()
   if (codex.is !== 'ok') return say('unknown', codex.is === 'missing' ? 'The office did not find the codex command. Your chats look for it themselves.' : 'The codex command did not say its version.')
+  if (codex.isSignedOut) return say('problem', "Codex is not signed in, so it can't review.", 'Run codex login in a terminal.')
   return say('ok', `On for new Claude chats in Paseo. Model: ${mask(codexModel) || "Codex's own default"}.`)
 }
 
@@ -117,9 +123,10 @@ async function checkSafely(id, title, check) {
 }
 
 async function readRows(paseo, limit) {
-  // Both Codex rows share one question, asked only when one of them needs it
+  // Both Codex rows share the version and sign-in questions, asked only when one of them needs them
   let asked
   const askCodex = () => asked ||= probe('codex', ['--version'], limit)
+    .then(async codex => ({ ...codex, isSignedOut: codex.is === 'ok' && await isCodexSignedOut(limit) }))
   return { rows: await Promise.all([
     checkSafely('claude', 'Claude Code', checkClaude),
     checkSafely('codex', 'Codex', () => checkCodex(askCodex, limit)),

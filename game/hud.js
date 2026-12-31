@@ -55,16 +55,23 @@ export function sharpenCard() {
 
 const isProdWrite = p => p.now?.kind === 'prod' && p.now.isWrite
 const SHELL = 'Background command still running'
-export function says(p) {
-  const doubt = doubtLine(p)
-  return p.isUnreadable ? doubt : [doing(p), doubt].filter(Boolean).join(' · ')
+// Only from a full minute on, so a short command reads as it always did
+export function findLongRun(p) {
+  if (p.isUnreadable || p.isMaybeWaiting || p.stopped || isProdWrite(p)) return null
+  const run = isShellBusy(p) ? p.shell : p.status === 'working' && (p.now?.peek?.isShell || p.tool === 'codex' && p.now?.kind === 'terminal') ? p.now : null
+  const m = run ? Math.floor((office.data.now - run.at) / 60000) : 0
+  return m < 1 ? null : { text: run.text, at: run.at, age: m < 60 ? m + ' min' : Math.floor(m / 60) + ' h' }
 }
-function doing(p) {
+export function says(p, isTimed = true) {
+  const doubt = doubtLine(p)
+  return p.isUnreadable ? doubt : [doing(p, isTimed && findLongRun(p)), doubt].filter(Boolean).join(' · ')
+}
+function doing(p, run) {
   if (isProdWrite(p)) return '⚠ Looks like a write on PROD'
   if (p.isMaybeWaiting && p.status !== 'waiting') return maybeLine(p)
   if (p.stopped) return sayStopped(p)
-  if (isShellBusy(p)) return SHELL
-  if (p.status === 'working') return p.now?.text || 'Working'
+  if (isShellBusy(p)) return !run ? SHELL : run.text ? `In the background: ${run.text} · ${run.age}` : `${SHELL} · ${run.age}`
+  if (p.status === 'working') return run ? `${run.text} · ${run.age}` : p.now?.text || 'Working'
   if (p.status === 'waiting') return p.now?.text || 'Waiting for your answer'
   if (p.status === 'thinking') return p.lastAction ? 'Just did: ' + p.lastAction.text : 'Reading the brief'
   if (p.status === 'done') return 'Report handed in'
@@ -188,6 +195,7 @@ export function postSign(w, p, d) { const sign = w.tag.children[1], trouble = si
 // What somebody busy is on: the job a teammate was given, or the step a lead is at
 function workLine(p) {
   if (p.status !== 'working' && p.status !== 'thinking') return ''
+  const run = findLongRun(p); if (run) return `${run.age} · ${run.text}`
   const hasJob = !p.lead && p.task && p.task !== 'No task description'
   return [shortStep(p), (hasJob ? p.task : p.steps?.text || p.now?.text || p.lastAction?.text) || ''].filter(Boolean).join(' · ')
 }
@@ -197,11 +205,17 @@ function signFor(p, d) {
   if (p.isUnreadable) return unreadLabel(p)
   if (isHalted(p)) return sayStopped(p)
   if (isMaybe(p)) return 'May be waiting'
-  const b = p.blocker; if (!b) return isShellBusy(p) ? SHELL : hasStoppedOnFailure(p) ? 'Check failed' : ''
+  const b = p.blocker, run = !b && isShellBusy(p) && findLongRun(p); if (run) return `Command still running · ${run.age}`
+  if (!b) return isShellBusy(p) ? SHELL : hasStoppedOnFailure(p) ? 'Check failed' : ''
   if (b.kind === 'you') return 'Needs you'
   if (b.kind === 'stuck') return 'Stuck ' + since(d.now - b.since)
   const on = (b.on || []).map(id => d.people.find(q => q.id === id)).filter(Boolean)
   return on.length ? `Waiting for ${jobOf(on[0].role)}${on.length > 1 ? ' +' + (on.length - 1) : ''}` : 'Waiting'
+}
+// The stuck text already carries its age; the command named is the helpers' longest one
+function sayBlocker(b, d) {
+  const run = d.people.filter(q => b.on?.includes(q.id)).map(findLongRun).filter(r => r?.text).sort((x, y) => x.at - y.at)[0]
+  return (b.kind === 'stuck' ? b.text : `${b.text} · ${since(d.now - b.since)}`) + (run ? `. Running: ${run.text.replace(/^Running /, '')} · ${run.age}` : '')
 }
 const spent = p => p.cost || p.tokens && `${count(p.tokens.input + p.tokens.cached)} tokens in, ${count(p.tokens.output)} out`
 export function drawAlerts() {
@@ -357,6 +371,9 @@ export function detail() {
   $('#card').classList.toggle('away', !!p.isAway); watchCard(p.isAway ? '' : p.id)
   $('#card .chat').hidden = !canChat(p.agentId); $('#card .chat').onclick = () => openChat(p.agentId)
   const read = $('#card .peruse'); read.hidden = !p.answer; read.disabled = office.isStale; read.onclick = () => openReader({ person: p.id, ...p }, read)
+  // A chat started outside Paseo has no button here, so the card says where to answer
+  const outside = $('#card .outside'), where = p.place?.app && placeLine(p.place); outside.hidden = !p.lead || !!p.agentId || p.tool === 'other' || p.place?.app === 'Paseo'
+  set(outside, where ? `Runs outside Paseo, in ${where}. Answer it there.` : 'Runs outside Paseo. Answer it where it runs.')
   if (p.isAway) { $('#card').dataset.status = 'done'; return drawAway(p, data) }
   const isTuned = drawTuning(p)
   // The monitor would say the work is finished
@@ -364,7 +381,7 @@ export function detail() {
   drawHiring(p)
   const isOver = drawRecall(p, data.now), saying = says(p)
   drawProgress($('#card .progress'), p); set($('#card .doing'), isOver && saying === RESTING ? '' : saying); set($('#card .facts'), [p.lead ? p.cost : spent(p), p.busyMs && `${ago(p.busyMs)} working`, p.tool !== 'other' && `${p.tools} actions`, `here for ${ago(data.now - p.startedAt)}`, p.now && `this step ${ago(data.now - p.now.at)}`].filter(Boolean).join(' · '))
-  const blocked = $('#card .blocked'); blocked.hidden = !p.blocker; if (p.blocker) set(blocked, /\d/.test(p.blocker.text) ? p.blocker.text : `${p.blocker.text} · ${since(data.now - p.blocker.since)}`)
+  const blocked = $('#card .blocked'); blocked.hidden = !p.blocker; if (p.blocker) set(blocked, sayBlocker(p.blocker, data))
   drawProof(p, data); drawReview(p, data.now); drawCodex(p); drawCardResume(p.id, detail); drawFiles(p)
   drawSpend(p, data.now)
   $('#card ol').replaceChildren(...p.log.slice().reverse().map(e => {
