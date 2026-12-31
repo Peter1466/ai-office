@@ -14,7 +14,10 @@ const home = path.join(tmp, 'home'), repo = path.join(tmp, 'repo')
 const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(PASEO|AGENT_OFFICE)_/.test(name)))
 // The daemon gets folders of its own, so the office can only see the made-up chat
 const user = path.join(tmp, 'user'), claude = path.join(user, 'claude')
-const daemonEnv = { ...env, HOME: user, CLAUDE_CONFIG_DIR: claude, CODEX_HOME: path.join(user, 'codex') }
+// No GitHub login reaches the plugin: no token, and a gh that answers nothing
+const noGh = path.join(tmp, 'no-gh')
+const daemonEnv = { ...Object.fromEntries(Object.entries(env).filter(([name]) => !/^(GH_|GITHUB_TOKEN$)/.test(name))),
+  PATH: `${noGh}${path.delimiter}${env.PATH}`, HOME: user, CLAUDE_CONFIG_DIR: claude, CODEX_HOME: path.join(user, 'codex') }
 const run = (file, args, cwd = tmp, vars = daemonEnv) => execFileSync(file, args, { cwd, env: vars, encoding: 'utf8', timeout: 120_000, stdio: ['ignore', 'pipe', 'pipe'] })
 const cli = (...args) => run(paseo, [...args, '--home', home])
 const chat = '00000000-0000-0000-0000-000000000001', task = 'Tidy the demo shop'
@@ -54,7 +57,7 @@ async function askOffice() {
     const bundle = (await limit(client.getPluginCatalog(), 'the plugin list')).find(p => p.id === 'ai-office')?.clientBundle
     console.log(bundle ? `ok    the page bundle is served (${Math.round(bundle.length / 1024)} KB)` : 'FAIL  no page bundle is served')
     return isShown && isCounted && !!bundle
-  } finally { await client.close() }
+  } finally { await limit(client.close(), 'closing').catch(e => console.log(`note  ${e.message}`)) }
 }
 
 // The files a commit of this checkout would hold, in a repository of their own
@@ -75,6 +78,7 @@ for (const args of [['init', '-q'], ['add', '-A'], ['-c', 'user.name=ci', '-c', 
 let isAnswering = false
 try {
   fs.mkdirSync(home)
+  fs.mkdirSync(noGh); fs.writeFileSync(path.join(noGh, 'gh'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
   writeChat()
   for (const [key, value] of [['pluginsEnabled', 'true'], ['daemon.listen', '127.0.0.1:0']]) run(paseo, ['daemon', 'config', 'set', key, value, '--home', home])
   cli('daemon', 'start', '--timeout', '60')
