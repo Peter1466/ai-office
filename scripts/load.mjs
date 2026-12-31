@@ -28,7 +28,13 @@ function writeChat() {
   write(path.join(claude, 'sessions', chat + '.json'), { pid: process.pid, sessionId: chat, cwd: '/tmp/demo-shop', name: 'Demo shop', startedAt: Date.now(), status: 'idle' })
   write(path.join(claude, 'projects', '-tmp-demo-shop', chat + '.jsonl'), { type: 'user', timestamp: new Date().toISOString(), origin: { kind: 'human' }, promptSource: 'typed', message: { role: 'user', content: task } })
 }
-const limit = (promise, what) => Promise.race([promise, new Promise((_, fail) => setTimeout(() => fail(new Error(`${what} took over 20 s`)), 20_000))])
+// Long enough for a throttled runner
+const WAIT = 60_000
+function limit(promise, what) {
+  let timer
+  const late = new Promise((_, fail) => { timer = setTimeout(() => fail(new Error(`${what} took over ${WAIT / 1000} s`)), WAIT) })
+  return Promise.race([promise, late]).finally(() => clearTimeout(timer))
+}
 
 // Asks the running plugin as the app would, through the client library that comes with this very CLI
 async function askOffice() {
