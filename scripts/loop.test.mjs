@@ -28,7 +28,7 @@ test('a machine that keeps up, or one slow spell, stays sharp', () => {
   assert.deepEqual(seen.changes, [])
 })
 
-test('a view that is hidden or asleep again and again does not make the office lighter', () => {
+test('long gaps between frames, as after a hidden or sleeping view, do not make the office lighter', () => {
   const { seen, pass } = run(30)
   pass(300, 1500)
   assert.deepEqual(seen.changes, [])

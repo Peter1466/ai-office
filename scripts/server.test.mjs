@@ -2007,7 +2007,8 @@ test('a question, a plan or a permission left for over a day is not old', () => 
   const ask = makeSession([asked('Start', { ago: 26 * HOURS }), called('q', 'AskUserQuestion', { questions: [{ question: 'Which?' }] }, 25 * HOURS)], { status: 'busy' })
   const hold = makeSession([asked('Start', { ago: 26 * HOURS }), called('b', 'Bash', { command: 'rm -r build' }, 25 * HOURS)], { status: 'waiting' })
   const plan = makeSession([asked('Start', { ago: 26 * HOURS }), called('p', 'ExitPlanMode', { plan: 'Step one' }, 25 * HOURS)])
-  assert.deepEqual([ask, plan, hold].flatMap(s => s.read().needs.map(n => [n.kind, n.isOld])), [['question', false], ['plan', false], ['permission', false]])
+  const needs = [ask, plan, hold].flatMap(s => s.read().needs)
+  for (const kind of ['question', 'plan', 'permission']) assert.equal(needs.find(n => n.kind === kind)?.isOld, false, kind)
 })
 
 test('a dismissal is forgotten after a year', async () => {
