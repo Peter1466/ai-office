@@ -47,6 +47,9 @@ jobs:
       - name: The built page draws and its panel opens
         run: node scripts/boot.mjs
         timeout-minutes: 2
+      - name: The Paseo side registers and sends what it should, and the icon ships
+        run: TABS=1 ONLY=client,icon node scripts/bench.mjs panel
+        timeout-minutes: 3
 
   # Takes longer than the rest of check together, so it runs beside it
   walls:
