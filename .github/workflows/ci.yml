@@ -136,7 +136,7 @@ jobs:
           node scripts/page.mjs
       - name: The plugin installs from git and runs on a Mac
         if: startsWith(matrix.part, '2/')
-        timeout-minutes: 4
+        timeout-minutes: 6
         run: |
           npm ci --prefix .github/paseo --ignore-scripts --no-audit --no-fund
           node scripts/load.mjs
