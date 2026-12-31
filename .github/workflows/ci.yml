@@ -36,6 +36,8 @@ jobs:
             exit 1
           fi
       - run: npx tsc --noEmit
+      - name: The workflow runs every test and every part
+        run: node --test scripts/ci.test.mjs
       - name: No prop was lost or moved
         run: |
           if ! node scripts/inventory.mjs; then
