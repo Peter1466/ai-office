@@ -77,6 +77,8 @@ function makeSession(rows, { status = 'idle', team = {}, name, id: fixed, cwd = 
   made++
   const id = fixed || `00000000-0000-0000-0000-${String(made).padStart(12, '0')}`
   const dir = path.join(process.env.CLAUDE_CONFIG_DIR, 'projects', '-tmp-demo'), file = path.join(dir, id + '.jsonl')
+  // A session with a fixed id starts without the teammates an earlier test left at its desks
+  if (fixed) fs.rmSync(path.join(dir, id, 'subagents'), { recursive: true, force: true })
   write(path.join(process.env.CLAUDE_CONFIG_DIR, 'sessions', id + '.json'), JSON.stringify({ pid: process.pid, sessionId: id, cwd, name: name || `Demo ${made}`, startedAt: Date.now() - 3600_000, status }))
   write(file, lines(rows))
   for (const [name, member] of Object.entries(team)) {
@@ -221,6 +223,12 @@ test('secrets are masked in needs, warnings and the summary', () => {
   for (const secret of secrets) assert.ok(!text.includes(secret), secret)
 })
 
+test('a key in the header of a question is masked before the page gets it', () => {
+  const key = 'AKIA' + 'B'.repeat(16)
+  const s = makeSession([asked('Start'), called('q', 'AskUserQuestion', { questions: [{ question: 'Which?', header: `Use ${key}` }] })], { status: 'busy' })
+  assert.match(s.read().needs[0].context, /^Use [^B]*•••$/)
+})
+
 test('a hidden chat lists its question after the watched ones, and none of its people', () => {
   const hidden = makeSession([asked('Start'), said('Shall I send it?', { ago: 90 })], { name: 'Some other chat', team: { quiet: { rows: [called('h1', 'Read', { file_path: '/tmp/demo/a' })] } } })
   const watched = makeSession([asked('Start'), said('Shall I push it?', { ago: 1 })])
@@ -322,6 +330,7 @@ test('secrets are hidden and ordinary text stays readable', () => {
     '-----BEGIN RSA PRIVATE KEY-----\nSECRETVALUE\n-----END RSA PRIVATE KEY-----', 'ghs_SECRETVALUE0123456789', 'github_pat_SECRETVALUE0123456789', 'AKIASECRETVALUE01234', 'xoxb-123-SECRETVALUE-abc', 'xapp-1-SECRETVALUE-0123456789',
     'https://hooks.slack.com/services/T000/B000/SECRETVALUE', 'mysql -h x -p"SECRET VALUE" db',
     'password="SECRET VALUE', "DB_PASSWORD='SECRET VALUE", 'login --password "SECRET VALUE', '{\\"password\\":\\"SECRET VALUE', "identified by 'SECRET VALUE",
+    'it is eyJSECRETVALUE.SECRETVALUE.SECRETVALUE here',
   ]
   for (const text of hidden) assert.doesNotMatch(mask(text), /SECRET(?!_)|dXNlcj|VALUE(?!")/, text)
   const plain = ['A basic understanding is enough.', 'The bearer of bad news.', 'input_tokens: 5000', 'Reset the password on the login page.', 'https://git@github.com/o/r.git',
@@ -363,6 +372,9 @@ test('conflicts, unanswered comments, cancelled checks and unset review decision
   is(view({ mergeable: 'CONFLICTING', isDraft: true }), 'agent', /merge conflicts/)
   is(view({ mergeable: 'CONFLICTING', reviewDecision: 'APPROVED' }), 'agent', /merge conflicts/)
   assert.equal(view({ statusCheckRollup: [{ conclusion: 'CANCELLED', status: 'COMPLETED' }, { conclusion: 'SUCCESS', status: 'COMPLETED' }] }).checks, 'pass')
+  is(view({ reviewDecision: 'APPROVED', statusCheckRollup: [{ status: 'IN_PROGRESS' }] }), 'ci', /Waiting for CI/)
+  is(view({ reviewDecision: 'APPROVED', statusCheckRollup: [{ status: 'QUEUED' }] }), 'ci', /Waiting for CI/)
+  is(view({ reviewDecision: 'APPROVED', statusCheckRollup: [{ state: 'PENDING' }] }), 'ci', /Waiting for CI/)
   assert.equal(view({ reviewDecision: '', latestReviews: [review('ann', 'APPROVED')] }).review, 'approved')
   assert.equal(view({ reviewDecision: '', latestReviews: [review('ann', 'APPROVED'), review('bob', 'CHANGES_REQUESTED')] }).review, 'changes')
   is(view({ reviewDecision: 'CHANGES_REQUESTED', latestReviews: [review('ann', 'CHANGES_REQUESTED')], reviewRequests: [{ login: 'bob' }] }), 'agent', /requested changes/)
@@ -580,8 +592,6 @@ test('more secret shapes are hidden and their plain neighbours stay', () => {
 
 test('a call unanswered for hours is gone, not stuck, unless the session is held', () => {
   const scene = (id, type, status) => {
-    // Earlier tests left teammates at the standing team's desks
-    if (id) fs.rmSync(path.join(process.env.CLAUDE_CONFIG_DIR, 'projects', '-tmp-demo', id, 'subagents'), { recursive: true, force: true })
     const s = makeSession([asked('Start')], { id, status, team: { lost: { type, rows: [called('g' + made, 'Bash', { command: 'make' }, 200)] } } })
     const file = path.join(process.env.CLAUDE_CONFIG_DIR, 'projects', '-tmp-demo', s.id, 'subagents', 'agent-lost.jsonl'), old = new Date(Date.now() - 200 * MINUTE)
     const meta = file.replace('.jsonl', '.meta.json'), record = path.join(process.env.CLAUDE_CONFIG_DIR, 'sessions', s.id + '.json')
@@ -1993,6 +2003,14 @@ test('a question, a plan or a permission cannot be dismissed', () => {
   assert.ok(s.need())
 })
 
+test('a question, a plan or a permission left for over a day is not old', () => {
+  const ask = makeSession([asked('Start', { ago: 26 * HOURS }), called('q', 'AskUserQuestion', { questions: [{ question: 'Which?' }] }, 25 * HOURS)], { status: 'busy' })
+  const hold = makeSession([asked('Start', { ago: 26 * HOURS }), called('b', 'Bash', { command: 'rm -r build' }, 25 * HOURS)], { status: 'waiting' })
+  const plan = makeSession([asked('Start', { ago: 26 * HOURS }), called('p', 'ExitPlanMode', { plan: 'Step one' }, 25 * HOURS)])
+  const needs = [ask, plan, hold].flatMap(s => s.read().needs)
+  for (const kind of ['question', 'plan', 'permission']) assert.equal(needs.find(n => n.kind === kind)?.isOld, false, kind)
+})
+
 test('a dismissal is forgotten after a year', async () => {
   const file = path.join(path.dirname(process.env.AGENT_OFFICE_CACHE), 'dismissed.json')
   write(file, JSON.stringify([['year-old', Date.now() - 366 * 24 * 60 * MINUTE], ['recent', Date.now() - 364 * 24 * 60 * MINUTE]]))
@@ -2494,6 +2512,8 @@ test('an approval a Codex chat waits on in Paseo comes from the daemon, not from
     const patch = { pending: [{ id: 'permission-patch', kind: 'tool', title: 'Apply a change' }], asked: 0 }
     const v = await open(patch, [codexRow('response_item', { type: 'custom_tool_call', name: 'exec', call_id: 'p1', input: 'tools.apply_patch("x")' })])
     assert.equal(needsFor(await untilCodex(r => needsFor(r, v).length), v)[0]?.text, 'Apply a change')
+    const keyed = await open({ pending: [{ ...approval, input: { command: 'demo --token SECRETVALUE' } }], asked: 0 })
+    assert.equal(needsFor(await untilCodex(r => needsFor(r, keyed).length), keyed)[0]?.context, 'demo --token •••')
   } finally { watchPaseo(null) }
 }))
 
@@ -2836,6 +2856,13 @@ test('a lead who went home gets the same room back, whoever arrived meanwhile', 
   const back = seat([...teamOf('a', 'a1'), ...teamOf('b', 'b1'), ...teamOf('c', 'c1')])
   assert.equal(back.a, first.a)
   assert.notEqual(back.c, first.a)
+})
+
+test('with the lead away, a new teammate does not take the lead\'s chair in the glass room', async () => {
+  const seat = await seating(), first = seat(teamOf('a', 'a1'))
+  const without = seat(teamOf('a', 'a1', 'a2').slice(1))
+  assert.ok(without.a2)
+  assert.notEqual(without.a2, first.a)
 })
 
 test('the count is the badge of the panel, and asks neither GitHub nor the update address', needsShell, async t => {
@@ -4436,6 +4463,15 @@ test('the remove command is given only while there is still nothing to lose', as
     const made = spawnSync('/bin/sh', ['-c', command], { cwd: HOME, env: { ...process.env, PATH: REAL_PATH }, encoding: 'utf8' })
     assert.deepEqual([made.status, made.stderr, fs.existsSync(one), fs.existsSync(path.join(HOME, 'ran'))], [0, '', false, false])
     assert.match(git(repo.main, 'branch', '--list', 'feat/t0'), /feat\/t0/, 'the branch stays')
+  })
+})
+
+test('no remove command is offered for a folder whose path reads like a secret', async () => {
+  const repo = makeRepo()
+  repo.add('plain'); repo.add('keyed', path.join(repo.root, 'sk-' + 'a1'.repeat(10)))
+  await withChats([repo.main], async () => {
+    const { rows } = await readTrees()
+    assert.deepEqual(['plain', 'keyed'].map(name => rows.find(r => r.branch === 'feat/' + name)).map(r => [r.verdict, r.remove]), [['nothing', 'copy'], ['nothing', 'none']])
   })
 })
 
