@@ -6,13 +6,15 @@ import fs from 'node:fs'
 const SELF = 'scripts/ci.test.mjs'
 // Jobs that report without blocking a pull request
 const REPORTS = [
-  'macs', // main only
+  'macs', // main only; a failed Mac test stops a release
   'load-newest', // a new Paseo must not block
   'release', // runs after ok
   'ok', // is the check itself
 ]
 
-const readLines = name => fs.readFileSync(new URL(`../.github/workflows/${name}`, import.meta.url), 'utf8').split(/\r?\n/).filter(line => !/^\s*#/.test(line))
+const WORKFLOWS = new URL('../.github/workflows/', import.meta.url)
+
+const readLines = name => fs.readFileSync(new URL(name, WORKFLOWS), 'utf8').split(/\r?\n/).filter(line => !/^\s*#/.test(line))
 
 function readJobs(name) {
   const lines = readLines(name), from = lines.indexOf('jobs:'), jobs = new Map()
@@ -40,62 +42,98 @@ function readMatch(text, pattern, what) {
   return found[1]
 }
 
-const listTested = job => [...readJob(job).matchAll(/node --test (.+)$/gm)].flatMap(found => found[1].split(/\s+/))
+const listSteps = job => readJob(job).split(/^ {6}- /m).slice(1)
+const listTested = job => [...listSteps(job).join('\n').matchAll(/node --test (.+)$/gm)].flatMap(found => found[1].split(/\s+/))
 
 test('every test file is run on Linux, Windows and Macs', () => {
   const files = fs.readdirSync(new URL('.', import.meta.url)).filter(file => file.endsWith('.test.mjs')).map(file => `scripts/${file}`)
   assert.ok(files.includes(SELF), 'no test file was found')
   for (const job of ['tests', 'macs']) {
     const run = listTested(job)
-    for (const file of files.filter(file => file !== SELF)) assert.ok(run.includes(file), `${file} is never run by "${job}": add it to a "node --test" line of that job in ci.yml`)
+    for (const file of files.filter(file => file !== SELF)) assert.ok(run.includes(file), `${file} is never run by "${job}": add it to a "node --test" line of that job in ci.yml, by its full name, on the same line as node --test`)
   }
   assert.ok(listTested('check').includes(SELF), `add "node --test ${SELF}" to the "check" job`)
 })
 
-function assertWhole(parts, where) {
-  const count = Number(parts[0]?.split('/')[1])
-  assert.ok(count > 0, `${where}: no parts were read`)
-  const whole = Array.from({ length: count }, (_, i) => `${i + 1}/${count}`)
-  assert.deepEqual([...parts].sort((a, b) => parseInt(a) - parseInt(b)), whole, `${where} must list each of ${whole.join(', ')} once, or tests are skipped or run twice`)
+const splitList = text => text.split(',').map(item => item.trim().replace(/^['"]|['"]$/g, ''))
+function readParts(job) {
+  const body = readJob(job), systems = new Map()
+  if (job === 'tests') {
+    assert.doesNotMatch(body, /^ +(include|exclude):/m, `the "tests" matrix has include or exclude, which ${SELF} does not read yet`)
+    const parts = splitList(readMatch(body, /^ {8}part: \[(.+)\]$/m, 'the parts of "tests", on one line as [1/3, 2/3, 3/3],'))
+    for (const system of splitList(readMatch(body, /^ {8}os: \[(.+)\]$/m, 'the systems of "tests", on one line as [a, b],'))) systems.set(system, parts)
+  } else {
+    for (const [line] of body.matchAll(/^ {10}- .*$/gm)) {
+      const entry = line.match(/^ +- \{ os: ([\w.-]+), part: (\d+\/\d+) \}$/)
+      assert.ok(entry, `${SELF} can't read this line of the "${job}" matrix: ${line.trim()}`)
+      systems.set(entry[1], [...systems.get(entry[1]) ?? [], entry[2]])
+    }
+  }
+  assert.ok(systems.size, `${SELF} found no system in the "${job}" matrix`)
+  return systems
 }
 
-test('every system lists all its test parts', () => {
-  const tests = readJob('tests')
-  assert.doesNotMatch(tests, /^ +(include|exclude):/m, `the "tests" matrix has include or exclude, which ${SELF} does not read yet`)
-  assertWhole(readMatch(tests, /^ {8}part: \[(.+)\]$/m, 'the parts of "tests"').split(', '), 'the "part" list of "tests"')
-  const systems = new Map()
-  for (const [line] of readJob('macs').matchAll(/^ {10}- .*$/gm)) {
-    const entry = line.match(/^ +- \{ os: ([\w.-]+), part: (\d+\/\d+) \}$/)
-    assert.ok(entry, `${SELF} can't read this line of the "macs" matrix: ${line.trim()}`)
-    systems.set(entry[1], [...systems.get(entry[1]) ?? [], entry[2]])
+test('every system is there and lists all its test parts', () => {
+  for (const job of ['tests', 'macs']) {
+    for (const [system, parts] of readParts(job)) {
+      const count = Number(parts[0]?.split('/')[1])
+      assert.ok(count > 0, `"${job}" on ${system}: no parts were read`)
+      const whole = Array.from({ length: count }, (_, i) => `${i + 1}/${count}`)
+      assert.deepEqual([...parts].sort((a, b) => parseInt(a) - parseInt(b)), whole, `"${job}" on ${system} must list each of ${whole.join(', ')} once, or tests are skipped or run twice`)
+    }
   }
-  assert.ok(systems.size, `${SELF} found no system in the "macs" matrix`)
-  for (const [system, parts] of systems) assertWhole(parts, `"macs" on ${system}`)
+  const tested = [...readParts('tests').keys()], macs = [...readParts('macs').keys()]
+  for (const prefix of ['ubuntu-', 'windows-']) assert.ok(tested.some(system => system.startsWith(prefix)), `the "os" list of "tests" has no ${prefix} system`)
+  for (const system of ['macos-15', 'macos-15-intel']) assert.ok(macs.includes(system), `"macs" no longer runs on ${system}. If it moved to a newer macOS, change the name in ${SELF}`)
 })
 
-const listNeeded = () => readMatch(readJob('ok'), /^ {4}needs: \[(.+)\]$/m, 'the needs of "ok"').split(', ')
+test('no condition keeps a test step from running', () => {
+  for (const job of ['check', 'tests', 'macs']) {
+    const smallest = job === 'check' ? 0 : Math.min(...[...readParts(job).values()].map(parts => parts.length))
+    for (const step of listSteps(job).filter(step => step.includes('node --test'))) {
+      const condition = step.match(/(?:^|^ {8})if: (.+)$/m)?.[1]
+      if (condition === undefined) continue
+      const part = Number(condition.match(/^startsWith\(matrix\.part, '(\d+)\/'\)$/)?.[1])
+      assert.ok(!step.includes('server.test.mjs') && part >= 1 && part <= smallest,
+        `"${job}": a test step has "if: ${condition}", so it may never run. Only startsWith(matrix.part, 'K/') is allowed, with K a part every system has, and none on server.test.mjs`)
+    }
+  }
+})
 
-test('ok expects one success for each job it needs', () => {
+test('Macs run on every push to main', () => {
+  const condition = readMatch(readJob('macs'), /^ {4}if: (.+)$/m, 'the "if:" of "macs"')
+  assert.ok(condition.includes("github.event_name == 'push'") && !condition.includes('false'), `"macs" has "if: ${condition}": it must hold github.event_name == 'push' and no false`)
+})
+
+const listNeeded = () => splitList(readMatch(readJob('ok'), /^ {4}needs: \[(.+)\]$/m, 'the needs of "ok" (write it on one line as [a, b])'))
+
+test('ok needs one success for each job, and cannot be skipped or passed over', () => {
   const results = readMatch(readJob('ok'), /join\(needs\.\*\.result, ' '\) == '([a-z ]+)'/, 'the results "ok" compares').split(' ')
   assert.deepEqual(results, listNeeded().map(() => 'success'), `"ok" needs ${listNeeded().length} jobs, so its string must say "success" that many times`)
+  assert.match(readJob('ok'), /^ {4}if: \$\{\{ always\(\) \}\}( +#.*)?$/m, '"ok" needs "if: ${{ always() }}": skipped, GitHub takes the required check as passed')
+  for (const job of listNeeded()) assert.doesNotMatch(readJob(job), /^ {4}continue-on-error:/m, `"${job}" has continue-on-error, so "ok" passes when it fails: remove it`)
 })
 
 test('every job is either required by ok or listed as only reporting', () => {
   const needed = listNeeded()
   for (const job of readJobs('ci.yml').keys()) {
     assert.ok(needed.includes(job) || REPORTS.includes(job),
-      `job "${job}" is not required by anything: add it to the needs of "ok" (and one "success" to its string), or, if it must not block, to REPORTS in ${SELF} with the reason`)
+      `job "${job}" is not in the needs of "ok": add it there (and one "success" to its string), or, if it must not block, to REPORTS in ${SELF} with the reason`)
   }
 })
 
 test('every action is pinned to a commit and no checkout keeps its token', () => {
-  for (const name of ['ci.yml', 'logs.yml']) {
-    const steps = [...readJobs(name).values()].flatMap(body => body.join('\n').split(/^ {6}- /m))
-    const uses = readLines(name).filter(line => /\buses:/.test(line))
-    assert.ok(uses.length, `${name}: no "uses:" was found`)
-    for (const line of uses) assert.match(line, /uses: [\w./-]+@[0-9a-f]{40}( +#.*)?$/, `${name}: pin this action to a full commit SHA: ${line.trim()}`)
-    const checkouts = steps.filter(step => step.includes('uses: actions/checkout@'))
-    assert.ok(checkouts.length, `${name}: no checkout step was found`)
-    for (const step of checkouts) assert.match(step, /^ +persist-credentials: false$/m, `${name}: add "persist-credentials: false" under "with:" of every checkout step`)
+  let pinned = 0
+  for (const name of fs.readdirSync(WORKFLOWS).filter(file => /\.ya?ml$/.test(file))) {
+    for (const line of readLines(name).filter(line => /\buses:/.test(line) && !/\buses: \.\//.test(line))) {
+      assert.match(line, /uses: [\w./-]+@[0-9a-f]{40}( +#.*)?$/, `${name}: pin this action to a full commit SHA: ${line.trim()}`)
+      pinned++
+    }
+    for (const [job, body] of readJobs(name)) {
+      const text = body.join('\n'), checkouts = text.match(/uses: actions\/checkout@/g)?.length ?? 0
+      const dropped = text.match(/^ +persist-credentials: false( +#.*)?$/gm)?.length ?? 0
+      assert.ok(dropped >= checkouts, `${name}, job "${job}": add "persist-credentials: false" under "with:" of every checkout step`)
+    }
   }
+  assert.ok(pinned, 'no "uses:" was found')
 })
