@@ -93,7 +93,8 @@ test('no condition keeps a test step from running', () => {
     for (const step of listSteps(job).filter(step => step.includes('node --test'))) {
       const condition = step.match(/(?:^|^ {8})if: (.+)$/m)?.[1]
       if (condition === undefined) continue
-      const part = Number(condition.match(/^startsWith\(matrix\.part, '(\d+)\/'\)$/)?.[1])
+      const bare = condition.replace(/^\$\{\{\s*(.*?)\s*\}\}$/, '$1')
+      const part = Number(bare.match(/^startsWith\(matrix\.part, '(\d+)\/'\)$/)?.[1])
       assert.ok(!step.includes('server.test.mjs') && part >= 1 && part <= smallest,
         `"${job}": a test step has "if: ${condition}", so it may never run. Only startsWith(matrix.part, 'K/') is allowed, with K a part every system has, and none on server.test.mjs`)
     }
