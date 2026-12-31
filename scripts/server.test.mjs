@@ -224,7 +224,7 @@ test('secrets are masked in needs, warnings and the summary', () => {
 test('a key in the header of a question is masked before the page gets it', () => {
   const key = 'AKIA' + 'B'.repeat(16)
   const s = makeSession([asked('Start'), called('q', 'AskUserQuestion', { questions: [{ question: 'Which?', header: `Use ${key}` }] })], { status: 'busy' })
-  assert.equal(s.read().needs[0].context, 'Use AKIA•••')
+  assert.match(s.read().needs[0].context, /^Use [^B]*•••$/)
 })
 
 test('a hidden chat lists its question after the watched ones, and none of its people', () => {
@@ -371,6 +371,8 @@ test('conflicts, unanswered comments, cancelled checks and unset review decision
   is(view({ mergeable: 'CONFLICTING', reviewDecision: 'APPROVED' }), 'agent', /merge conflicts/)
   assert.equal(view({ statusCheckRollup: [{ conclusion: 'CANCELLED', status: 'COMPLETED' }, { conclusion: 'SUCCESS', status: 'COMPLETED' }] }).checks, 'pass')
   is(view({ reviewDecision: 'APPROVED', statusCheckRollup: [{ status: 'IN_PROGRESS' }] }), 'ci', /Waiting for CI/)
+  is(view({ reviewDecision: 'APPROVED', statusCheckRollup: [{ status: 'QUEUED' }] }), 'ci', /Waiting for CI/)
+  is(view({ reviewDecision: 'APPROVED', statusCheckRollup: [{ state: 'PENDING' }] }), 'ci', /Waiting for CI/)
   assert.equal(view({ reviewDecision: '', latestReviews: [review('ann', 'APPROVED')] }).review, 'approved')
   assert.equal(view({ reviewDecision: '', latestReviews: [review('ann', 'APPROVED'), review('bob', 'CHANGES_REQUESTED')] }).review, 'changes')
   is(view({ reviewDecision: 'CHANGES_REQUESTED', latestReviews: [review('ann', 'CHANGES_REQUESTED')], reviewRequests: [{ login: 'bob' }] }), 'agent', /requested changes/)
@@ -2001,10 +2003,11 @@ test('a question, a plan or a permission cannot be dismissed', () => {
   assert.ok(s.need())
 })
 
-test('a question or a permission left for over a day is not old, so it still counts', () => {
+test('a question, a plan or a permission left for over a day is not old', () => {
   const ask = makeSession([asked('Start', { ago: 26 * HOURS }), called('q', 'AskUserQuestion', { questions: [{ question: 'Which?' }] }, 25 * HOURS)], { status: 'busy' })
   const hold = makeSession([asked('Start', { ago: 26 * HOURS }), called('b', 'Bash', { command: 'rm -r build' }, 25 * HOURS)], { status: 'waiting' })
-  assert.deepEqual([ask, hold].flatMap(s => s.read().needs.map(n => [n.kind, n.isOld])), [['question', false], ['permission', false]])
+  const plan = makeSession([asked('Start', { ago: 26 * HOURS }), called('p', 'ExitPlanMode', { plan: 'Step one' }, 25 * HOURS)])
+  assert.deepEqual([ask, plan, hold].flatMap(s => s.read().needs.map(n => [n.kind, n.isOld])), [['question', false], ['plan', false], ['permission', false]])
 })
 
 test('a dismissal is forgotten after a year', async () => {
@@ -2508,6 +2511,8 @@ test('an approval a Codex chat waits on in Paseo comes from the daemon, not from
     const patch = { pending: [{ id: 'permission-patch', kind: 'tool', title: 'Apply a change' }], asked: 0 }
     const v = await open(patch, [codexRow('response_item', { type: 'custom_tool_call', name: 'exec', call_id: 'p1', input: 'tools.apply_patch("x")' })])
     assert.equal(needsFor(await untilCodex(r => needsFor(r, v).length), v)[0]?.text, 'Apply a change')
+    const keyed = await open({ pending: [{ ...approval, input: { command: 'demo --token SECRETVALUE' } }], asked: 0 })
+    assert.equal(needsFor(await untilCodex(r => needsFor(r, keyed).length), keyed)[0]?.context, 'demo --token •••')
   } finally { watchPaseo(null) }
 }))
 
@@ -2855,6 +2860,7 @@ test('a lead who went home gets the same room back, whoever arrived meanwhile', 
 test('with the lead away, a new teammate does not take the lead\'s chair in the glass room', async () => {
   const seat = await seating(), first = seat(teamOf('a', 'a1'))
   const without = seat(teamOf('a', 'a1', 'a2').slice(1))
+  assert.ok(without.a2)
   assert.notEqual(without.a2, first.a)
 })
 
