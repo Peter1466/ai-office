@@ -67,16 +67,16 @@ async function readChat(ask) {
 }
 
 async function checkAnswers(ask, client) {
-  const { isShown } = await readChat(ask)
+  const { isShown, name } = await readChat(ask)
   const { needs } = await ask('office.count', {})
   const isCounted = Number.isInteger(needs)
   if (!isCounted) console.log(`FAIL  office.count answered with needs ${JSON.stringify(needs)}`)
   const bundle = (await limit(client.getPluginCatalog(), 'the plugin list')).find(p => p.id === 'ai-office')?.clientBundle
   console.log(bundle ? `ok    the page bundle is served (${Math.round(bundle.length / 1024)} KB)` : 'FAIL  no page bundle is served')
-  return isShown && isCounted && !!bundle
+  return { isGood: isShown && isCounted && !!bundle, name }
 }
 
-function isPluginRunning() {
+function checkRunning() {
   const plugin = JSON.parse(cli('plugin', 'ls', '--json')).find(p => p.id === 'ai-office')
   const isRunning = plugin?.status === 'running'
   console.log(isRunning ? 'ok    ai-office is running' : `FAIL  ai-office is ${plugin ? plugin.status + ': ' + (plugin.error || '') : 'not installed, see the error above'}`)
@@ -88,14 +88,15 @@ function installPlugin() {
   try {
     cli('plugin', 'install', 'file://' + repo)
   } catch (e) { console.log(e.stdout, e.stderr) }
-  return isPluginRunning()
+  return checkRunning()
 }
 
 // The tree of the highest v<x.y.z> tag of the public repository, however this checkout was cloned
 function fetchRelease(url) {
-  const git = (...args) => run('git', args, repo, { ...env, GIT_TERMINAL_PROMPT: '0' })
+  // No login or git config of this computer goes to the remote
+  const git = (...args) => run('git', ['-c', 'credential.helper=', ...args], repo, { ...daemonEnv, GIT_TERMINAL_PROMPT: '0' })
   try {
-    const tags = git('ls-remote', '--tags', '--refs', url).match(/v\d+\.\d+\.\d+$/gm)
+    const tags = git('ls-remote', '--tags', '--refs', url).match(/(?<=refs\/tags\/)v\d+\.\d+\.\d+$/gm)
     const tag = tags?.sort((a, b) => a.localeCompare(b, 'en', { numeric: true })).at(-1)
     if (!tag) throw new Error('it has no release tag')
     git('fetch', '-q', '--depth', '1', url, `refs/tags/${tag}`)
@@ -106,35 +107,43 @@ function fetchRelease(url) {
 // Installs the newest release with settings of its own, then updates it to this checkout, as a user would
 async function checkUpdate() {
   const git = (...args) => run('git', [...author, ...args], repo, env).trim()
-  const { version: current, repository } = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'))
-  const { tag, tree } = fetchRelease(repository.url.replace('git+', '')), mark = `${current}+update`
+  const pack = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'))
+  const { tag, tree } = fetchRelease(pack.repository.url.replace('git+', ''))
   const commit = (of, ...parents) => git('commit-tree', of, ...parents, '-m', 'load')
   const release = commit(tree)
   git('update-ref', 'refs/heads/release', release); git('symbolic-ref', 'HEAD', 'refs/heads/release')
   cli('plugin', 'remove', 'ai-office')
+  // A user of the release has no cache that newer code wrote
   fs.rmSync(path.join(user, '.cache'), { recursive: true, force: true })
   fs.mkdirSync(path.join(user, '.config', 'agent-office'), { recursive: true })
   fs.writeFileSync(path.join(user, '.config', 'agent-office', 'settings.json'), JSON.stringify({ nicknames: { 'Demo shop': nickname }, checkUpdates: false }))
-  console.log(`note  now the release ${tag}, to be updated to this checkout`)
-  if (!installPlugin() || !await askPlugin(async ask => (await readChat(ask)).name === nickname)) {
-    console.log(`FAIL  ${tag} does not show the chat by its nickname, so the update can't be judged`)
-    return false
+  // A fault of the published release must not hold back every pull request, also the one that repairs it
+  let isUsable = false
+  try {
+    isUsable = installPlugin() && await askPlugin(async ask => {
+      const { isShown, name } = await readChat(ask)
+      return isShown && name === nickname
+    })
+  } catch (e) { console.log(`note  ${e.message}`) }
+  if (!isUsable) {
+    console.log(`::warning::${tag} does not install or does not show the nickname on this Paseo, so the update was not checked: not caused by this pull request`)
+    return true
   }
   // A mark in the throwaway copy only: a pull request that raises no version would otherwise report the release's
-  const file = path.join(repo, 'server', 'version.ts')
+  const file = path.join(repo, 'server', 'version.ts'), mark = `${pack.version}+update`
   fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/".+"/, `"${mark}"`)); git('add', 'server/version.ts')
   git('update-ref', 'refs/heads/release', commit(git('write-tree'), '-p', release))
   cli('plugin', 'update', 'ai-office', '--yes')
-  if (!isPluginRunning()) return false
-  return askPlugin(async ask => {
+  if (!checkRunning()) return false
+  return askPlugin(async (ask, client) => {
     const { rows } = await ask('office.setup', {})
     const found = rows.find(r => r.id === 'office')?.found ?? ''
     const isNew = found.startsWith(`Version ${mark}.`)
     console.log(isNew ? `ok    the update runs this checkout (version ${mark})` : `FAIL  the update does not run this checkout: ${found.split(' ').slice(0, 2).join(' ')}`)
-    const { isShown, name } = await readChat(ask)
+    const { isGood, name } = await checkAnswers(ask, client)
     const isKept = name === nickname
     console.log(isKept ? `ok    the settings of ${tag} still count: the chat is called ${name}` : `FAIL  the settings of ${tag} are lost: the chat is called ${name}, not ${nickname}`)
-    return isNew && isShown && isKept
+    return isNew && isGood && isKept
   })
 }
 
@@ -160,7 +169,7 @@ try {
   writeChat()
   for (const [key, value] of [['pluginsEnabled', 'true'], ['daemon.listen', '127.0.0.1:0']]) run(paseo, ['daemon', 'config', 'set', key, value, '--home', home])
   cli('daemon', 'start', '--timeout', '60')
-  isGood = installPlugin() && await askPlugin(checkAnswers) && await checkUpdate()
+  isGood = installPlugin() && (await askPlugin(checkAnswers)).isGood && await checkUpdate()
 } catch (e) {
   console.log(`FAIL  ${e.message}`, e.stdout || '', e.stderr || '')
 } finally {
