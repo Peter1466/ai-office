@@ -77,6 +77,8 @@ function makeSession(rows, { status = 'idle', team = {}, name, id: fixed, cwd = 
   made++
   const id = fixed || `00000000-0000-0000-0000-${String(made).padStart(12, '0')}`
   const dir = path.join(process.env.CLAUDE_CONFIG_DIR, 'projects', '-tmp-demo'), file = path.join(dir, id + '.jsonl')
+  // A session with a fixed id starts without the teammates an earlier test left at its desks
+  if (fixed) fs.rmSync(path.join(dir, id, 'subagents'), { recursive: true, force: true })
   write(path.join(process.env.CLAUDE_CONFIG_DIR, 'sessions', id + '.json'), JSON.stringify({ pid: process.pid, sessionId: id, cwd, name: name || `Demo ${made}`, startedAt: Date.now() - 3600_000, status }))
   write(file, lines(rows))
   for (const [name, member] of Object.entries(team)) {
@@ -580,8 +582,6 @@ test('more secret shapes are hidden and their plain neighbours stay', () => {
 
 test('a call unanswered for hours is gone, not stuck, unless the session is held', () => {
   const scene = (id, type, status) => {
-    // Earlier tests left teammates at the standing team's desks
-    if (id) fs.rmSync(path.join(process.env.CLAUDE_CONFIG_DIR, 'projects', '-tmp-demo', id, 'subagents'), { recursive: true, force: true })
     const s = makeSession([asked('Start')], { id, status, team: { lost: { type, rows: [called('g' + made, 'Bash', { command: 'make' }, 200)] } } })
     const file = path.join(process.env.CLAUDE_CONFIG_DIR, 'projects', '-tmp-demo', s.id, 'subagents', 'agent-lost.jsonl'), old = new Date(Date.now() - 200 * MINUTE)
     const meta = file.replace('.jsonl', '.meta.json'), record = path.join(process.env.CLAUDE_CONFIG_DIR, 'sessions', s.id + '.json')
