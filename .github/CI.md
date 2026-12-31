@@ -6,7 +6,7 @@ Runs on every pull request and on main (`.github/workflows/ci.yml`). Require the
 |---|---|---|
 | `check` | install or typecheck fails, a generated file is stale, the workflow leaves out a test file, a test part or a job, a prop is lost, or the built page does not draw and open its panel | `npm run page`, `npx tsc --noEmit`, `node --test scripts/ci.test.mjs`, `node scripts/inventory.mjs`, `node scripts/boot.mjs` |
 | `walls` | a walking route or keyboard step crosses the glass | `node scripts/walls.mjs` |
-| `tests` | a test fails on Linux or Windows | `node --test scripts/server.test.mjs scripts/loop.test.mjs scripts/logs.test.mjs`, `node --test scripts/reach.test.mjs`, `node scripts/check.mjs` |
+| `tests` | a test fails on Linux or Windows | `node --test scripts/server.test.mjs scripts/loop.test.mjs scripts/logs.test.mjs scripts/mac-missed.test.mjs`, `node --test scripts/reach.test.mjs`, `node scripts/check.mjs` |
 | `load` | installing the checkout from git into a fresh daemon of the oldest supported Paseo does not reach "running", or the installed plugin does not answer with a made-up chat as a person and serve its page bundle | `npm ci --prefix .github/paseo --ignore-scripts`, then `PASEO_BIN=.github/paseo/node_modules/.bin/paseo node scripts/load.mjs` |
 | `rules` | a key or private name is found, or shipped files changed without a new version and CHANGELOG.md section | `node scripts/scan.mjs`, `BASE=origin/main node scripts/release.mjs` |
 
@@ -22,8 +22,10 @@ A test of speed compares a size with a quarter of it (`assertLinear`), not with 
 
 ## Machines
 
-- **Macs run on main only**, in `macs`: arm64 (`macos-15`) in two parts and Intel in three. GitHub often lets a Mac job wait 5 or 10 minutes for a machine, while the tests take 3. At most five macOS jobs run at once on the free plan, across all runs. `macs` is not part of `ok`, so it blocks no pull request. `release` stops when a Mac test failed, and waits 3 minutes at most for the others (`scripts/wait-macs.sh`): when GitHub has no Mac free it releases with a warning, and the run stays open until they ran or were given up after 15 minutes. A red run on main with only `macs` failed means the merge broke Macs. Run the tests on a Mac before a merge that could.
-- **A job that "was not acquired by Runner"** never ran. Use "Re-run failed jobs". Nothing retries by itself: that would need a token that may write to Actions.
+- **Macs run on main only**, in `macs`: arm64 (`macos-15`) in two parts and Intel in three. GitHub often lets a Mac job wait 5 or 10 minutes for a machine, while the tests take 3. At most five macOS jobs run at once on the free plan, across all runs. `macs`, `mac-missed` and `mac-again` are not part of `ok`, so they block no pull request. `release` stops when a Mac test failed, and waits 3 minutes at most for the others (`scripts/wait-macs.sh`): when GitHub has no Mac free it releases with a warning, and the run stays open until they ran or were given up after 15 minutes. Run the tests on a Mac before a merge that could break them.
+- **A Mac part that got no machine is tried once more.** GitHub gives up on such a job after 15 minutes ("was not acquired by Runner"). `macs` does not turn the run red by itself (`continue-on-error`). When every Mac job is over, `mac-missed` reads them (`scripts/mac-missed.mjs`): a part that never started gets a warning on the run and runs again in `mac-again`, with the same steps. `release` does not wait for that second try.
+- **A red run on main because of Macs:** `mac-missed` red means a Mac test failed, so the merge broke Macs (its log says which job). It is also red when the jobs could not be read. `mac-again` red means the part failed there, or got no machine twice: use "Re-run failed jobs".
+- **Any other job that "was not acquired by Runner"** never ran. Use "Re-run failed jobs". Only Macs are retried by themselves.
 
 The times and failures these choices rest on are in the pull request that made them.
 
