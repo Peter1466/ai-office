@@ -4,7 +4,7 @@ Runs on every pull request and on main (`.github/workflows/ci.yml`). Require the
 
 | Job | Fails when | Run it locally |
 |---|---|---|
-| `check` | install or typecheck fails, a generated file is stale, the workflow leaves out a test file, a test part or a job, a prop is lost, or the built page does not draw and open its panel | `npm run page`, `npx tsc --noEmit`, `node --test scripts/ci.test.mjs`, `node scripts/inventory.mjs`, `node scripts/boot.mjs` |
+| `check` | install or typecheck fails, a generated file is stale, the workflow leaves out a test file, a test part or a job, a prop is lost, the built page does not draw and open its panel, the Paseo side does not register and send what it should, or the listing icon does not ship | `npm run page`, `npx tsc --noEmit`, `node --test scripts/ci.test.mjs`, `node scripts/inventory.mjs`, `node scripts/boot.mjs`, `TABS=1 ONLY=client,icon node scripts/bench.mjs panel` |
 | `walls` | a walking route or keyboard step crosses the glass | `node scripts/walls.mjs` |
 | `tests` | a test fails on Linux or Windows | `node --test scripts/server.test.mjs scripts/loop.test.mjs scripts/logs.test.mjs scripts/mac-missed.test.mjs`, `node --test scripts/reach.test.mjs`, `node scripts/check.mjs` |
 | `load` | installing the checkout from git into a fresh daemon of the oldest supported Paseo does not reach "running", or the installed plugin does not answer with a made-up chat as a person and serve its page bundle | `npm ci --prefix .github/paseo --ignore-scripts`, then `PASEO_BIN=.github/paseo/node_modules/.bin/paseo node scripts/load.mjs` |
@@ -59,6 +59,8 @@ The full browser benches need a graphics card. In software they take many minute
 node scripts/bench.mjs smoke
 node scripts/bench.mjs panel
 ```
+
+Two parts of `panel` draw nothing: `client` (the Paseo side) and `icon`. `check` runs them on every pull request, and `scripts/ci.test.mjs` fails when that step is gone, has an `if:` or may fail without blocking. The other parts stay here: on GitHub's Linux no full run ended in 21 minutes.
 
 Also look at the screenshots (`node scripts/bench.mjs shots`).
 

@@ -103,6 +103,12 @@ test('no condition keeps a test step from running', () => {
   }
 })
 
+test('every pull request checks the Paseo side', () => {
+  const step = listSteps('check').find(step => /(?:^|^ {8})run: TABS=1 ONLY=client,icon node scripts\/bench\.mjs panel$/m.test(step))
+  assert.ok(step, 'no step of "check" has "run: TABS=1 ONLY=client,icon node scripts/bench.mjs panel", so the Paseo side or the icon is no longer checked')
+  assert.doesNotMatch(step, /(?:^|^ {8})(if|continue-on-error):/m, 'the step that checks the Paseo side has "if:" or "continue-on-error:", so it may be skipped or passed over: remove it')
+})
+
 test('Macs run on every push to main', () => {
   const condition = readMatch(readJob('macs'), /^ {4}if: (.+)$/m, 'the "if:" of "macs"')
   assert.ok(condition.includes("github.event_name == 'push'") && !condition.includes('false'), `"macs" has "if: ${condition}": it must hold github.event_name == 'push' and no false`)
