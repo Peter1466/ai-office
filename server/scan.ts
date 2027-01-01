@@ -54,7 +54,7 @@ function settleNotified(tally, text, at) {
   settle(tally, text, at)
 }
 // Commands started before this run of the session ended with the run before
-export const isAwaiting = (tally, since) => [...tally.background.values()].some(run => run.at >= since)
+export const findNewestRun = (tally, since) => [...tally.background].filter(([, run]) => run.at >= since).sort(([, a], [, b]) => b.at - a.at)[0]
 
 export function takeRow(tally, row) {
   const at = Date.parse(row.timestamp) || 0
@@ -128,8 +128,27 @@ function forgetOld(tally, now) {
   tally.prod = tally.prod.filter(p => now - p.at <= RECENT)
 }
 
+// Every "subagents" folder a log is under: the teams it counts for
+function listTeamFolders(file) {
+  const mark = path.sep + 'subagents' + path.sep, folders = []
+  for (let at = file.indexOf(mark); at >= 0; at = file.indexOf(mark, at + 1)) folders.push(file.slice(0, at + mark.length))
+  return folders
+}
+// Indexed in "set" itself, so no writer can miss it: a team is listed every second, and the logs of long closed chats stay
+class Tallies extends Map {
+  // A deleted log stays indexed and is skipped as it has no tally; "places" is the order of the map itself
+  folders = new Map(); places = new Map(); next = 0
+  set(file, tally) {
+    if (!this.has(file)) {
+      this.places.set(file, this.next++)
+      for (const folder of listTeamFolders(file)) this.folders.set(folder, (this.folders.get(folder) || new Set()).add(file))
+    }
+    return super.set(file, tally)
+  }
+}
+
 // What was learned is kept on disk, so the board is full again straight after a reload
-export const tallies = new Map(), opened = new Map(), views = new Map()
+export const tallies = new Tallies(), opened = new Map(), views = new Map()
 // What GitHub said and who is shown is kept at once. How far each log was read only saves reading its end again
 const SOON = 2000, LATER = 60_000
 let saving = null, savedBy = Infinity
@@ -199,8 +218,9 @@ export async function scanFile(file, isSide) {
 const folderOfTeam = file => path.join(file.slice(0, -6), 'subagents')
 // Everybody whose log was read, also one deleted since
 export function listMates(file, crew) {
-  const dir = folderOfTeam(file) + path.sep, others = new Set(crew)
-  return [...tallies].filter(([f, t]) => t.isRead && (f.startsWith(dir) || others.has(f))).map(([, t]) => t)
+  // In the order first counted: of two copies of a message, the first one counts
+  const files = new Set([...tallies.folders.get(folderOfTeam(file) + path.sep) || [], ...crew])
+  return [...files].filter(f => tallies.get(f)?.isRead).sort((a, b) => tallies.places.get(a) - tallies.places.get(b)).map(f => tallies.get(f))
 }
 
 // "crew" holds teammates whose logs are not kept beside the session's own
