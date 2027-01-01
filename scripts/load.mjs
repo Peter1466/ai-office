@@ -55,14 +55,14 @@ async function askPlugin(use) {
   } finally { await limit(client.close(), 'closing').catch(e => console.log(`note  ${e.message}`)) }
 }
 
-// The made-up chat must be the one person and be listed; gives the name it is listed by
-async function readChat(ask) {
+// The made-up chat must be the one person and be listed; gives the name it is listed by. "fault" starts the line of a failure, which is only a note for a published release
+async function readChat(ask, fault = 'FAIL') {
   // The chat by name: the view "all" sends an idle lead home after a while
   const { people, sessions } = await ask('office.state', { session: chat, isPanel: false })
   const [lead] = people, listed = sessions.find(s => s.id === chat)
   const isShown = people.length === 1 && lead.lead && lead.session === chat && lead.recall?.asked.some(a => a.text === task) && !!listed
   const seen = { people: people.length, lead: lead?.lead, session: lead?.session, asked: lead?.recall?.asked.map(a => a.text), sessions: sessions.map(s => s.id) }
-  console.log(isShown ? 'ok    the office answers with the made-up chat as a person' : `FAIL  the office answered without the made-up chat: ${JSON.stringify(seen)}`)
+  console.log(isShown ? 'ok    the office answers with the made-up chat as a person' : `${fault}  the office answered without the made-up chat: ${JSON.stringify(seen)}`)
   return { isShown, name: listed?.name }
 }
 
@@ -76,19 +76,19 @@ async function checkAnswers(ask, client) {
   return { isGood: isShown && isCounted && !!bundle, name }
 }
 
-function checkRunning() {
+function checkRunning(fault = 'FAIL') {
   const plugin = JSON.parse(cli('plugin', 'ls', '--json')).find(p => p.id === 'ai-office')
   const isRunning = plugin?.status === 'running'
-  console.log(isRunning ? 'ok    ai-office is running' : `FAIL  ai-office is ${plugin ? plugin.status + ': ' + (plugin.error || '') : 'not installed, see the error above'}`)
+  console.log(isRunning ? 'ok    ai-office is running' : `${fault}  ai-office is ${plugin ? plugin.status + ': ' + (plugin.error || '') : 'not installed, see the error above'}`)
   if (!isRunning && plugin) console.log(cli('plugin', 'logs', 'ai-office'))
   return isRunning
 }
 
-function installPlugin() {
+function installPlugin(fault) {
   try {
     cli('plugin', 'install', 'file://' + repo)
   } catch (e) { console.log(e.stdout, e.stderr) }
-  return checkRunning()
+  return checkRunning(fault)
 }
 
 // The tree of the highest v<x.y.z> tag of the public repository, however this checkout was cloned
@@ -120,8 +120,8 @@ async function checkUpdate() {
   // A fault of the published release must not hold back every pull request, also the one that repairs it
   let isUsable = false
   try {
-    isUsable = installPlugin() && await askPlugin(async ask => {
-      const { isShown, name } = await readChat(ask)
+    isUsable = installPlugin('note') && await askPlugin(async ask => {
+      const { isShown, name } = await readChat(ask, 'note')
       return isShown && name === nickname
     })
   } catch (e) { console.log(`note  ${e.message}`) }
