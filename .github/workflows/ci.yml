@@ -51,8 +51,12 @@ jobs:
         run: TABS=1 ONLY=client,icon node scripts/bench.mjs panel
         timeout-minutes: 3
 
-  # Takes longer than the rest of check together, so it runs beside it
+  # The slowest check, so it runs beside check, in two parts on separate runners
   walls:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1/2, 2/2]
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -65,6 +69,8 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: node scripts/walls.mjs
+        env:
+          WALLS_PART: ${{ matrix.part }}
 
   # The server tests are most of the time, so each system runs them in parts on separate runners
   tests:
