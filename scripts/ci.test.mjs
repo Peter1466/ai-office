@@ -102,8 +102,8 @@ test('no condition keeps a test step from running', () => {
 })
 
 test('every pull request checks the Paseo side', () => {
-  const step = listSteps('check').find(step => /(?:^|^ {8})run: .*\bONLY=([\w-]+,)*client(,[\w-]+)* .*scripts\/bench\.mjs panel$/m.test(step))
-  assert.ok(step, 'no step of "check" runs "scripts/bench.mjs panel" with client in its ONLY= list')
+  const step = listSteps('check').find(step => /(?:^|^ {8})run: TABS=1 ONLY=client,icon node scripts\/bench\.mjs panel$/m.test(step))
+  assert.ok(step, 'no step of "check" has "run: TABS=1 ONLY=client,icon node scripts/bench.mjs panel", so the Paseo side or the icon is no longer checked')
   assert.doesNotMatch(step, /(?:^|^ {8})(if|continue-on-error):/m, 'the step that checks the Paseo side has "if:" or "continue-on-error:", so it may be skipped or passed over: remove it')
 })
 
