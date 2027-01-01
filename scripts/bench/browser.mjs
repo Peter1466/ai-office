@@ -51,8 +51,8 @@ export const hooked = async () => {
 // A tab of a panel run joins the Chrome its parent started
 const joined = process.env.BENCH_CHROME_PORT
 export const profile = joined ? '' : fs.mkdtempSync(path.join(os.tmpdir(), 'ao-chrome-'))
-// Without a graphics card WebGL is drawn in software, with the flags scripts/boot.mjs uses
-const gpu = process.platform === 'darwin' ? ['--use-angle=metal'] : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader']
+// GitHub's machines have no graphics card, so WebGL is drawn in software there, with the flags scripts/boot.mjs uses
+const gpu = process.platform === 'darwin' ? ['--use-angle=metal'] : process.env.CI ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : []
 const chrome = joined ? null : spawn(CHROME, ['--headless=new', ...gpu, '--enable-gpu', '--hide-scrollbars', '--window-size=1400,900', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', 'about:blank'], { stdio: 'ignore' })
 // A crash must not leave the browser running
 process.on('exit', () => {

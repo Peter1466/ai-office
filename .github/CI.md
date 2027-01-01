@@ -58,7 +58,7 @@ node scripts/bench.mjs smoke
 node scripts/bench.mjs panel
 ```
 
-Two of the 40 parts of `panel` draw nothing: `client` (the Paseo side) and `icon`, 89 checks together. `check` runs them on every pull request, and `scripts/ci.test.mjs` fails when that step is gone, has an `if:` or may fail without blocking. The other parts stay here: on GitHub's Linux no full run ended in 21 minutes.
+Two parts of `panel` draw nothing: `client` (the Paseo side) and `icon`. `check` runs them on every pull request, and `scripts/ci.test.mjs` fails when that step is gone, has an `if:` or may fail without blocking. The other parts stay here: on GitHub's Linux no full run ended in 21 minutes.
 
 Also look at the screenshots (`node scripts/bench.mjs shots`).
 
