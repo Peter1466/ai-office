@@ -15,6 +15,8 @@ export function readCacheTime(usage, was = 0) {
 }
 
 const sum = numbers => numbers.reduce((a, b) => a + b, 0)
+// Fresh input, what came from the cache, and the output
+export const splitUse = u => [(u.input_tokens || 0) + (u.cache_creation_input_tokens || 0), u.cache_read_input_tokens || 0, u.output_tokens || 0]
 export function sumUse(lead, mates, isAtLeast) {
   const seen = new Set()
   const [own, ...others] = [lead, ...mates].map(tally => {

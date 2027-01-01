@@ -36,6 +36,7 @@ Off until you turn them on:
 - See how far each agent is: a progress bar with one part for each step, and a rough time left from the pace of that same task. Without steps there is no bar.
 - See where you left a chat: what you asked last and what it answered, without asking it again. It uses no tokens.
 - See what a whole chat used, with its helpers and their share, for Claude Code and Codex. It is what the logs say, so side calls such as compacting are not in it.
+- See which chats used the most tokens in the last 5 hours, on Today. They are tokens from the logs on this computer, not a share of your limit.
 - See when your next message to a resting Claude Code chat would read a large conversation again. Codex logs name no cache time, so it has no such line.
 - Find a chat by a file it changed or by words of your last request, in the list view.
 - Read a long answer as a calm page, with each part folded under its heading, using the Read button above the message box.
@@ -48,7 +49,7 @@ Off until you turn them on:
 - Change the model or effort of a chat in Paseo on its card. It only changes that chat, sends no message, and leaves your defaults for new chats alone.
 - See the model and effort of every helper on its card, and tell its lead which ones the next helpers of that role should start with. The one at work keeps its own.
 - Dismiss a reply you don't need to answer. Replies older than a day fold into Older by themselves.
-- See Claude Code background agents that are blocked on you, and chats that wait for a command still running; a command over a minute says what it is and how long it has run.
+- See Claude Code background agents that are blocked on you, and chats that wait for a command still running; a command over a minute says what it is and how long it has run. A Claude Code agent whose requests to the API fail says it is retrying.
 - See whether tests or a build ran after an agent's last edit, and ask an idle Claude agent to check. When the office can't tell, it says why, for example that a pipe hid the result.
 - See the next step for each pull request your agents opened, its size, and which others change the same files, also after the chat that opened it closed. If `gh` cannot read one of an open chat, the list says so.
 - See the branch and worktree each agent works in.

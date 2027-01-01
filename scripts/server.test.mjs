@@ -48,6 +48,7 @@ const { nextStep, readPr } = await load('github.ts')
 const { databaseOf } = await load('describe.ts')
 const { mask } = await load('text.ts')
 const github = await load('github.ts')
+const { listCrew, countCrews } = await load('claude.ts')
 
 const MINUTE = 60_000
 const ago = minutes => new Date(Date.now() - minutes * MINUTE).toISOString()
@@ -309,7 +310,7 @@ test('a held session with no call to name says it is waiting, for other chats to
   const team = { inner: { rows: [called('y1', 'Bash', { command: 'make' })] } }
   const hidden = makeSession([asked('Start'), called('y2', 'Agent', { description: 'Do it' })], { status: 'waiting', name: 'Another chat', team })
   const mine = officeState('all').needs.filter(n => n.person === hidden.id)
-  assert.deepEqual(mine.map(n => [n.kind, n.text]), [['permission', 'This session is waiting for you']])
+  assert.deepEqual(mine.map(n => [n.kind, n.text]), [['permission', 'This chat is waiting for you']])
   const two = makeSession([asked('Start'), called('y3', 'Bash', { command: 'make a' }), called('y4', 'Bash', { command: 'make b' })], { status: 'waiting' })
   assert.deepEqual(two.read().needs.map(n => n.text), ['Allow one of 2 steps?'])
 })
@@ -575,6 +576,26 @@ test('a broken settings file means the defaults, never an empty office', () => {
   configure(BASE)
 })
 
+test('a settings file that cannot be read is named after ten seconds, and no longer once mended', () => {
+  const now = Date.now, isNamed = () => officeState('all').unread.includes('settings')
+  let ahead = -5 * MINUTE
+  Date.now = () => now() + ahead
+  try {
+    for (const broken of ['{nope', '[]']) {
+      configure(BASE)
+      assert.equal(isNamed(), false, 'mended')
+      configure(broken)
+      assert.equal(isNamed(), false, 'a file may be half written')
+      ahead += 5000
+      assert.equal(isNamed(), false)
+      ahead += 6000
+      assert.equal(isNamed(), true, broken)
+    }
+    configure(BASE)
+    assert.equal(isNamed(), false)
+  } finally { Date.now = now; configure(BASE) }
+})
+
 test('old session files, odd rows and missing folders do not break the office', () => {
   configure()
   const sessions = path.join(process.env.CLAUDE_CONFIG_DIR, 'sessions'), id = 'bare-session'
@@ -605,6 +626,37 @@ test('old session files, odd rows and missing folders do not break the office', 
   restore()
   fs.rmSync(path.join(sessions, 'bare.json'))
   configure(BASE)
+})
+
+// Takes the list of open chats out of the way, and gives the call that puts it back
+function setAsideSessions() {
+  const sessions = path.join(process.env.CLAUDE_CONFIG_DIR, 'sessions')
+  fs.mkdirSync(sessions, { recursive: true })
+  fs.renameSync(sessions, sessions + '.kept')
+  return { sessions, restore: () => { fs.rmSync(sessions, { recursive: true, force: true }); fs.renameSync(sessions + '.kept', sessions) } }
+}
+
+test('a list of open chats that cannot be read is named, a leftover of a closed chat is not', () => {
+  const { sessions, restore } = setAsideSessions(), now = Date.now
+  let ahead = -5 * MINUTE
+  Date.now = () => now() + ahead
+  const isNamedLater = () => { officeState('all'); ahead += 11_000; return officeState('all').unread.includes('claude') }
+  try {
+    assert.equal(isNamedLater(), false, 'no list yet')
+    write(sessions, 'a file where the folder belongs')
+    assert.equal(isNamedLater(), true, 'the folder cannot be listed')
+    fs.rmSync(sessions)
+    assert.equal(isNamedLater(), false)
+    const own = path.join(sessions, process.pid + '.json'), gone = path.join(sessions, '999999999.json')
+    write(own, JSON.stringify({ processId: 1 }))
+    assert.equal(isNamedLater(), true, 'a record of a running process without its pid')
+    fs.rmSync(own)
+    assert.equal(isNamedLater(), false)
+    for (const leftover of ['{half', '{}']) {
+      write(gone, leftover)
+      assert.equal(isNamedLater(), false, leftover)
+    }
+  } finally { restore(); Date.now = now }
 })
 
 test('a direct ask stays a need with a status note after it', () => {
@@ -671,6 +723,41 @@ test('the roles this repo ships keep their desks in a standing team', () => {
     assert.equal(listed, type !== 'general-purpose', type)
     fs.rmSync(path.join(path.dirname(meta)), { recursive: true })
   }
+})
+
+// Each helper's name, in the order they were started
+const helperNames = (...team) => {
+  const rows = [called('h1', 'Bash', { command: 'ls' })], made = team.map(([task, type = 'general-purpose'], i) => [`n${i}`, { type, task, rows }])
+  return makeSession([asked('Start')], { team: Object.fromEntries(made) }).read().people.filter(p => !p.lead).map(p => p.name)
+}
+
+test('a plain helper is named by its task', () => {
+  assert.deepEqual(helperNames(['Fix login test'], ['  Add   a\nflag ', 'claude'], ['Run it', 'agent']), ['Sonnet · Fix login test', 'Sonnet · Add a flag', 'Sonnet · Run it'])
+})
+
+test('a long task in a helper name is cut at a word', () => {
+  assert.deepEqual(helperNames(['Rewrite the checkout totals for the demo'], ['Draw the empty cart page'], ['a'.repeat(30)]),
+    ['Sonnet · Rewrite the checkout…', 'Sonnet · Draw the empty cart page', `Sonnet · ${'a'.repeat(23)}…`])
+})
+
+test('a helper with next to no task, or only a secret, stays "Helper"', () => {
+  const jwt = ['eyJ' + 'a'.repeat(12), 'b'.repeat(12), 'c'.repeat(12)].join('.')
+  assert.deepEqual(helperNames(['  '], ['go'], [jwt], ['Fix']), ['Sonnet Helper', 'Sonnet Helper 2', 'Sonnet Helper 3', 'Sonnet · Fix'])
+})
+
+test('two helpers on one task are numbered, and the other helpers keep their numbers', () => {
+  assert.deepEqual(helperNames(['Fix login test'], ['  '], ['Fix login test'], ['Count rows'], ['  ']),
+    ['Sonnet · Fix login test', 'Sonnet Helper 2', 'Sonnet · Fix login test 2', 'Sonnet · Count rows', 'Sonnet Helper 5'])
+})
+
+test('a helper with a named job keeps its name, whatever its task', () => {
+  assert.deepEqual(helperNames(['Fix login test', 'executor'], ['Fix login test', 'executor']), ['Sonnet Builder', 'Sonnet Builder 2'])
+})
+
+test('a secret in a helper task is masked in the name', () => {
+  const key = 'ghp_' + 'a1'.repeat(12)
+  // Masked before it is cut: half a key would not be known for one
+  assert.deepEqual(helperNames(['password=madeup123 check'], [`Check login ${key}`]), ['Sonnet · password=••• check', 'Sonnet · Check login ghp_•••'])
 })
 
 test('the summary says when pull requests could not be read', async () => {
@@ -1356,6 +1443,218 @@ test('listing the mates of a small team takes no longer however many other logs 
   assert.ok(many < 4 * Math.max(few, 5), `${few.toFixed(1)} ms among 1,000 other logs, ${many.toFixed(1)} ms among 16,000`)
 }))
 
+// Logs on disk, counted, in a folder of their own; "look" is a reading long after the one before
+let lookedAt = Date.now()
+async function withLogs(name, work) {
+  const scan = await load('scan.ts'), added = [], at = (...parts) => path.join(HOME, 'forgotten', name, ...parts)
+  const count = async (file, lead = '') => {
+    write(file, lines([said('x', { id: 'counted', usage: tokensOf(1, 2, 3, 4) })]))
+    added.push(file)
+    return Object.assign(await scan.scanFile(file, true), { lead })
+  }
+  const list = ids => ids.map(id => ({ id, isShown: true }))
+  const look = (...open) => scan.rememberChats(list(open), lookedAt += 120 * MINUTE, true)
+  try { await work({ ...scan, at, count, list, look }) } finally { for (const file of added) scan.tallies.delete(file) }
+}
+
+test('a counted log that is gone is forgotten, also in the saved cache', () => withLogs('closed', async ({ tallies, save, at, count, look }) => {
+  const lead = at('closed.jsonl'), helper = at('closed', 'subagents', 'a.jsonl'), stays = at('stays.jsonl')
+  for (const file of [lead, helper, stays]) await count(file)
+  const readSaved = () => { try { return JSON.parse(fs.readFileSync(process.env.AGENT_OFFICE_CACHE, 'utf8')).scans.map(([file]) => file) } catch { return [] } }
+  const waitFor = async check => { for (let i = 0; i < 500 && !check(readSaved()); i++) await sleep(20) }
+  save(0)
+  await waitFor(files => files.includes(helper))
+  assert.ok(readSaved().includes(lead) && readSaved().includes(helper), 'saved before they are deleted')
+  fs.rmSync(lead); fs.rmSync(at('closed'), { recursive: true })
+  await look()
+  assert.deepEqual([lead, helper, stays].map(file => tallies.has(file)), [false, false, true])
+  assert.deepEqual([tallies.places.has(helper), tallies.folders.has(at('closed', 'subagents') + path.sep)], [false, false])
+  await waitFor(files => !files.includes(helper))
+  assert.deepEqual([lead, helper, stays].map(file => readSaved().includes(file)), [false, false, true])
+}))
+
+test('what an open chat still counts is kept after its log is gone', () => withLogs('open', async ({ tallies, listMates, at, count, list, look, rememberChats }) => {
+  const rollout = id => at(`rollout-2026-01-01T00-00-00-${id}.jsonl`)
+  const lead = at('open-claude.jsonl'), helper = at('open-claude', 'subagents', 'workflows', 'w', 'a.jsonl'), crew = at('elsewhere', 'crew.jsonl')
+  const codex = rollout('open-codex'), mate = rollout('left'), closed = at('closed.jsonl')
+  // A closed one that stays comes first, so the disk is asked before the others are reached
+  await count(at('stays.jsonl')); await count(closed, 'gone-chat'); await count(lead); await count(helper); await count(crew, 'open-claude'); await count(codex); await count(mate, 'open-codex')
+  for (const file of [lead, helper, crew, codex, mate, closed]) fs.rmSync(file)
+  await look('open-claude', 'open-codex')
+  assert.deepEqual([lead, helper, crew, codex, mate, closed].map(file => tallies.has(file)), [true, true, true, true, true, false])
+  assert.equal(listMates(lead, [crew]).length, 2)
+  // A list that may miss a chat starts no look, and takes nobody off the one before
+  assert.equal(rememberChats([], lookedAt += 120 * MINUTE, false), undefined)
+  const during = look('open-claude', 'open-codex')
+  rememberChats([], lookedAt, false)
+  await during
+  assert.deepEqual([lead, helper, crew, codex, mate].map(file => tallies.has(file)), [true, true, true, true, true])
+  // Opened again while the disk is being asked about its own log
+  const stat = fs.promises.stat
+  fs.promises.stat = async file => { if (file === lead) rememberChats(list(['open-claude']), lookedAt, true); return stat(file) }
+  try { await look() } finally { fs.promises.stat = stat }
+  assert.deepEqual([lead, helper, crew, codex, mate].map(file => tallies.has(file)), [true, true, true, false, false])
+}))
+
+test('only a file known to be missing is forgotten', () => withLogs('unsure', async ({ tallies, at, count, look }) => {
+  const stays = at('stays.jsonl'), locked = at('locked.jsonl'), gone = at('gone.jsonl')
+  const archived = at('rollout-2026-01-01T00-00-00-put-away.jsonl'), kept = path.join(process.env.CODEX_HOME, 'archived_sessions', path.basename(archived))
+  await count(stays); await count(locked); await count(gone); await count(archived, 'gone-chat')
+  fs.rmSync(locked); fs.rmSync(gone)
+  // Codex moves the log of an archived chat, which is still a file
+  fs.mkdirSync(path.dirname(kept), { recursive: true }); fs.renameSync(archived, kept)
+  const stat = fs.promises.stat
+  fs.promises.stat = async (file, ...rest) => { if (file === locked) throw Object.assign(new Error('made up'), { code: 'EACCES' }); return stat(file, ...rest) }
+  try { await look() } finally { fs.promises.stat = stat; fs.rmSync(kept) }
+  assert.deepEqual([stays, locked, gone, archived].map(file => tallies.has(file)), [true, true, false, true])
+}))
+
+test('the counted files are looked at about once an hour, not at every reading', () => withLogs('seldom', async ({ rememberChats, at, count }) => {
+  for (const name of ['a', 'b', 'c']) await count(at(`${name}.jsonl`))
+  const stat = fs.promises.stat, from = lookedAt += 120 * MINUTE
+  let looks = 0
+  fs.promises.stat = async (file, ...rest) => { if (String(file).startsWith(at())) looks++; return stat(file, ...rest) }
+  try {
+    for (let i = 0; i < 5; i++) await rememberChats([], from + i * MINUTE, true)
+    assert.equal(looks, 3)
+    await rememberChats([], lookedAt = from + 60 * MINUTE, true)
+    assert.equal(looks, 6)
+  } finally { fs.promises.stat = stat }
+}))
+
+test('a reading of the office forgets the logs that are gone', () => {
+  const home = path.join(HOME, 'forgotten', 'reading'), cache = path.join(home, 'pulls.json')
+  write(cache, JSON.stringify({ version: 10, scans: [[path.join(home, 'gone.jsonl'), { offset: 5 }]], views: [], opened: [] }))
+  const script = `const { countNeeds } = await import(${JSON.stringify(pathToFileURL(path.join(SERVER, 'office.ts')).href)}); countNeeds(); setTimeout(() => {}, 2500)`
+  const env = { ...process.env, AGENT_OFFICE_CACHE: cache, CLAUDE_CONFIG_DIR: path.join(home, 'claude'), CODEX_HOME: path.join(home, 'codex'), PASEO_HOME: path.join(home, 'paseo') }
+  const run = spawnSync(process.execPath, ['--input-type=module', '-e', script], { env, encoding: 'utf8' })
+  assert.equal(run.status, 0, run.stderr)
+  assert.deepEqual(JSON.parse(fs.readFileSync(cache, 'utf8')).scans, [])
+})
+
+test('a forgotten log that comes back is counted from the start', () => withLogs('back', async ({ tallies, scanFile, at, count, look }) => {
+  const file = at('back.jsonl'), first = await count(file), text = fs.readFileSync(file)
+  fs.rmSync(file)
+  await look()
+  assert.equal(tallies.has(file), false)
+  fs.writeFileSync(file, text)
+  const again = await scanFile(file, true)
+  assert.notEqual(again, first)
+  assert.deepEqual([again.tokens, again.offset], [first.tokens, first.offset])
+}))
+
+test('a deleted or emptied store keeps nothing in its index', () => withTallies(({ tallies, put }) => {
+  const kept = [...tallies], a = inTeam('index', 'subagents', 'a.jsonl'), deep = inTeam('index', 'subagents', 'one', 'subagents', 'b.jsonl')
+  const folders = [inTeam('index', 'subagents'), inTeam('index', 'subagents', 'one', 'subagents')].map(folder => folder + path.sep)
+  try {
+    put(a, 'a'); put(deep, 'b')
+    assert.equal(tallies.delete(deep), true)
+    assert.deepEqual([...folders.map(f => tallies.folders.has(f)), tallies.places.has(deep), tallies.places.has(a)], [true, false, false, true])
+    tallies.delete(a)
+    assert.equal(tallies.folders.has(folders[0]), false)
+    put(a, 'a')
+    tallies.clear()
+    assert.deepEqual([tallies.size, tallies.folders.size, tallies.places.size], [0, 0, 0])
+  } finally { for (const [file, tally] of kept) tallies.set(file, tally) }
+}))
+
+// One message of a log, M million tokens of it, kept in its folder
+const used = (id, M, extra = {}) => ({ ...said('x', { id, usage: tokensOf(M * 4e5, M * 3e5, M * 2e5, M * 1e5), ago: extra.ago ?? 2 }), cwd: extra.cwd || '/tmp/demo' })
+// A chat no registry lists: its log, and a title when Paseo kept one
+function makeClosed(rows, title) {
+  const id = `0000dead-0000-0000-0000-${String(++made).padStart(12, '0')}`, file = path.join(process.env.CLAUDE_CONFIG_DIR, 'projects', '-tmp-demo', id + '.jsonl')
+  write(file, lines(rows))
+  if (title) write(path.join(process.env.PASEO_HOME, 'agents', 'demo', `agent-${id}.json`), JSON.stringify({ id: 'agent-' + id, updatedAt: ago(1), persistence: { sessionId: id }, title }))
+  return { id, file }
+}
+const sharesOf = (r, tool) => r.tools.find(t => t.tool === tool) || { tokens: 0, isAtLeast: false, chats: [], more: { chats: 0, tokens: 0 }, hidden: { chats: 0, tokens: 0 } }
+// Every chat that "show" lets through, listed or summed
+const shownOf = t => [t.chats.length + t.more.chats, t.chats.reduce((n, c) => n + c.tokens, t.more.tokens)]
+// Runs with fs.promises.open wrapped, so a test can count what is read or fail one log
+async function withOpen(wrap, run) {
+  const open = fs.promises.open
+  fs.promises.open = (file, ...rest) => wrap(file, () => open(file, ...rest))
+  try { return await run() } finally { fs.promises.open = open }
+}
+
+test('the last 5 hours rank chats with their helpers, closed ones too, and never name what "show" leaves out', async () => {
+  const { readSpent } = await load('spent.ts')
+  configure({ ...BASE, nicknames: {} })
+  // A registry another test left half written would keep every chat from reading as closed
+  const registry = path.join(process.env.CLAUDE_CONFIG_DIR, 'sessions'), aside = registry + '-aside'
+  if (fs.existsSync(registry)) fs.renameSync(registry, aside)
+  const before = sharesOf(await readSpent(), 'claude')
+  const lead = used('spent-a', 100)
+  const big = makeSession([asked('Start'), used('spent-old', 900, { ago: 360 }), lead, lead], { name: 'Demo big', team: {
+    cart: { task: 'Write the cart tests password=hunter2', rows: [used('spent-h1', 200)] }, fork: { task: 'Look too', rows: [lead, used('spent-h2', 50)] },
+  } })
+  const titled = makeClosed([used('spent-b', 300, { cwd: '/tmp/elsewhere' })], 'Demo billing')
+  const folder = makeClosed([used('spent-c', 400, { cwd: '/tmp/demo-folder' })])
+  const hushed = makeSession([asked('Start'), used('spent-d', 250)], { name: 'Hush plan', team: { a: { task: 'Hush helper task', rows: [used('spent-h3', 10)] } } })
+  const masked = makeClosed([used('spent-e', 120, { cwd: '/tmp/demo-hush' })], 'Hush title')
+  const [f, g, h, i] = [140, 130, 115, 110].map(M => makeClosed([used('spent-' + M, M)], `Demo ${M}`))
+  const asking = readSpent()
+  assert.equal(readSpent(), asking, 'one count at a time')
+  const whole = await asking, now = sharesOf(whole, 'claude')
+  assert.doesNotMatch(JSON.stringify(whole), /hush|demo-folder|hunter2/i, 'never named, and secrets masked')
+  for (const chat of [hushed, masked, folder]) assert.equal(JSON.stringify(whole).includes(chat.id), false, 'a chat left out has no row')
+  assert.deepEqual(now.chats.map(c => c.id), [big.id, titled.id, f.id, g.id, h.id], 'five, largest first')
+  assert.deepEqual(now.chats[0], { id: big.id, name: 'Demo big', isClosed: false, tokens: 350e6, byHelpers: 250e6, helpers: 2, most: { task: 'Write the cart tests password=•••', tokens: 200e6 } })
+  assert.deepEqual(now.chats[1], { id: titled.id, name: 'Demo billing', isClosed: true, tokens: 300e6, byHelpers: 0, helpers: 0, most: null })
+  assert.deepEqual(shownOf(now).map((n, k) => n - shownOf(before)[k]), [6, 1145e6], 'the sixth is summed')
+  assert.deepEqual([now.hidden.chats - before.hidden.chats, now.hidden.tokens - before.hidden.tokens], [3, 780e6])
+  assert.equal(now.tokens - before.tokens, 1925e6)
+  // One log that fails makes the total a least, and the others still count
+  const failed = sharesOf(await withOpen((file, open) => file === i.file ? Promise.reject(new Error('unreadable')) : open(), () => readSpent()), 'claude')
+  assert.deepEqual([now.isAtLeast, failed.isAtLeast, now.tokens - failed.tokens], [false, true, 110e6])
+  // A finished line whose count can't be read makes it a least; the line still being written does not
+  const row = used('spent-bad', 5), text = JSON.stringify(row), { id, ...noId } = row.message, { timestamp, ...noTime } = row
+  const spoiled = async bad => { fs.writeFileSync(i.file, lines([used('spent-110', 110)]) + bad); const t = sharesOf(await readSpent(), 'claude'); return [t.isAtLeast, t.tokens - now.tokens] }
+  assert.deepEqual(await spoiled(text.slice(0, -3) + '\n'), [true, 0], 'cut short')
+  assert.deepEqual(await spoiled(lines([{ ...row, message: noId }])), [true, 0], 'no id')
+  assert.deepEqual(await spoiled(lines([noTime])), [true, 0], 'no time')
+  assert.deepEqual(await spoiled(text.slice(0, -3)), [false, 0], 'unfinished')
+  assert.deepEqual(await spoiled(text.replace('"type":"assistant"', '"type": "assistant"') + '\n'), [false, 5e6], 'spaced')
+  // Only the folder itself may be missing
+  const readdir = fs.promises.readdir, projects = path.join(process.env.CLAUDE_CONFIG_DIR, 'projects')
+  fs.promises.readdir = (dir, ...rest) => dir === projects ? Promise.reject(Object.assign(new Error('gone below'), { code: 'ENOENT', path: path.join(dir, 'gone') })) : readdir(dir, ...rest)
+  try { await assert.rejects(readSpent(), /gone below/) } finally { fs.promises.readdir = readdir }
+  // Without "show" a closed chat that has no title goes by its folder
+  configure({ ...BASE, nicknames: {}, show: [] })
+  const all = sharesOf(await readSpent(), 'claude').chats[0]
+  assert.deepEqual([all.id, all.name, all.isClosed], [folder.id, 'demo-folder', true])
+  for (const chat of [big, titled, folder, hushed, masked, f, g, h, i]) fs.rmSync(chat.file)
+  for (const chat of [big, hushed]) fs.rmSync(chat.file.slice(0, -6), { recursive: true })
+  fs.rmSync(registry, { recursive: true, force: true })
+  if (fs.existsSync(aside)) fs.renameSync(aside, registry)
+  configure(BASE)
+})
+
+test('a long log is read from its end only as far as the last 5 hours', async () => {
+  const { readSpent } = await load('spent.ts'), PIECE = 1024 * 1024
+  configure({ ...BASE, nicknames: {}, show: ['Demo long'] })
+  const row = (id, M, minutes) => JSON.stringify({ ...used(id, M, { ago: minutes }), filler: 'é'.repeat(5000) }) + '\n'
+  const old = Array.from({ length: 320 }, (_, i) => row('long-old-' + i, 1, 360)).join(''), recent = Array.from({ length: 150 }, (_, i) => row('long-' + i, 1, 2)).join('')
+  const log = makeClosed([], 'Demo long')
+  let text = Buffer.from(old + recent)
+  // The first edge between two pieces falls inside a two-byte letter
+  while ((text[text.length - PIECE] & 0xc0) !== 0x80) text = Buffer.concat([text.subarray(0, -1), Buffer.from(' \n')])
+  fs.writeFileSync(log.file, text)
+  let read = 0
+  const counted = await withOpen(async (file, open) => {
+    const handle = await open()
+    if (file !== log.file) return handle
+    return { close: () => handle.close(), read: async (...args) => { const got = await handle.read(...args); read += got.bytesRead; return got } }
+  }, () => readSpent())
+  assert.equal(sharesOf(counted, 'claude').chats.find(c => c.id === log.id).tokens, 150e6)
+  assert.ok(text.length > 3 * PIECE && read === 2 * PIECE, `${read} of ${text.length} bytes read`)
+  // Stopped by the most it may read in all
+  const capped = sharesOf(await readSpent(Date.now(), 1), 'claude')
+  assert.deepEqual([sharesOf(counted, 'claude').isAtLeast, capped.isAtLeast], [false, true])
+  fs.rmSync(log.file)
+  configure(BASE)
+})
+
 test('a Claude chat at rest past its own cache time says what the next message reads again', async () => {
   const made = (kept, read = 200_000) => ({ ...tokensOf(10, read, 1000, 50), cache_creation: { ephemeral_1h_input_tokens: 0, ephemeral_5m_input_tokens: 0, ...kept } })
   const hour = { ephemeral_1h_input_tokens: 1000 }, five = { ephemeral_5m_input_tokens: 1000 }
@@ -1688,6 +1987,11 @@ test('mongo and redis calls are recognised, and a write is claimed only when it 
   assert.equal(of('mongosh --eval "db.users.drop()"'), null)
 })
 
+test('a skill in use is called a skill', async () => {
+  const { describeTool } = await load('describe.ts')
+  assert.equal(describeTool('Skill', { skill: 'demo-notes' }).text, 'Using the demo-notes skill')
+})
+
 test('a newer published version is reported; anything else is silence, asked seldom', async t => {
   const { version } = await load('version.ts')
   const later = version.replace(/\d+$/, n => Number(n) + 1), older = '0.0.1'
@@ -1815,6 +2119,107 @@ test('a quiet teammate with a step waiting stays, however long the log has been 
   fs.utimesSync(log, old, old)
   assert.equal(officeState(id).people.filter(p => !p.lead).length, 1)
   configure(BASE)
+})
+
+// A chat's helpers on disk, listed on a clock the test moves; "add" writes one that has been quiet for so many minutes
+function makeCrew(t) {
+  // No chat is opened for them, so no later test sees them
+  const file = path.join(HOME, 'crews', `${++made}.jsonl`), dir = path.join(file.slice(0, -6), 'subagents'), of = (name, end = '.jsonl') => path.join(dir, `agent-${name}${end}`)
+  let clock = Date.now()
+  t.mock.method(Date, 'now', () => clock)
+  const touch = (name, minutes) => { const at = new Date(clock - minutes * MINUTE); fs.utimesSync(of(name), at, at) }
+  const add = (name, minutes, meta = {}) => { write(of(name, '.meta.json'), JSON.stringify({ agentType: 'executor', ...meta })); write(of(name), ''); touch(name, minutes) }
+  const read = () => listCrew(file)
+  const findAge = name => Math.round((clock - read().find(c => c.jsonl === of(name)).stat.mtimeMs) / MINUTE)
+  return { dir, of, add, touch, read, findAge, wait: ms => { clock += ms } }
+}
+
+test('helpers quiet for long are looked at on disk every few seconds, not at every reading', t => {
+  // One crew for both sizes: mocking the clock twice in a test would leave it stopped for the later ones
+  const crew = makeCrew(t), statted = t.mock.method(fs, 'statSync')
+  let made = 0
+  const count = helpers => {
+    while (made < helpers) { crew.add(made, made % 2 ? 20 : 300, { finished: true }); made++ }
+    // All looked at now, so the next slow look is still ahead
+    crew.wait(5000)
+    crew.read()
+    statted.mock.resetCalls()
+    crew.wait(4000)
+    assert.equal(crew.read().length, helpers)
+    return statted.mock.callCount()
+  }
+  assert.equal(count(10), count(40))
+})
+
+test('a long-quiet finished helper that writes again is seen by the slow look; any other at every reading', t => {
+  const crew = makeCrew(t)
+  // Finished and long quiet, then unfinished for hours, and finished a moment ago
+  crew.add('old', 300, { finished: true })
+  crew.add('step', 300)
+  crew.add('done', 2, { finished: true })
+  assert.equal(crew.findAge('old'), 300)
+  for (const name of ['step', 'done']) { crew.touch(name, 0); assert.equal(crew.findAge(name), 0, name) }
+  crew.touch('old', 0)
+  crew.wait(5000)
+  assert.equal(crew.findAge('old'), 0)
+  crew.touch('old', 1)
+  assert.equal(crew.findAge('old'), 1)
+})
+
+test('a helper held on a step for hours is there at every reading once the person allows it', () => {
+  const s = makeSession([asked('Start')], { team: { held: { rows: [called('h1', 'Bash', { command: 'make' }, 300)] } } })
+  const record = path.join(process.env.CLAUDE_CONFIG_DIR, 'sessions', s.id + '.json'), log = path.join(s.file.slice(0, -6), 'subagents', 'agent-held.jsonl')
+  const setStatus = status => write(record, JSON.stringify({ ...JSON.parse(fs.readFileSync(record)), status, startedAt: Date.now() - 24 * 60 * MINUTE }))
+  const mates = () => officeState(s.id).people.filter(p => !p.lead).map(p => p.status)
+  const old = new Date(Date.now() - 300 * MINUTE)
+  setStatus('waiting')
+  fs.utimesSync(log, old, old)
+  assert.deepEqual(mates(), ['waiting'])
+  setStatus('busy')
+  fs.appendFileSync(log, lines([result('h1', 'fine', false, 0), called('h2', 'Bash', { command: 'make' }, 0)]))
+  for (let i = 0; i < 3; i++) assert.deepEqual(mates(), ['working'], 'reading ' + i)
+  fs.rmSync(record)
+})
+
+test('a clock set back does not stop the slow look', t => {
+  const crew = makeCrew(t)
+  crew.add('old', 540, { finished: true })
+  crew.read()
+  crew.wait(-60 * MINUTE)
+  crew.touch('old', 1)
+  assert.equal(crew.findAge('old'), 1)
+})
+
+test('what was kept of a chat that is not asked about any more is dropped', t => {
+  const crew = makeCrew(t), other = path.join(HOME, 'crews', `${++made}.jsonl`)
+  fs.mkdirSync(path.join(other.slice(0, -6), 'subagents'), { recursive: true })
+  crew.add('one', 300, { finished: true })
+  crew.read(); listCrew(other)
+  crew.wait(10 * MINUTE)
+  // The chat that stays is enough, no new one has to open
+  listCrew(other)
+  assert.equal(countCrews(), 1)
+  assert.equal(crew.findAge('one'), 310)
+  assert.equal(countCrews(), 2)
+})
+
+test('a new helper shows at once, and a deleted one is gone at once with what was kept of it', t => {
+  const crew = makeCrew(t), tasks = () => crew.read().map(c => c.meta.description)
+  crew.add('one', 300, { description: 'first', finished: true })
+  assert.deepEqual(tasks(), ['first'])
+  crew.add('two', 300, { description: 'second', finished: true })
+  assert.deepEqual(tasks(), ['first', 'second'])
+  // Of different lengths, as two quick writes on Windows can carry the same time, and a record is read again when its time or size changes
+  for (const gone of [['.jsonl'], ['.meta.json', '.jsonl']]) {
+    for (const end of gone) fs.rmSync(crew.of('two', end))
+    assert.deepEqual(tasks(), ['first'])
+    crew.add('two', 300, { description: 'again, ' + gone, finished: true })
+    assert.deepEqual(tasks(), ['first', 'again, ' + gone])
+  }
+  fs.rmSync(crew.dir, { recursive: true })
+  assert.deepEqual(tasks(), [])
+  crew.add('one', 300, { description: 'another', finished: true })
+  assert.deepEqual(tasks(), ['another'])
 })
 
 // A repository outside the temporary folders, which only has to be named
@@ -2471,7 +2876,7 @@ test('a Codex team is one room, and a teammate whose turn ended reads as done', 
   const busy = team(await untilCodex(r => team(r).length === 2 && team(r)[1].files.length))
   assert.deepEqual(busy.map(p => [p.lead, p.tool, p.status]), [[true, 'codex', 'working'], [false, 'codex', 'thinking']])
   assert.deepEqual([busy[0].now.text, busy[0].now.kind, busy[0].blocker.kind], ['Waiting for the team', 'team', 'agent'])
-  assert.deepEqual([busy[1].name, busy[1].role, busy[1].task, busy[1].files.map(f => f.path)], ['GPT-6 Helper', 'agent · Ada', 'count tests', ['mate.go']])
+  assert.deepEqual([busy[1].name, busy[1].role, busy[1].task, busy[1].files.map(f => f.path)], ['GPT-6 · count tests', 'agent · Ada', 'count tests', ['mate.go']])
   assert.equal(codexRead().sessions.filter(x => [lead.id, mate.id].includes(x.id)).length, 1)
   mate.add(event('task_complete', {}, 0))
   assert.equal(team(await untilCodex(r => team(r)[1]?.status === 'done'))[1].status, 'done')
@@ -2496,6 +2901,47 @@ test('a Codex chat counts teammates who closed too, names a least when a log is 
   write(open.file.replace(/[^/]*$/, 'rollout-2026-01-02T09-00-00-packed.jsonl.zst'), 'packed')
   await sleep(5100)
   assert.equal(find(await untilCodex(r => find(r)?.usage?.isAtLeast)).usage.isAtLeast, true)
+}))
+
+test('the last 5 hours rank Codex chats apart from Claude, teammates folded in and repeated counts once', needsCodex, () => withCodex(async () => {
+  const { readSpent } = await load('spent.ts')
+  configure({ ...BASE, nicknames: {}, show: ['zeta'] })
+  const said = (total, M) => spent(total, M * 9e5, M * 5e5, M * 1e5), before = row => ({ ...row, timestamp: ago(360) })
+  const turn = (...rows) => [event('task_started', {}), ...rows, event('task_complete', {})]
+  const lead = makeThread(turn(before(said(1, 900)), said(1, 900), said(2, 200), said(2, 200), event('token_count', { info: null })), { name: 'Zeta lead', meta: { cwd: '/tmp/zeta-lead' } })
+  const mate = (M, task) => makeThread(turn(said(3, M)), { meta: { source: { subagent: { thread_spawn: { parent_thread_id: lead.id, agent_path: '/root/' + task } } }, thread_source: 'subagent', session_id: lead.id } })
+  mate(70, 'write_the_tests')
+  fs.rmSync(mate(30, 'read_the_docs').lock)
+  const old = makeThread(turn(said(4, 150)), { meta: { cwd: '/tmp/zeta-old' } }), hushed = makeThread(turn(said(5, 20)), { meta: { cwd: '/tmp/hush-codex' } })
+  const reviewer = makeThread(turn(said(6, 40)), { meta: { cwd: '/tmp/zeta-old', thread_source: 'subagent', source: { subagent: 'review' } } })
+  for (const t of [old, hushed, reviewer]) fs.rmSync(t.lock)
+  fs.mkdirSync(path.join(process.env.CODEX_HOME, 'archived_sessions'))
+  fs.renameSync(old.file, path.join(process.env.CODEX_HOME, 'archived_sessions', path.basename(old.file)))
+  let whole, codex
+  // Until lsof has answered, nobody is said to be closed
+  for (let i = 0; i < 500; i++) {
+    whole = await readSpent(); codex = sharesOf(whole, 'codex')
+    if (codex.chats[0]?.name === 'Zeta lead' && codex.chats[1]?.isClosed) break
+    await sleep(20)
+  }
+  assert.deepEqual(codex, { tool: 'codex', tokens: 510e6, isAtLeast: false, chats: [
+    { id: lead.id, name: 'Zeta lead', isClosed: false, tokens: 300e6, byHelpers: 100e6, helpers: 2, most: { task: 'write the tests', tokens: 70e6 } },
+    { id: old.id, name: 'zeta-old', isClosed: true, tokens: 150e6, byHelpers: 0, helpers: 0, most: null },
+  ], more: { chats: 0, tokens: 0 }, hidden: { chats: 2, tokens: 60e6 } })
+  assert.doesNotMatch(JSON.stringify(whole), /hush/i)
+  assert.equal(sharesOf(whole, 'claude').chats.some(c => c.id === lead.id), false)
+  // A count without its total has no id
+  lead.add(event('token_count', { info: { last_token_usage: { input_tokens: 1 } } }))
+  assert.equal(sharesOf(await readSpent(), 'codex').isAtLeast, true)
+  // Without lsof a quiet open chat cannot be told from a closed one, so none is called closed
+  const quiet = new Date(Date.now() - 20 * 60_000)
+  fs.utimesSync(lead.file, quiet, quiet)
+  process.env.PATH = path.join(HOME, 'nothing-here')
+  makeThread(turn(said(7, 1)), { meta: { cwd: '/tmp/zeta-new' } })
+  const closedOnes = async () => sharesOf(await readSpent(), 'codex').chats.slice(0, 2).map(c => [c.id, c.isClosed])
+  for (let i = 0; i < 500 && (await closedOnes()).some(c => c[1]); i++) await sleep(20)
+  assert.deepEqual(await closedOnes(), [[lead.id, false], [old.id, false]])
+  configure(BASE)
 }))
 
 test('a Codex question shows its options but takes no answer from the panel yet', needsCodex, () => withCodex(async () => {
@@ -2761,6 +3207,52 @@ test('a stopped lsof takes no Codex chat away', needsCodex, () => withCodex(asyn
   assert.ok(codexPeople().some(p => p.id === first.id))
 }))
 
+test('an lsof that fails takes no Codex chat away and is named when it goes on', needsCodex, () => withCodex(async () => {
+  configure(BASE)
+  const first = makeThread(prompted('Start demo'))
+  await untilCodex(r => r.people.some(p => p.id === first.id))
+  const log = path.join(HOME, 'codex-bin', 'asked-' + ++made), codex = await load('codex.ts')
+  const answer = end => write(path.join(HOME, 'codex-bin', 'lsof'), `#!/bin/sh\necho x >> '${log}'\n${end}\n`)
+  const countAsks = () => fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n').length - 1 : 0
+  const waitFor = async check => { for (let i = 0; i < 500 && !check(); i++) await sleep(20); await sleep(100) }
+  const isNamed = () => codexRead().unread.includes('codex')
+  const now = Date.now
+  // Five minutes back, so what the office last read is never in the future for the next test
+  let at = now() - 5 * MINUTE
+  Date.now = () => at
+  try {
+    answer('echo no >&2\nexit 1')
+    makeThread(prompted('Start demo'))
+    codexRead()
+    await waitFor(() => codex.areHoldersUnknown())
+    assert.equal(codex.areHoldersUnknown(), true)
+    assert.ok(codexPeople().some(p => p.id === first.id))
+    assert.equal(isNamed(), false, 'not yet ten seconds')
+    at += 1000
+    codexRead()
+    await sleep(200)
+    assert.equal(countAsks(), 1)
+    at += 1500
+    codexRead()
+    await waitFor(() => countAsks() === 2)
+    assert.equal(countAsks(), 2, 'asked again after two seconds')
+    at += 2500
+    codexRead()
+    await sleep(200)
+    assert.equal(countAsks(), 2, 'and then only once a minute')
+    at += 11_000
+    assert.equal(isNamed(), true)
+    // Nothing open: lsof exits 1 without a word
+    answer('exit 1')
+    at += 61_000
+    codexRead()
+    await waitFor(() => !codex.areHoldersUnknown())
+    assert.equal(isNamed(), false)
+    at += 11_000
+    assert.equal(isNamed(), false)
+  } finally { Date.now = now }
+}))
+
 test('a lock nobody holds does not have the logs listed', needsCodex, () => withCodex(async () => {
   configure(BASE)
   makeThread([], { pid: 999999999, isLogged: false })
@@ -2997,6 +3489,50 @@ test('the newest of two background commands is the one sent, and a monitor has n
   s.add(notified('bg-watch', 'completed', 0, 0))
   await until(s, r => r.people[0].shell?.text)
   assert.equal(shellOf(s).text, 'Running npm run')
+})
+
+const retryRow = (minutes, attempt, isNetworkDown = false, extra = {}) => ({ type: 'system', subtype: 'api_error', level: 'error', timestamp: ago(minutes), retryAttempt: attempt, maxRetries: 10, retryInMs: 500, error: { isNetworkDown, message: 'invented failure', formatted: 'req_invented https://example.invalid' }, ...extra })
+const retryOf = (s, i = 0) => officeState(s.id).people[i].retry
+
+test('a burst of retries is told from its first row, with the newest attempt and nothing of the error', () => {
+  const rows = [retryRow(6, 1), retryRow(4, 2), retryRow(2, 7)]
+  const s = makeSession([asked('Start'), ...rows], { status: 'busy' })
+  assert.deepEqual(retryOf(s), { at: Date.parse(rows[0].timestamp), attempt: 7, max: 10, isOffline: false })
+  assert.deepEqual(officeRpc.output.parse(s.read()).people[0].retry, retryOf(s))
+  s.add({ ...retryRow(1, 8), retryAttempt: undefined, maxRetries: undefined })
+  assert.deepEqual(retryOf(s), { at: Date.parse(rows[0].timestamp), attempt: 0, max: 0, isOffline: false })
+})
+
+test('an answer, a tool result, a prompt or the end of the turn ends a burst of retries', () => {
+  const after = [said('Back.', { ago: 1 }), result('retry-tool'), asked('Go on', { ago: 1 }), { type: 'system', subtype: 'turn_duration', timestamp: ago(1) }]
+  for (const row of after) {
+    const s = makeSession([asked('Start'), called('retry-tool', 'Read', { file_path: '/tmp/demo/a' }, 6), retryRow(5, 1)], { status: 'busy' })
+    assert.equal(retryOf(s).attempt, 1)
+    s.add(row)
+    assert.equal(retryOf(s), null, JSON.stringify(row))
+    const next = retryRow(0, 1)
+    s.add(next)
+    assert.equal(retryOf(s).at, Date.parse(next.timestamp), 'the next burst starts over')
+  }
+})
+
+test('the newest retry says whether the network is down', () => {
+  const s = makeSession([asked('Start'), retryRow(3, 1, true)], { status: 'busy' })
+  assert.equal(retryOf(s).isOffline, true)
+  s.add(retryRow(2, 2))
+  assert.equal(retryOf(s).isOffline, false)
+})
+
+test('retries with nothing after them for 15 minutes are not shown', () => {
+  const of = (...rows) => retryOf(makeSession([asked('Start'), ...rows], { status: 'busy' }))
+  assert.equal(of(retryRow(30, 1), retryRow(16, 2)), null)
+  assert.equal(of(retryRow(30, 1), retryRow(14, 2)).attempt, 2)
+})
+
+test("a helper's retries are told on the helper", () => {
+  const s = makeSession([asked('Start')], { status: 'busy', team: { flaky: { rows: [retryRow(2, 3, false, { isSidechain: true })] } } })
+  assert.equal(retryOf(s), null)
+  assert.equal(retryOf(s, 1).attempt, 3)
 })
 
 test('a live chat the show setting leaves out is called hidden, not ended', () => {
@@ -4108,6 +4644,90 @@ test('check setup names a broken settings file, counts the chats and hides the h
   }
 }))
 
+// A made-up project folder whose logs are this many days old, taken away afterwards
+async function withOldLogs(run) {
+  const folder = path.join(process.env.CLAUDE_CONFIG_DIR, 'projects', '-tmp-old-' + ++made)
+  const age = (name, days) => {
+    const file = path.join(folder, name), at = new Date(Date.now() - days * 24 * 60 * MINUTE)
+    write(file, '')
+    fs.utimesSync(file, at, at)
+  }
+  try { await run(age, folder) } finally { fs.rmSync(folder, { recursive: true, force: true }) }
+}
+const OLDEST = /One of your chats was last used (\d+) days ago\. Claude Code deletes a chat 30 days after its last use, unless cleanupPeriodDays in its settings says otherwise\./
+const readOldest = async () => OLDEST.exec((await setupRows()).claude.found)?.[1]
+
+test('check setup says how old the oldest chat is from 23 days on, with or without a chat open', needsShell, t => withPrograms(OTHER_TOOLS, async () => {
+  configure(BASE)
+  const sessions = path.join(process.env.CLAUDE_CONFIG_DIR, 'sessions'), stray = path.join(process.env.CLAUDE_CONFIG_DIR, 'projects', 'stray-file')
+  const open = makeSession([asked('Start')])
+  const before = (await setupRows()).claude
+  assert.match(before.found, /chats? open:/)
+  assert.doesNotMatch(before.found, OLDEST)
+  write(stray, '')
+  try {
+    for (const [days, said] of [[10, undefined], [22.5, undefined], [23.5, '23'], [29.3, '29'], [90, undefined]]) await withOldLogs(async age => {
+      age('chat.jsonl', days); age('newer.jsonl', 1)
+      // Neither is a chat of its own, however old
+      age('notes.txt', 200); age('chat/subagents/agent-a.jsonl', 200)
+      assert.equal(await readOldest(), said, `${days} days`)
+      const { claude } = await setupRows()
+      assert.deepEqual([claude.state, claude.fix], [before.state, before.fix])
+    })
+    // A log kept past its day does not silence the warning for one that is about to go
+    await withOldLogs(async age => {
+      age('kept.jsonl', 90); age('chat.jsonl', 29.3)
+      assert.equal(await readOldest(), '29')
+    })
+    // One log is gone by the time its time is asked for
+    await withOldLogs(async age => {
+      age('chat.jsonl', 29.3); age('gone.jsonl', 1)
+      const stat = fs.statSync, mocked = t.mock.method(fs, 'statSync', (file, ...rest) => {
+        if (String(file).endsWith('gone.jsonl')) fs.rmSync(file, { force: true })
+        return stat(file, ...rest)
+      })
+      try { assert.equal(await readOldest(), '29') } finally { mocked.mock.restore() }
+    })
+    fs.renameSync(sessions, sessions + '-away')
+    try {
+      await withOldLogs(async age => {
+        age('chat.jsonl', 29.3)
+        const { claude } = await setupRows()
+        assert.deepEqual([claude.state, OLDEST.exec(claude.found)?.[1]], ['off', '29'], claude.found)
+      })
+    } finally { fs.renameSync(sessions + '-away', sessions) }
+  } finally { fs.rmSync(stray); fs.rmSync(path.join(sessions, open.id + '.json')) }
+}))
+
+test('check setup says nothing of old chats when a folder cannot be listed', needsModes, () => withPrograms(OTHER_TOOLS, async () => {
+  configure(BASE)
+  fs.mkdirSync(process.env.CLAUDE_CONFIG_DIR, { recursive: true })
+  const before = (await setupRows()).claude
+  await withOldLogs(async age => {
+    age('chat.jsonl', 29.3)
+    await withOldLogs(async (locked, folder) => {
+      locked('chat.jsonl', 1)
+      fs.chmodSync(folder, 0)
+      try { assert.deepEqual((await setupRows()).claude, before) } finally { fs.chmodSync(folder, 0o700) }
+    })
+    assert.equal(await readOldest(), '29')
+  })
+}))
+
+test('check setup says nothing of old chats past 5,000 logs', needsShell, () => withPrograms(OTHER_TOOLS, async () => {
+  configure(BASE)
+  const root = path.join(process.env.CLAUDE_CONFIG_DIR, 'projects')
+  const listLogs = () => fs.readdirSync(root, { withFileTypes: true }).filter(p => p.isDirectory())
+    .flatMap(p => fs.readdirSync(path.join(root, p.name)).filter(f => f.endsWith('.jsonl')))
+  await withOldLogs(async (age, folder) => {
+    age('chat.jsonl', 29.3)
+    for (let i = listLogs().length; i < 5000; i++) fs.writeFileSync(path.join(folder, `more-${i}.jsonl`), '')
+    assert.equal(await readOldest(), '29')
+    age('one-more.jsonl', 1)
+    assert.equal(await readOldest(), undefined)
+  })
+}))
+
 test('the Codex review row shows only when turned on, and only asks codex for its version and sign-in', needsShell, async () => {
   const log = path.join(HOME, 'review-row-asked'), codex = `echo "$*" >> '${log}'\necho codex-cli 9.8.7`
   const listAsked = () => fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n') : []
@@ -4238,7 +4858,7 @@ test('a chat that waits for you still says so when its log fails or is not there
   try {
     for (const want of ['all', other.id]) {
       const found = officeRpc.output.parse(officeState(want)).needs.filter(n => [failing.id, lost.id].includes(n.person))
-      assert.deepEqual(found.map(n => [n.person, n.text]).sort(), [[failing.id, 'This session is waiting for you'], [lost.id, 'This session is waiting for you']].sort(), want)
+      assert.deepEqual(found.map(n => [n.person, n.text]).sort(), [[failing.id, 'This chat is waiting for you'], [lost.id, 'This chat is waiting for you']].sort(), want)
     }
     assert.deepEqual([failing, lost].map(s => [readRow(s).doubt, readRow(s).status]), [['failed', 'waiting'], ['missing', 'waiting']])
   } finally {
@@ -4309,6 +4929,36 @@ test('Codex chats are unknown when lsof itself fails', needsCodex, () => withCod
   const { codex } = await setupRows()
   assert.equal(codex.state, 'unknown', codex.found)
   assert.doesNotMatch(codex.found, /chats? open:/)
+}))
+
+test('Codex chats are unknown when only the real question to lsof fails', needsCodex, () => withCodex(async () => {
+  configure(BASE)
+  const s = makeThread(prompted('Start demo'))
+  await untilCodex(r => r.people.some(p => p.id === s.id))
+  write(path.join(HOME, 'codex-bin', 'lsof'), '#!/bin/sh\n[ "$1" = -v ] && exit 0\necho no >&2\nexit 1\n')
+  // A new lock has lsof asked again
+  makeThread(prompted('Start demo'))
+  // Only the stand-ins are left, so the installed codex is never started
+  process.env.PATH = path.join(HOME, 'codex-bin')
+  for (let i = 0; i < 100 && (await setupRows()).codex.state !== 'unknown'; i++) await sleep(20)
+  const { codex } = await setupRows()
+  assert.equal(codex.state, 'unknown', codex.found)
+  assert.doesNotMatch(codex.found, /chats? open:/)
+}))
+
+test('check setup does not say ok or off while the list of Claude Code chats cannot be read', needsShell, () => withPrograms(OTHER_TOOLS, async () => {
+  configure(BASE)
+  const { sessions, restore } = setAsideSessions()
+  try {
+    write(sessions, 'a file where the folder belongs')
+    const none = (await setupRows()).claude
+    assert.deepEqual([none.state, /cannot be fully read/.test(none.found), /chats? open:/.test(none.found)], ['unknown', true, false], none.found)
+    fs.rmSync(sessions)
+    makeSession([asked('Start demo')])
+    write(path.join(sessions, process.pid + '.json'), '{half')
+    const some = (await setupRows()).claude
+    assert.deepEqual([some.state, /cannot be fully read/.test(some.found), /1 chat open:/.test(some.found)], ['unknown', true, true], some.found)
+  } finally { restore() }
 }))
 
 const { findRepo, isNetworkPath, readCheckout } = await load('checkout.ts')

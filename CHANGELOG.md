@@ -4,6 +4,18 @@ To update: `paseo plugin update ai-office`
 
 **From 0.1.0:** run `paseo plugin update agent-office`. Your copy keeps the id `agent-office`, shows the new name, and keeps your settings. Only if you want the new id too: `paseo plugin remove agent-office`, then `paseo plugin install git:Peter1466/ai-office`.
 
+## 1.13.0
+
+- **Where your tokens went:** Today now starts with the chats that used the most tokens in the last 5 hours, and how much of that their helpers used. Counted from your logs when you open the tab; your limit may count differently. For Claude Code and Codex.
+- **Helpers are named by their task:** "Sonnet · Fix login test" instead of "Sonnet Helper 7", so you can tell twelve helpers apart. Helpers with a job of their own keep their names.
+- **Retrying says so:** when Claude Code's requests to the API fail, the person at the desk says "Retrying" and for how long, and whether the network is down. Before, they looked busy the whole time. Claude Code only.
+- **When the office can't see everything, it says so:** if it can't read which chats are open, or your settings file, a line at the top tells you and leads to Check setup. When it can't read anything at the start, it says why and keeps trying, and you can open the demo meanwhile.
+- **Before an old chat is gone:** Check setup now says when one of your Claude Code chats was last used 23 days ago or longer. Claude Code deletes a chat 30 days after its last use, unless you set another number of days.
+- **The keyboard stays where you were:** after you answer, allow or dismiss something, the next one is focused, and N no longer skips one.
+- **Plainer words:** a chat is called a chat everywhere, a skill a skill, and Continue tells you what it sends before you press it.
+- **Opens faster:** the first picture of the office comes about a fifth sooner, and the office redraws in about half the time when people join.
+- **Less reading of your disk:** helpers that finished a while ago are looked at every few seconds, not every second, and what was counted from logs that no longer exist is forgotten.
+
 ## 1.12.0
 
 - **How long a command has run:** somebody in a long command now says so on the desk sign, the card and the Team tab, like "4 min · Run the cart tests". A command left running in the background shows too. Codex shows the time without the command's name.

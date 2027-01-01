@@ -27,9 +27,13 @@ export default async function checkCard(check) {
   check('somebody with two needs is counted once', await text('#chips [data-status=waiting]') === `${new Set(unsure.needs.filter(n => !n.isOther).map(n => n.person)).size} need you`)
   await click('#list [data-id=p9]'); check('an unknown check says so, can be asked about and signs nobody', await text('#card .proof span') === "Can't tell if this was checked" && await isOn('#card .check') && await sign(9) === '')
   await click('#card .close')
+  const starting = office(12); Object.assign(starting.people[1], { status: 'thinking', lastAction: null, blocker: null }); await post(starting); await run('__step(5)')
+  await click('#list [data-id=p1]'); check('with nothing done yet, somebody is reading the task', await text('#card .doing') === 'Reading the task'); await click('#card .close')
   // A chat the settings leave out is alive, and the panel says so
   await post({ ...office(12), selected: 'kept-out', isHidden: true, people: [], needs: [], warnings: [] }); await run('__step(600)'); await openTab('needs')
   check('a hidden chat is not called ended', await text('#items .empty') === 'This chat is hidden. Choose Everyone at the top left for the other chats.' && await run(`document.querySelector('#title').textContent === 'This chat is hidden' && document.querySelector('#pick').value === 'kept-out'`))
   await post({ ...office(12), selected: 'gone-now', people: [], needs: [], warnings: [] }); await run('__step(600)')
-  check('an ended session stays picked in the picker', await run(`document.querySelector('#pick').selectedOptions[0]?.textContent`) === 'Ended session')
+  check('an ended chat stays picked in the picker', await run(`document.querySelector('#pick').selectedOptions[0]?.textContent`) === 'Ended chat')
+  check('the title and the panel say the chat ended', await run(`document.querySelector('#title').textContent`) === 'This chat has ended' && await text('#items .empty') === 'This chat has ended. Pick another one at the top left.')
+  check('the picker speaks of chats', await run(`document.querySelector('#pick').options[0].textContent === 'Everyone (all live chats)' && document.querySelector('#pick').getAttribute('aria-label') === 'Which chat to watch'`))
 }

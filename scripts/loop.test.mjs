@@ -2,7 +2,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import * as THREE from 'three'
-import { bake, pin, rig } from '../game/bake.js'
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
+import { bake, paint, pin, rig } from '../game/bake.js'
 import { Person } from '../game/person.js'
 import { startLoop } from '../game/loop.js'
 
@@ -159,6 +160,21 @@ test('a desk screen follows its person: another command, more output, another st
   assert.equal(isRepainted({ lastAction: { at, ...SCREENS.shell, peek: { lines: ['npm test'], out: [...OUT, 'fourth'] } } }), true)
   assert.equal(isRepainted({ lastAction: { at, ...SCREENS.shell, peek: { lines: ['npm run page'], out: [...OUT, 'fourth'] } } }), true)
   assert.equal(isRepainted({ status: 'thinking' }), true); assert.equal(isRepainted({ status: 'waiting' }), true); assert.equal(isRepainted({ status: 'working' }), true)
+})
+
+test('painting a rounded box copies it without building another one', () => {
+  let built = 0
+  class Counted extends RoundedBoxGeometry { constructor(...a) { super(...a); built++ } }
+  const box = new Counted(.4, .2, .7, 2, .05), color = new THREE.Color('#3d93c9'), matrix = new THREE.Matrix4().makeRotationY(1).setPosition(2, 3, 4)
+  const old = box.clone().deleteAttribute('uv').applyMatrix4(matrix)
+  built = 0
+  const g = paint(box, color, matrix)
+  assert.equal(built, 0, 'painting built a box of its own')
+  assert.deepEqual(Object.keys(g.attributes), ['position', 'normal', 'color'])
+  assert.deepEqual([g.index, g.attributes.position.count, g.attributes.color.count], [null, old.attributes.position.count, old.attributes.position.count])
+  assert.deepEqual([g.groups, g.drawRange], [old.groups, old.drawRange])
+  for (const name of ['position', 'normal']) assert.deepEqual(g.attributes[name].array, old.attributes[name].array, name)
+  assert.deepEqual(Array.from(g.attributes.color.array.slice(-3)), Array.from(new Float32Array(color.toArray())))
 })
 
 test('what never moves within its parent is worked out once, and still follows that parent', () => {

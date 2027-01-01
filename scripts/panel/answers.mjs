@@ -32,4 +32,18 @@ export default async function checkAnswers(check) {
   check('choices that cannot be picked are only words', await run(`!document.querySelector('[data-id=n4] .opts') && !document.querySelector('[data-id=n4] input')`))
   if (!await run(`!!document.querySelector('[data-id=o0]')`)) await click('.group')
   check('only real buttons look like buttons', await run(`document.querySelector('[data-id=o0] .choices').textContent === 'Choices: Yes · No' && !document.querySelector('[data-id=o0] button') && !!document.querySelector('[data-id=o1] input')`))
+  // The row you answered leaves with the next reading, and the keyboard stays at its place
+  await fresh(); await run('__step(10)')
+  const focused = () => run(`document.activeElement.matches('#items .item') ? document.activeElement.dataset.id : document.activeElement.dataset.tab || document.activeElement.tagName`)
+  const listed = () => run(`[...document.querySelectorAll('#items .item[data-id]')].map(e => e.dataset.id)`)
+  const without = async gone => { const d = office(12); d.needs = d.needs.filter(n => !gone.includes(n.id)); await post(d); await run('__step(5)') }
+  const enterKey = async () => { await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', windowsVirtualKeyCode: 13, text: '\r' }); await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', windowsVirtualKeyCode: 13 }); await run('__step(3)') }
+  const before = await listed(); await run(`document.querySelector('[data-id=n3] .opts button').focus()`); await sent(); await enterKey()
+  const held = await focused(), asked = await sent(); await without(['n3']); const next = await focused(); await enterKey(); const again = await sent()
+  check('after an answered row leaves, the keyboard is on the row now at its place, and Enter again answers nothing', before[0] === 'n3' && held === 'n3' && asked.includes('"answer"') && next === before[1] && !/answer|dismiss/.test(again))
+  // o1 has buttons; with the chats after it gone it is the last row, and o0 above it is only words
+  const after = ['o2', 'o3', 'o4']; await fresh(); await without(after); await run(`document.querySelector('[data-id=o1] .reply button').focus()`); const onEnd = await run(`document.activeElement.closest('.item')?.dataset.id`); await without(['o1', ...after])
+  const last = await focused(); check('after the last row leaves, the keyboard is on the new last row', onEnd === 'o1' && last === 'o0')
+  await fresh(); await run('__step(10)'); await run(`document.querySelector('[data-id=n4]').focus()`); const onRow = await focused(); await without(await listed())
+  const tabbed = await focused(); check('with no row left, the keyboard is on the tab', onRow === 'n4' && tabbed === 'needs')
 }

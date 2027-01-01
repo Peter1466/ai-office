@@ -14,7 +14,7 @@ const isPlain = o => o.isMesh && !o.isInstancedMesh && o.visible && !o.children.
 
 // Returns a copy of the geometry, moved by the matrix and painted one colour, ready to be merged
 export function paint(geo, color, matrix, isFlat) {
-  const g = geo.index ? geo.toNonIndexed() : geo.clone()
+  const g = geo.index ? geo.toNonIndexed() : new THREE.BufferGeometry().copy(geo) // clone() would first build a default shape
   for (const name of Object.keys(g.attributes)) if (name !== 'position' && name !== 'normal') g.deleteAttribute(name)
   if (isFlat) g.computeVertexNormals()
   g.applyMatrix4(matrix)
