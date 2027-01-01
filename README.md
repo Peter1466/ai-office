@@ -6,6 +6,23 @@ Your Claude Code and Codex agents, working in a 3D office you can watch. Claude 
 
 Every working agent is a person with a desk. Idle ones go home after 3 minutes and come back when they are needed. You see who is working, who is stuck, and what is waiting for you. (Nabil, who brings the coffee, is not an agent.)
 
+It is free and open source ([MIT](LICENSE)). It runs inside [Paseo](https://paseo.sh), and you need your own Claude Code or Codex.\
+It has no server of its own and no telemetry. By itself it contacts only GitHub: your own `gh` for pull requests, and a daily look for a newer version. Paseo delivers its notifications, also to your phone if you set that up; they hold no chat text.\
+It adds one way for your code, and any other file Codex opens, to reach OpenAI, a Codex review of Claude's work: only if you turn on Codex reviews or click **Ask Codex**.\
+What you send to a chat from the office goes to that chat's provider, as if you had typed it there. See [Privacy](#privacy).
+
+## Install
+
+Open Claude Code in any folder and paste this:
+
+```text
+Set up https://github.com/Peter1466/ai-office for me.
+```
+
+Claude follows [SETUP.md](SETUP.md) and asks you before it installs an app or turns plugins on. With only Codex, or to do it by hand, see [Set it up yourself](#set-it-up-yourself).
+
+## What you see
+
 - **In the sidebar:** an AI Office row counts what needs you and opens the office full screen. It shows "?" when the count can't be read. **Open AI Office** in the Command Center does the same.
 - **Other agents** that Paseo runs, such as OpenCode or Copilot, get a desk: working, waiting for you or stopped with an error. Answer them in their chat.
 - **Needs you:** every question an agent is waiting on, also one without a question mark, such as "Let me know which one you prefer" (English and Arabic). Click an option to answer it there, or open the chat. Long questions open in the chat, so you never answer one you can't read in full. Most questions are plain text: type your answer there. A chat running outside Paseo is shown with its app and folder, but you can't open or answer it from here; its card says to answer it where it runs. **Dismiss** clears a reply you don't need to answer, and replies older than a day fold away.
@@ -42,11 +59,7 @@ It shows **your own** agents, read from the Claude Code and Codex sessions on yo
 
 ## Set it up with Claude
 
-Open Claude Code in any folder and paste this:
-
-> Set up https://github.com/Peter1466/ai-office for me.
-
-Claude installs [Paseo](https://paseo.sh) if you don't have it (or gives you the download), adds the office, and shows you where to open it. It asks you before it installs an app or turns plugins on.
+After you paste the line under [Install](#install), Claude installs [Paseo](https://paseo.sh) if you don't have it (or gives you the download), adds the office, and shows you where to open it.
 
 **If you are Claude:** the exact steps are in [SETUP.md](SETUP.md) ([plain text](https://raw.githubusercontent.com/Peter1466/ai-office/main/SETUP.md)). Read all of it first, then follow it in order. You don't need to clone this repo.
 
@@ -56,6 +69,7 @@ You need:
 
 - [Claude Code](https://code.claude.com/docs/en/setup) or [Codex](https://developers.openai.com/codex/cli), signed in. Both work side by side.
 - [Paseo](https://paseo.sh/download) 0.22.4 or newer. The office is a plugin that runs inside it.
+- [git](https://git-scm.com/downloads). Paseo downloads the office with it.
 - Optional: the [GitHub CLI](https://cli.github.com), signed in, for the PR list
 
 Then:
@@ -141,7 +155,7 @@ It can't recognize every dangerous command, and a script can do anything. Read i
 |---|---|
 | **Reads** | Claude Code, Codex and Paseo files on your computer, its own settings and workflow files, and the Codex review files in its cache. In the projects your agents work in, git's own files, and `.env` files only when you archive a worktree, compared in memory and never shown or kept. It never edits your Claude Code, Codex or Paseo files and never opens your Codex or Claude login |
 | **Runs** | `gh`, `git`, `lsof`, `ps`, `codex`, and no other program |
-| **Contacts** | GitHub only: through your own GitHub CLI login to read pull requests and to check that you are signed in, and once a day to read the newest version number of the office. With `codexReview` on, or when you click **Ask Codex**, your Claude chat, not the office, runs Codex, which sends code to OpenAI |
+| **Contacts** | GitHub only: through your own GitHub CLI login to read pull requests and to check that you are signed in, and once a day to read the newest version number of the office. Paseo delivers its notifications, also to your phone if you set that up; they hold no chat text. With `codexReview` on, or when you click **Ask Codex**, your Claude chat, not the office, runs Codex, which sends code to OpenAI |
 | **Stores** | Small files of its own in `~/.cache/agent-office`, readable only by you. With `codexReview` on, or after **Ask Codex**, your chats also save each request for a review, Codex's answer and its log of the run there, which can quote your code and any other file Codex opened |
 
 A test reads the source and catches the ordinary ways of running another program or connecting somewhere else. It is a check on mistakes, not a sandbox, and it cannot see what the GitHub CLI itself contacts.
@@ -214,6 +228,10 @@ On a Mac, if `paseo` is not found, use `/Applications/Paseo.app/Contents/Resourc
 
 | What you see | What to do |
 |---|---|
+| The install fails | Run `git --version`. If git is missing, [install it](https://git-scm.com/downloads) and try again |
+| `ai-office` is installed but not running | Read `paseo plugin logs ai-office` and fix the cause |
+| Your Paseo is older than 0.22.4 | Update it: `brew upgrade --cask --greedy paseo` if Homebrew installed it, otherwise [download it](https://paseo.sh/download). Then reopen Paseo |
+| `paseo` is not found | On a Mac, if Paseo is installed, use `/Applications/Paseo.app/Contents/Resources/bin/paseo`, or do it in **Settings → Plugins** |
 | AI Office says "blocked", or there is no AI Office in the sidebar | Open it in **Settings → Plugins** and choose **Allow on this device** |
 | No Office button | Check that plugins are on, and that `paseo plugin ls` shows `ai-office` as `running` |
 | Nobody in the office | Start a Claude Code or Codex chat. Only running sessions show, and agents with nothing to do go home after 3 minutes (the Team list still shows chats that went home). **See a demo** shows made-up people |
