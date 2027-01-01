@@ -110,13 +110,15 @@ test('the parts of walls hold each plan exactly once', () => {
 test('no condition keeps a test step from running', () => {
   for (const job of ['check', 'tests', 'macs']) {
     const smallest = job === 'check' ? 0 : Math.min(...[...readParts(job).values()].map(parts => parts.length))
-    for (const step of listSteps(job).filter(step => step.includes('node --test'))) {
+    for (const step of listSteps(job).filter(step => /(?:^|^ {8})run:/m.test(step))) {
       const condition = step.match(/(?:^|^ {8})if: (.+)$/m)?.[1]
       if (condition === undefined) continue
-      const bare = condition.replace(/^\$\{\{\s*(.*?)\s*\}\}$/, '$1')
+      let bare = condition.replace(/^\$\{\{\s*(.*?)\s*\}\}$/, '$1')
+      // On Linux the check job builds the page
+      if (job === 'tests' && step.includes('run: node scripts/page.mjs')) bare = bare.replace(" && runner.os != 'Linux'", '')
       const part = Number(bare.match(/^startsWith\(matrix\.part, '(\d+)\/'\)$/)?.[1])
       assert.ok(!step.includes('server.test.mjs') && part >= 1 && part <= smallest,
-        `"${job}": a test step has "if: ${condition}", so it may never run. Only startsWith(matrix.part, 'K/') is allowed, with K a part every system has, and none on server.test.mjs`)
+        `"${job}": a step has "if: ${condition}", so it may never run. Only startsWith(matrix.part, 'K/') is allowed, with K a part every system has, and none on server.test.mjs`)
     }
   }
 })
