@@ -51,7 +51,9 @@ export const hooked = async () => {
 // A tab of a panel run joins the Chrome its parent started
 const joined = process.env.BENCH_CHROME_PORT
 export const profile = joined ? '' : fs.mkdtempSync(path.join(os.tmpdir(), 'ao-chrome-'))
-const chrome = joined ? null : spawn(CHROME, ['--headless=new', ...process.platform === 'darwin' ? ['--use-angle=metal'] : [], '--enable-gpu', '--hide-scrollbars', '--window-size=1400,900', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', 'about:blank'], { stdio: 'ignore' })
+// GitHub's machines have no graphics card, so WebGL is drawn in software there, with the flags scripts/boot.mjs uses
+const gpu = process.platform === 'darwin' ? ['--use-angle=metal'] : process.env.CI ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : []
+const chrome = joined ? null : spawn(CHROME, ['--headless=new', ...gpu, '--enable-gpu', '--hide-scrollbars', '--window-size=1400,900', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', 'about:blank'], { stdio: 'ignore' })
 // A crash must not leave the browser running
 process.on('exit', () => {
   chrome?.kill('SIGKILL')
@@ -60,7 +62,7 @@ process.on('exit', () => {
 // A bench cut short would leave its browser running
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => process.exit(1))
 export const sleep = ms => new Promise(r => setTimeout(r, ms))
-export let port = joined; for (let i = 0; i < 100 && !port; i++) { await sleep(100); try { port = fs.readFileSync(path.join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0] } catch { /* starting */ } }
+export let port = joined; for (let i = 0; i < 600 && !port; i++) { await sleep(100); try { port = fs.readFileSync(path.join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0] } catch { /* starting */ } }
 const tab = joined ? await (await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: 'PUT' })).json() : (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find(t => t.type === 'page')
 export const ws = new WebSocket(tab.webSocketDebuggerUrl); await new Promise(r => ws.onopen = r)
 // A browser or tab that goes away would leave a command waiting for ever

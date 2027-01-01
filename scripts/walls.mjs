@@ -4,6 +4,13 @@ import os from 'node:os'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads'
 import { build } from 'esbuild'
+import { pickPart } from './walls-part.mjs'
+// Every office size with open rows only, then with a glass room in every row and in every other row
+const open = { isRoom: false }, lead = { isRoom: true, lead: 'p', name: 'A session' }
+const plans = Array.from({ length: 8 }, (_, i) => i + 1).flatMap(rows => [['open', rows], ['all rooms', Array(rows).fill(lead)], ...rows > 1 ? [['rooms between', Array.from({ length: rows }, (_, k) => k % 2 ? open : lead)]] : []])
+// CI runs the plans in parts on separate runners, as WALLS_PART=1/2
+const picked = pickPart(plans, process.env.WALLS_PART)
+
 const at = p => fileURLToPath(new URL('../' + p, import.meta.url))
 const out = isMainThread ? at(`node_modules/.cache-walls-${process.pid}.mjs`) : workerData.out
 if (isMainThread) await build({ entryPoints: [at('game/world.js')], bundle: true, format: 'esm', outfile: out, logLevel: 'error' })
@@ -14,9 +21,6 @@ globalThis.document = { createElement: () => ({ width: 0, height: 0, getContext:
 const { buildRoom, W } = await import(pathToFileURL(out))
 
 const WALL = -W / 2, BODY = .2, POST = .09
-// Every office size with open rows only, then with a glass room in every row and in every other row
-const open = { isRoom: false }, lead = { isRoom: true, lead: 'p', name: 'A session' }
-const plans = Array.from({ length: 8 }, (_, i) => i + 1).flatMap(rows => [['open', rows], ['all rooms', Array(rows).fill(lead)], ...rows > 1 ? [['rooms between', Array.from({ length: rows }, (_, k) => k % 2 ? open : lead)]] : []])
 function checkPlan([kind, plan]) {
   const room = buildRoom(plan), rows = typeof plan === 'number' ? plan : plan.length, [a, b] = room.lounge.gap, lo = a + POST + BODY, hi = b - POST - BODY
   // Each room wall as a line, the near one in two pieces either side of the door
@@ -78,7 +82,7 @@ function checkPlan([kind, plan]) {
 }
 // Each plan stands alone, so they are checked side by side, the biggest first, and reported in order
 if (isMainThread) {
-  const results = []; let next = plans.length
+  const results = []; let next = picked.length
   const work = async () => {
     while (next > 0) {
       const i = --next
@@ -87,5 +91,6 @@ if (isMainThread) {
   }
   try { await Promise.all(Array.from({ length: os.availableParallelism() }, work)) } finally { fs.rmSync(out) }
   for (const r of results) console.log(r.line)
-  if (results.length !== plans.length || results.some(r => r.failed)) process.exit(1)
-} else parentPort.postMessage(checkPlan(plans[workerData.i]))
+  console.log(`${results.length} of ${plans.length} plans, part ${process.env.WALLS_PART ?? '1/1'}`)
+  if (results.length !== picked.length || results.some(r => r.failed)) process.exit(1)
+} else parentPort.postMessage(checkPlan(picked[workerData.i]))
