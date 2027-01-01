@@ -4,7 +4,7 @@ Runs on every pull request and on main (`.github/workflows/ci.yml`). Require the
 
 | Job | Fails when | Run it locally |
 |---|---|---|
-| `check` | install or typecheck fails, a generated file is stale, the workflow leaves out a test file, a test part or a job, a prop is lost, or the built page does not draw and open its panel | `npm run page`, `npx tsc --noEmit`, `node --test scripts/ci.test.mjs`, `node scripts/inventory.mjs`, `node scripts/boot.mjs` |
+| `check` | install or typecheck fails, a generated file is stale, the workflow leaves out a test file, a test part or a job, the parts of `walls` miss a plan, a prop is lost, the built page does not draw and open its panel, the Paseo side does not register and send what it should, or the listing icon does not ship | `npm run page`, `npx tsc --noEmit`, `node --test scripts/ci.test.mjs`, `node scripts/inventory.mjs`, `node scripts/boot.mjs`, `TABS=1 ONLY=client,icon node scripts/bench.mjs panel` |
 | `walls` | a walking route or keyboard step crosses the glass | `node scripts/walls.mjs` |
 | `tests` | a test fails on Linux or Windows | `node --test scripts/server.test.mjs scripts/loop.test.mjs scripts/logs.test.mjs scripts/mac-missed.test.mjs`, `node --test scripts/reach.test.mjs`, `node scripts/check.mjs` |
 | `load` | installing the checkout from git into a fresh daemon of the oldest supported Paseo does not reach "running", or the installed plugin does not answer with a made-up chat as a person and serve its page bundle, or an update from the newest release to the checkout does not run the checkout or no longer uses a nickname from the settings file | `npm ci --prefix .github/paseo --ignore-scripts`, then `PASEO_BIN=.github/paseo/node_modules/.bin/paseo node scripts/load.mjs` |
@@ -16,7 +16,9 @@ Runs on every pull request and on main (`.github/workflows/ci.yml`). Require the
 
 ## Test parts
 
-`tests` runs `server.test.mjs` in three parts on Linux and Windows, each on its own runner; `macs` has two parts on arm64 and three on Intel. To run one part, as CI does: `TEST_SHARD=2/3 node --test scripts/server.test.mjs`. A test must not depend on an earlier one, or it fails in its part. `scripts/ci.test.mjs`, run by `check`, fails when a system in `tests` or `macs` does not list each of its parts once, when Linux, Windows or one of the two kinds of Mac is gone, when `macs` would not run on a push, or when a test step has an `if:` other than `startsWith(matrix.part, 'K/')`. It also fails when a `scripts/*.test.mjs` file is not on a `node --test` line of both jobs (its own file runs in `check` only), and when an action in a workflow is not pinned to a commit or a checkout keeps its token.
+`tests` runs `server.test.mjs` in three parts on Linux and Windows, each on its own runner; `macs` has two parts on arm64 and three on Intel. To run one part, as CI does: `TEST_SHARD=2/3 node --test scripts/server.test.mjs`. A test must not depend on an earlier one, or it fails in its part. `scripts/ci.test.mjs`, run by `check`, fails when `walls` or a system in `tests` or `macs` does not list each of its parts once, when `walls` is not handed its part, when Linux, Windows or one of the two kinds of Mac is gone, when `macs` would not run on a push, or when a test step has an `if:` other than `startsWith(matrix.part, 'K/')`. It also fails when a `scripts/*.test.mjs` file is not on a `node --test` line of both jobs (its own file runs in `check` only), and when an action in a workflow is not pinned to a commit or a checkout keeps its token.
+
+`walls` is the slowest check, so it runs in two parts on Linux, each on its own runner and each with every second office plan. One part: `WALLS_PART=1/2 node scripts/walls.mjs`. Without the variable every plan is checked.
 
 A test of speed compares a size with a quarter of it (`assertLinear`), not with a fixed time, as runners differ widely in speed.
 
@@ -59,6 +61,8 @@ The full browser benches need a graphics card. In software they take many minute
 node scripts/bench.mjs smoke
 node scripts/bench.mjs panel
 ```
+
+Two parts of `panel` draw nothing: `client` (the Paseo side) and `icon`. `check` runs them on every pull request, and `scripts/ci.test.mjs` fails when that step is gone, has an `if:` or may fail without blocking. The other parts stay here: on GitHub's Linux no full run ended in 21 minutes.
 
 Also look at the screenshots (`node scripts/bench.mjs shots`).
 

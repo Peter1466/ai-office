@@ -2,6 +2,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import { pickPart } from './walls-part.mjs'
 
 const SELF = 'scripts/ci.test.mjs'
 // Jobs that report without blocking a pull request
@@ -60,10 +61,11 @@ test('every test file is run on Linux, Windows and Macs', () => {
 const splitList = text => text.split(',').map(item => item.trim().replace(/^['"]|['"]$/g, ''))
 function readParts(job) {
   const body = readJob(job), systems = new Map()
-  if (job === 'tests') {
-    assert.doesNotMatch(body, /^ +(include|exclude):/m, `the "tests" matrix has include or exclude, which ${SELF} does not read yet`)
-    const parts = splitList(readMatch(body, /^ {8}part: \[(.+)\]$/m, 'the parts of "tests", on one line as [1/3, 2/3, 3/3],'))
-    for (const system of splitList(readMatch(body, /^ {8}os: \[(.+)\]$/m, 'the systems of "tests", on one line as [a, b],'))) systems.set(system, parts)
+  if (job !== 'macs') {
+    assert.doesNotMatch(body, /^ +(include|exclude):/m, `the "${job}" matrix has include or exclude, which ${SELF} does not read yet`)
+    const parts = splitList(readMatch(body, /^ {8}part: \[(.+)\]$/m, `the parts of "${job}", on one line as [1/3, 2/3, 3/3],`))
+    const listed = job === 'tests' ? readMatch(body, /^ {8}os: \[(.+)\]$/m, 'the systems of "tests", on one line as [a, b],') : readMatch(body, /^ {4}runs-on: (.+)$/m, `the system of "${job}"`)
+    for (const system of splitList(listed)) systems.set(system, parts)
   } else {
     for (const [line] of body.matchAll(/^ {10}- .*$/gm)) {
       const entry = line.match(/^ +- \{ os: ([\w.-]+), part: (\d+\/\d+) \}$/)
@@ -76,17 +78,33 @@ function readParts(job) {
 }
 
 test('every system is there and lists all its test parts', () => {
-  for (const job of ['tests', 'macs']) {
+  for (const job of ['walls', 'tests', 'macs']) {
     for (const [system, parts] of readParts(job)) {
       const count = Number(parts[0]?.split('/')[1])
       assert.ok(count > 0, `"${job}" on ${system}: no parts were read`)
       const whole = Array.from({ length: count }, (_, i) => `${i + 1}/${count}`)
-      assert.deepEqual([...parts].sort((a, b) => parseInt(a) - parseInt(b)), whole, `"${job}" on ${system} must list each of ${whole.join(', ')} once, or tests are skipped or run twice`)
+      assert.deepEqual([...parts].sort((a, b) => parseInt(a) - parseInt(b)), whole, `"${job}" on ${system} must list each of ${whole.join(', ')} once, or checks are skipped or run twice`)
     }
   }
   const tested = [...readParts('tests').keys()], macs = [...readParts('macs').keys()]
   for (const prefix of ['ubuntu-', 'windows-']) assert.ok(tested.some(system => system.startsWith(prefix)), `the "os" list of "tests" has no ${prefix} system`)
   for (const system of ['macos-15', 'macos-15-intel']) assert.ok(macs.includes(system), `"macs" no longer runs on ${system}. If it moved to a newer macOS, change the name in ${SELF}`)
+})
+
+test('walls is handed its part, with no condition', () => {
+  const step = listSteps('walls').find(step => step.includes('scripts/walls.mjs'))
+  assert.equal(step?.trim(), 'run: node scripts/walls.mjs\n        env:\n          WALLS_PART: ${{ matrix.part }}',
+    '"walls" must run walls.mjs with WALLS_PART from its matrix and no "if:", or plans are skipped or checked twice')
+})
+
+test('the parts of walls hold each plan exactly once', () => {
+  const plans = Array.from({ length: 23 }, (_, i) => i)
+  for (const parts of [1, 2, 3]) {
+    const held = Array.from({ length: parts }, (_, i) => pickPart(plans, `${i + 1}/${parts}`))
+    assert.deepEqual(held.flat().sort((a, b) => a - b), plans, `${parts} parts`)
+  }
+  for (const value of ['', 'x', '0/2', '3/2', '1/2/3']) assert.throws(() => pickPart(plans, value), /must look like/, value)
+  assert.throws(() => pickPart([0], '2/2'), /holds none/)
 })
 
 test('no condition keeps a test step from running', () => {
@@ -101,6 +119,12 @@ test('no condition keeps a test step from running', () => {
         `"${job}": a test step has "if: ${condition}", so it may never run. Only startsWith(matrix.part, 'K/') is allowed, with K a part every system has, and none on server.test.mjs`)
     }
   }
+})
+
+test('every pull request checks the Paseo side', () => {
+  const step = listSteps('check').find(step => /(?:^|^ {8})run: TABS=1 ONLY=client,icon node scripts\/bench\.mjs panel$/m.test(step))
+  assert.ok(step, 'no step of "check" has "run: TABS=1 ONLY=client,icon node scripts/bench.mjs panel", so the Paseo side or the icon is no longer checked')
+  assert.doesNotMatch(step, /(?:^|^ {8})(if|continue-on-error):/m, 'the step that checks the Paseo side has "if:" or "continue-on-error:", so it may be skipped or passed over: remove it')
 })
 
 test('Macs run on every push to main', () => {
