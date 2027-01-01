@@ -4,6 +4,16 @@ To update: `paseo plugin update ai-office`
 
 **From 0.1.0:** run `paseo plugin update agent-office`. Your copy keeps the id `agent-office`, shows the new name, and keeps your settings. Only if you want the new id too: `paseo plugin remove agent-office`, then `paseo plugin install git:Peter1466/ai-office`.
 
+## 1.12.0
+
+- **How long a command has run:** somebody in a long command now says so on the desk sign, the card and the Team tab, like "4 min · Run the cart tests". A command left running in the background shows too. Codex shows the time without the command's name.
+- **Chats outside your view still count:** the sidebar now also says how many chats wait that your "show" setting leaves out, as a small "+2" beside the count. And the card of a chat started outside Paseo says where to answer it.
+- **A model that is not available says so:** a chat that stopped because its model can't be used now reads "Stopped: model not available" and tells you to pick another. It no longer offers Continue, which could only fail again. For Claude Code and Codex.
+- **Check setup, at a glance:** its result is now one line at the top of the gear tab, and a click takes you to the first thing to fix. It also says when Codex reports that it is not signed in, and the review row names the switch to turn on.
+- **Pull requests that can't be read:** with the GitHub CLI signed out or missing, the pull requests tab now says how many it could not read and offers Check setup. Before, it said there were none yet.
+- **A tap on an alert leads somewhere:** an alert about a chat that runs outside Paseo now opens the office. Before, the tap did nothing.
+- **Lighter in the background:** finding a chat's helpers no longer looks through every other chat's logs, and a chat whose log grew a lot while nobody was looking no longer takes a gigabyte of memory to catch up.
+
 ## 1.11.1
 
 - **Somebody walking is easy to click:** the click counts from the moment you press, and just beside them is enough. Before, zoomed out, it often missed.

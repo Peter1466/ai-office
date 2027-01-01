@@ -26,13 +26,26 @@ export default async function checkClient(check) {
   check('an app without them keeps the panel and the pill', !!bare.addAgentPanel && !!bare.addComposerPillItem)
   let opened; full.addCommandCenterItem?.onSelect({ openScreen: to => { opened = to.screenId } })
   check('the command opens the screen', !!opened && opened === full.addScreen?.id)
-  const props = { theme: { colors: {} }, host: { id: 'h' }, layout: {}, currentScreen: null, openScreen: () => {}, agentId: 'agent-1', workspaceId: 'w', params: { agentId: 'agent-1' } }
+  const props = { theme: { colors: { statusWarning: 'warn', foregroundMuted: 'muted' } }, host: { id: 'h' }, layout: {}, currentScreen: null, openScreen: () => {}, agentId: 'agent-1', workspaceId: 'w', params: { agentId: 'agent-1' } }
   const render = item => { let node = { type: item?.Component, props }; while (typeof node?.type === 'function') node = node.type(node.props); return node?.props || {} }
+  // What the row's count reads as, nested texts included
+  const textOf = n => Array.isArray(n) ? n.map(textOf).join('') : n?.props ? textOf(n.props.children) : n === 0 ? '0' : String(n || '')
   queries.length = 0
   const row = render(full.addSidebarHeaderItem), pill = render(full.addComposerPillItem)
-  check('the sidebar row and the pill say how many need you', row.trailing?.props.children === 3 && pill.label === 'Office · 3 need you')
+  check('the sidebar row and the pill say how many need you', textOf(row.trailing) === '3' && pill.label === 'Office · 3 need you')
   check('and share one query, every 10 s', queries.length === 2 && queries.every(q => q.refetchInterval === 10000 && String(q.queryKey) === String(queries[0].queryKey)))
   app.reading = { needs: 0 }; check('nothing trails the row at zero', !!full.addSidebarHeaderItem && !render(full.addSidebarHeaderItem).trailing)
+  // Chats the "show" setting leaves out trail apart and muted, and change the pill only when nothing else waits
+  for (const [needs, others, text, label, pillText] of [
+    [3, 2, '3 +2', '3 need you, 2 more in other chats', 'Office · 3 need you'],
+    [1, 1, '1 +1', '1 needs you, 1 more in other chats', 'Office · 1 needs you'],
+    [0, 2, '+2', '2 wait in other chats', 'Office · 2 in other chats'],
+    [0, 1, '+1', '1 waits in other chats', 'Office · 1 in other chats'],
+  ]) {
+    app.reading = { needs, others }
+    const trailing = render(full.addSidebarHeaderItem).trailing, more = [trailing?.props.children].flat().find(x => x?.props)
+    check(`with ${needs} here and ${others} elsewhere the row and the pill say both apart`, textOf(trailing) === text && trailing.props.accessibilityLabel === label && more?.props.style.color === 'muted' && render(full.addComposerPillItem).label === pillText)
+  }
   check('no Read over a chat without a long answer', !render(full.readPill).label)
   app.reading = { needs: 0, answers: [{ agentId: 'agent-2', person: 'p2', id: 'long' }] }; check('nor for the answer of another chat', !render(full.readPill).label)
   app.reading.answers[0].agentId = 'agent-1'; const readPill = render(full.readPill); readPill.onPress?.()
@@ -42,9 +55,9 @@ export default async function checkClient(check) {
   app.reading = undefined; const [early, earlyPill] = both()
   check('before any answer the row and the pill say nothing', !early.trailing && earlyPill.label === 'Office' && !earlyPill.title)
   app.error = new Error('no')
-  for (const [reading, when] of [[undefined, 'the first'], [{ needs: 3 }, 'a later']]) {
+  for (const [reading, when] of [[undefined, 'the first'], [{ needs: 3, others: 2 }, 'a later']]) {
     app.reading = reading; const [row, pill] = both()
-    check(`when ${when} count fails the row and the pill show "?" and say why`, row.trailing?.props.children === '?' && row.trailing.props.accessibilityLabel === unread && pill.label === 'Office · ?' && pill.title === unread)
+    check(`when ${when} count fails the row and the pill show "?" and say why`, textOf(row.trailing) === '?' && row.trailing.props.accessibilityLabel === unread && pill.label === 'Office · ?' && pill.title === unread)
   }
   app.error = undefined; app.reading = { needs: 0 }
   await queries[0]?.queryFn(); check('the count is all they ask for', JSON.stringify(calls.splice(0)) === '[["office.count",{}]]')

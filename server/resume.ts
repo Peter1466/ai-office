@@ -10,8 +10,9 @@ const GO_ON = 'Continue where you stopped.'
 const keyOf = need => `resume:${need.id}`
 
 // What a stopped chat offers: the button, or why there is none
-export function resumeOf(need, { status }, record, resetsAt, now) {
-  if (need.kind !== 'stopped') return null
+export function resumeOf(need, { status }, record, { stopped, resetsAt }, now) {
+  // The same model would fail the same way, so there is nothing to send
+  if (need.kind !== 'stopped' || stopped === 'model') return null
   const at = resetsAt > now ? resetsAt : 0
   // Closed in Paseo and still running means it was opened somewhere else, where a second one must not join it
   const isElsewhere = !need.agentId || (record?.lastStatus === 'closed' && (status !== 'paused' || areSessionsUnsure()))

@@ -223,6 +223,12 @@ test('secrets are masked in needs, warnings and the summary', () => {
   for (const secret of secrets) assert.ok(!text.includes(secret), secret)
 })
 
+test('a key in the header of a question is masked before the page gets it', () => {
+  const key = 'AKIA' + 'B'.repeat(16)
+  const s = makeSession([asked('Start'), called('q', 'AskUserQuestion', { questions: [{ question: 'Which?', header: `Use ${key}` }] })], { status: 'busy' })
+  assert.match(s.read().needs[0].context, /^Use [^B]*•••$/)
+})
+
 test('a hidden chat lists its question after the watched ones, and none of its people', () => {
   const hidden = makeSession([asked('Start'), said('Shall I send it?', { ago: 90 })], { name: 'Some other chat', team: { quiet: { rows: [called('h1', 'Read', { file_path: '/tmp/demo/a' })] } } })
   const watched = makeSession([asked('Start'), said('Shall I push it?', { ago: 1 })])
@@ -324,6 +330,7 @@ test('secrets are hidden and ordinary text stays readable', () => {
     '-----BEGIN RSA PRIVATE KEY-----\nSECRETVALUE\n-----END RSA PRIVATE KEY-----', 'ghs_SECRETVALUE0123456789', 'github_pat_SECRETVALUE0123456789', 'AKIASECRETVALUE01234', 'xoxb-123-SECRETVALUE-abc', 'xapp-1-SECRETVALUE-0123456789',
     'https://hooks.slack.com/services/T000/B000/SECRETVALUE', 'mysql -h x -p"SECRET VALUE" db',
     'password="SECRET VALUE', "DB_PASSWORD='SECRET VALUE", 'login --password "SECRET VALUE', '{\\"password\\":\\"SECRET VALUE', "identified by 'SECRET VALUE",
+    'it is eyJSECRETVALUE.SECRETVALUE.SECRETVALUE here',
   ]
   for (const text of hidden) assert.doesNotMatch(mask(text), /SECRET(?!_)|dXNlcj|VALUE(?!")/, text)
   const plain = ['A basic understanding is enough.', 'The bearer of bad news.', 'input_tokens: 5000', 'Reset the password on the login page.', 'https://git@github.com/o/r.git',
@@ -365,6 +372,9 @@ test('conflicts, unanswered comments, cancelled checks and unset review decision
   is(view({ mergeable: 'CONFLICTING', isDraft: true }), 'agent', /merge conflicts/)
   is(view({ mergeable: 'CONFLICTING', reviewDecision: 'APPROVED' }), 'agent', /merge conflicts/)
   assert.equal(view({ statusCheckRollup: [{ conclusion: 'CANCELLED', status: 'COMPLETED' }, { conclusion: 'SUCCESS', status: 'COMPLETED' }] }).checks, 'pass')
+  is(view({ reviewDecision: 'APPROVED', statusCheckRollup: [{ status: 'IN_PROGRESS' }] }), 'ci', /Waiting for CI/)
+  is(view({ reviewDecision: 'APPROVED', statusCheckRollup: [{ status: 'QUEUED' }] }), 'ci', /Waiting for CI/)
+  is(view({ reviewDecision: 'APPROVED', statusCheckRollup: [{ state: 'PENDING' }] }), 'ci', /Waiting for CI/)
   assert.equal(view({ reviewDecision: '', latestReviews: [review('ann', 'APPROVED')] }).review, 'approved')
   assert.equal(view({ reviewDecision: '', latestReviews: [review('ann', 'APPROVED'), review('bob', 'CHANGES_REQUESTED')] }).review, 'changes')
   is(view({ reviewDecision: 'CHANGES_REQUESTED', latestReviews: [review('ann', 'CHANGES_REQUESTED')], reviewRequests: [{ login: 'bob' }] }), 'agent', /requested changes/)
@@ -424,6 +434,58 @@ test('a rewritten or replaced log starts over', async () => {
   write(other.file + '.new', lines([asked('x'.repeat(4000))]))
   fs.renameSync(other.file + '.new', other.file)
   assert.equal(other.read().people[0].now, null)
+})
+
+test('a log that grew by megabytes reads the same as one followed line by line', async () => {
+  const { Transcript } = await load('transcript.ts'), piece = 1024 * 1024
+  const step = i => lines([called('cu' + i, 'Read', { file_path: '/tmp/demo/a' }), result('cu' + i, 'x'.repeat(20_000))])
+  const before = lines([asked('Start')]), grown = Array.from({ length: 50 }, (_, i) => step(i))
+  // A character of three bytes lies across the end of the first piece, inside an answer that is kept whole
+  const answered = text => lines([said(text, { id: 'cu' })]), lead = answered('€').indexOf('€'), used = Buffer.byteLength(grown.join(''))
+  const shift = (piece - used - lead) % 3 ? '' : 'a', answer = shift + '€'.repeat(800_000)
+  grown.push(answered(answer), ...Array.from({ length: 350 }, (_, i) => step(50 + i)))
+  const last = step(400), half = last.slice(0, 100)
+  assert.equal(Buffer.from(grown.join(''))[piece] & 0xc0, 0x80)
+  const logs = ['once', 'often'].map(name => path.join(HOME, 'catch-up', name + '.jsonl'))
+  for (const file of logs) write(file, before)
+  const [once, often] = logs.map(file => new Transcript(file).refresh(false))
+  for (const part of [...grown, half]) { fs.appendFileSync(logs[1], part); often.refresh(false) }
+  fs.appendFileSync(logs[0], grown.join('') + half)
+  once.refresh(false)
+  const stateOf = ({ file, mtime, born, ino, ...state }) => state
+  assert.deepEqual(stateOf(once), stateOf(often))
+  assert.deepEqual([once.tools, once.final.text === answer, once.rest.toString()], [400, true, half])
+  for (const file of logs) fs.appendFileSync(file, last.slice(100))
+  assert.deepEqual(stateOf(once.refresh(false)), stateOf(often.refresh(false)))
+  assert.equal(once.tools, 401)
+})
+
+test('catching up on a grown log never asks for more at once, however much it grew', async () => {
+  const { Transcript } = await load('transcript.ts')
+  const findLargestRead = megabytes => {
+    const file = path.join(HOME, 'catch-up', `grown-${megabytes}.jsonl`), row = lines([result('none', 'x'.repeat(64 * 1024))])
+    write(file, lines([asked('Start')]))
+    const t = new Transcript(file).refresh(false), read = fs.readSync
+    fs.appendFileSync(file, row.repeat(megabytes * 16))
+    let largest = 0
+    fs.readSync = (...args) => { largest = Math.max(largest, args[3]); return read(...args) }
+    try { t.refresh(false) } finally { fs.readSync = read }
+    assert.equal(t.offset, fs.statSync(file).size)
+    return largest
+  }
+  const [small, big] = [2, 8].map(findLargestRead)
+  assert.equal(big / small, 1)
+  assert.ok(big <= 1024 * 1024, `${big} bytes in one read`)
+  // A line of many pieces is joined once, not again at every piece
+  const file = path.join(HOME, 'catch-up', 'one-line.jsonl'), line = lines([result('none', 'x'.repeat(16 * 1024 * 1024))])
+  write(file, lines([asked('Start')]))
+  const t = new Transcript(file).refresh(false), join = Buffer.concat
+  fs.appendFileSync(file, line)
+  let joined = 0
+  Buffer.concat = (parts, ...more) => { joined += parts.reduce((sum, p) => sum + p.length, 0); return join(parts, ...more) }
+  try { t.refresh(false) } finally { Buffer.concat = join }
+  assert.equal(t.rest.length, 0)
+  assert.ok(joined < 4 * line.length, `${joined} bytes joined for a line of ${line.length}`)
 })
 
 test('a user prompt sent as blocks ends the pending calls', () => {
@@ -1230,6 +1292,70 @@ test('a total is summed once for each pass over the logs, not at every reading',
   for (let i = 0; i < 5; i++) assert.equal(leadIn(officeState(s.id), s.id).usage, kept)
 })
 
+// Counts put straight into the store under made-up paths, and taken out again
+async function withTallies(work) {
+  const { listMates, newTally, tallies } = await load('scan.ts'), added = []
+  const put = (file, name, isRead = true) => { added.push(file); tallies.set(file, { ...newTally(), name, isRead }) }
+  try { work({ listMates, tallies, put }) } finally { for (const file of added) tallies.delete(file) }
+}
+const inTeam = (...parts) => path.join(HOME, 'made-up-team', ...parts)
+
+test('the mates of a chat are the same, in the same order, as a look through every counted log gives', () => withTallies(({ listMates, tallies, put }) => {
+  const chat = inTeam('chat.jsonl'), inner = inTeam('chat', 'subagents', 'one.jsonl'), far = inTeam('elsewhere', 'far.jsonl'), near = inTeam('elsewhere', 'near.jsonl')
+  const scanAll = (file, crew) => {
+    const dir = path.join(file.slice(0, -6), 'subagents') + path.sep, others = new Set(crew)
+    return [...tallies].filter(([f, t]) => t.isRead && (f.startsWith(dir) || others.has(f))).map(([, t]) => t)
+  }
+  const assertSame = (...expected) => {
+    const crew = [far, near, far, inner, inTeam('never', 'counted.jsonl')], names = list => list.map(t => t.name)
+    assert.deepEqual(names(listMates(chat, crew)), names(scanAll(chat, crew)))
+    assert.deepEqual(names(listMates(chat, crew)), expected)
+    for (const file of [chat, inner]) assert.deepEqual(names(listMates(file, [])), names(scanAll(file, [])))
+  }
+  put(far, 'far')
+  put(inner, 'one')
+  put(inTeam('chat', 'subagents', 'workflows', 'w', 'deep.jsonl'), 'deep')
+  put(inTeam('chat', 'subagents', 'unread.jsonl'), 'unread', false)
+  put(near, 'near')
+  put(inTeam('chat', 'subagents', 'one', 'subagents', 'two.jsonl'), 'two')
+  put(inTeam('chat', 'subagents-old', 'a.jsonl'), 'same start')
+  put(inTeam('chat-2', 'subagents', 'b.jsonl'), 'another chat')
+  put(inTeam('chat', 'subagents.jsonl'), 'beside the folder')
+  assertSame('far', 'one', 'deep', 'near', 'two')
+  // A rewritten file is counted anew and keeps its place
+  put(inner, 'one again')
+  assertSame('far', 'one again', 'deep', 'near', 'two')
+  tallies.delete(inner)
+  assertSame('far', 'deep', 'near', 'two')
+  put(inner, 'one back')
+  assertSame('far', 'deep', 'near', 'two', 'one back')
+}))
+
+test('the mates of a chat are right after the store was emptied', () => withTallies(({ listMates, tallies, put }) => {
+  const kept = [...tallies], chat = inTeam('emptied.jsonl'), mate = inTeam('emptied', 'subagents', 'a.jsonl')
+  try {
+    put(mate, 'a')
+    tallies.clear()
+    assert.deepEqual(listMates(chat, [mate]), [])
+    put(inTeam('emptied', 'subagents', 'b.jsonl'), 'b'); put(mate, 'a anew')
+    assert.deepEqual(listMates(chat, []).map(t => t.name), ['b', 'a anew'])
+  } finally { for (const [file, tally] of kept) tallies.set(file, tally) }
+}))
+
+test('listing the mates of a small team takes no longer however many other logs were counted', () => withTallies(({ listMates, put }) => {
+  const chat = inTeam('small.jsonl')
+  for (let i = 0; i < 5; i++) put(inTeam('small', 'subagents', `agent-${i}.jsonl`), 'mate')
+  let others = 0
+  const findQuickest = count => {
+    for (; others < count; others++) put(inTeam(`closed-${others % 500}`, 'subagents', `agent-${others}.jsonl`), 'other')
+    return Math.min(...[1, 2, 3, 4, 5].map(() => { const from = performance.now(); for (let i = 0; i < 500; i++) listMates(chat, []); return performance.now() - from }))
+  }
+  const few = findQuickest(1000), many = findQuickest(16_000)
+  assert.equal(listMates(chat, []).length, 5)
+  // A walk through every log takes 16 times as long
+  assert.ok(many < 4 * Math.max(few, 5), `${few.toFixed(1)} ms among 1,000 other logs, ${many.toFixed(1)} ms among 16,000`)
+}))
+
 test('a Claude chat at rest past its own cache time says what the next message reads again', async () => {
   const made = (kept, read = 200_000) => ({ ...tokensOf(10, read, 1000, 50), cache_creation: { ephemeral_1h_input_tokens: 0, ephemeral_5m_input_tokens: 0, ...kept } })
   const hour = { ephemeral_1h_input_tokens: 1000 }, five = { ephemeral_5m_input_tokens: 1000 }
@@ -1840,6 +1966,47 @@ test('a later stuck step or failed check is news again, and one failed send hold
   configure(BASE)
 })
 
+test('a tap on an alert opens the chat in Paseo, and the office when there is none', async () => {
+  configure({ ...BASE, notify: true })
+  stopNotify()
+  const sent = [], notifications = { send: async input => (sent.push(input), { status: 'sent' }) }
+  await notifyPass(notifications)
+  await sleep(100)
+  await notifyPass(notifications)
+  const stuck = () => makeSession([asked('Start'), called('s' + Math.random(), 'Bash', { command: 'sleep 1' }, 20)], { status: 'busy' })
+  const asking = questioning([QUESTION], { isOutside: true }), inside = stuck(), outside = stuck()
+  inPaseo(inside)
+  for (const s of [inside, outside]) await until(s, r => r.warnings.some(w => w.id === 'stuck:' + s.id))
+  await notifyPass(notifications)
+  const alertOf = s => sent.find(n => n.key.includes(s.id))
+  const office = { type: 'screen', screenId: 'office' }
+  assert.deepEqual([asking, inside, outside].map(s => alertOf(s)?.open), [office, { type: 'agent', agentId: 'agent-' + inside.id }, office])
+  for (const n of sent) assert.deepEqual(Object.keys(n).sort(), ['body', 'key', 'open', 'title'])
+  stopNotify()
+  configure(BASE)
+})
+
+test('an alert Paseo was too busy to send is tried again until it goes out, and then no more', async () => {
+  configure({ ...BASE, notify: true })
+  stopNotify()
+  let id = '', status = ''
+  const tried = [], notifications = { send: async n => {
+    if (!id || !n.key.includes(id)) return { status: 'sent' }
+    tried.push(n.key)
+    return { status: tried.length === 1 ? status : 'sent' }
+  } }
+  const passes = async () => { for (let i = 0; i < 3; i++) { await sleep(150); await notifyPass(notifications) } }
+  await passes()
+  for (status of ['rate_limited']) {
+    id = questioning([QUESTION], { isOutside: true }).id
+    tried.length = 0
+    await passes()
+    assert.deepEqual([tried.length, new Set(tried).size], [2, 1], status)
+  }
+  stopNotify()
+  configure(BASE)
+})
+
 test('secrets in quotes, in URLs and in Go database names stay hidden', async () => {
   const { checkOf } = await import('../server/describe.ts')
   for (const command of ['go test --password "open sesame"', 'go test --token "open sesame"', 'go test postgres://u:open@sesame@db/x', 'go test -dsn "root:open@sesame@tcp(db:3306)/x"', 'go test ./... -args "u:sesame@unix(/s)/x"']) {
@@ -1991,6 +2158,14 @@ test('a question, a plan or a permission cannot be dismissed', () => {
   assert.equal(need.canDismiss, false)
   assert.equal(dismiss({ needId: need.id }).status, 'refused')
   assert.ok(s.need())
+})
+
+test('a question, a plan or a permission left for over a day is not old', () => {
+  const ask = makeSession([asked('Start', { ago: 26 * HOURS }), called('q', 'AskUserQuestion', { questions: [{ question: 'Which?' }] }, 25 * HOURS)], { status: 'busy' })
+  const hold = makeSession([asked('Start', { ago: 26 * HOURS }), called('b', 'Bash', { command: 'rm -r build' }, 25 * HOURS)], { status: 'waiting' })
+  const plan = makeSession([asked('Start', { ago: 26 * HOURS }), called('p', 'ExitPlanMode', { plan: 'Step one' }, 25 * HOURS)])
+  const needs = [ask, plan, hold].flatMap(s => s.read().needs)
+  for (const kind of ['question', 'plan', 'permission']) assert.equal(needs.find(n => n.kind === kind)?.isOld, false, kind)
 })
 
 test('a dismissal is forgotten after a year', async () => {
@@ -2494,6 +2669,8 @@ test('an approval a Codex chat waits on in Paseo comes from the daemon, not from
     const patch = { pending: [{ id: 'permission-patch', kind: 'tool', title: 'Apply a change' }], asked: 0 }
     const v = await open(patch, [codexRow('response_item', { type: 'custom_tool_call', name: 'exec', call_id: 'p1', input: 'tools.apply_patch("x")' })])
     assert.equal(needsFor(await untilCodex(r => needsFor(r, v).length), v)[0]?.text, 'Apply a change')
+    const keyed = await open({ pending: [{ ...approval, input: { command: 'demo --token SECRETVALUE' } }], asked: 0 })
+    assert.equal(needsFor(await untilCodex(r => needsFor(r, keyed).length), keyed)[0]?.context, 'demo --token •••')
   } finally { watchPaseo(null) }
 }))
 
@@ -2794,6 +2971,34 @@ test('a background command shows as running in a chat that only says idle, for a
   assert.equal((await lead(quiet)).isShellRunning, false)
 })
 
+const shellOf = s => officeRpc.output.parse(s.read()).people[0].shell
+const isAbout = (at, minutes) => Math.abs(Date.now() - minutes * MINUTE - at) < MINUTE
+
+test('a background command is sent with its words and its start', async () => {
+  configure(BASE)
+  const running = makeSession([asked('Start'), ...inBackground('bg-words'), said('Started.')])
+  await until(running, r => r.people[0]?.tokens)
+  const { text, at } = shellOf(running)
+  assert.equal(text, 'Running npm run')
+  assert.ok(isAbout(at, 10), 'it started ten minutes ago')
+  running.add(notified('bg-words', 'completed', 0, 0))
+  await until(running, r => !r.people[0].isShellRunning)
+  assert.equal(shellOf(running), null)
+})
+
+test('the newest of two background commands is the one sent, and a monitor has no words', async () => {
+  configure(BASE)
+  const watch = [called('bg-watch', 'Monitor', { command: 'tail -f x', description: 'Watch the log' }, 5), { ...result('bg-watch', 'watching', false, 5), toolUseResult: { taskId: 'm1' } }]
+  const s = makeSession([asked('Start'), ...inBackground('bg-older'), ...watch, said('Both run.')])
+  await until(s, r => r.people[0]?.tokens)
+  const newest = shellOf(s)
+  assert.equal(newest.text, '')
+  assert.ok(isAbout(newest.at, 5), 'the later one')
+  s.add(notified('bg-watch', 'completed', 0, 0))
+  await until(s, r => r.people[0].shell?.text)
+  assert.equal(shellOf(s).text, 'Running npm run')
+})
+
 test('a live chat the show setting leaves out is called hidden, not ended', () => {
   const out = makeSession([asked('Start')], { name: 'left out' })
   configure({ ...BASE, show: ['nothing matches this'] })
@@ -2836,6 +3041,13 @@ test('a lead who went home gets the same room back, whoever arrived meanwhile', 
   const back = seat([...teamOf('a', 'a1'), ...teamOf('b', 'b1'), ...teamOf('c', 'c1')])
   assert.equal(back.a, first.a)
   assert.notEqual(back.c, first.a)
+})
+
+test('with the lead away, a new teammate does not take the lead\'s chair in the glass room', async () => {
+  const seat = await seating(), first = seat(teamOf('a', 'a1'))
+  const without = seat(teamOf('a', 'a1', 'a2').slice(1))
+  assert.ok(without.a2)
+  assert.notEqual(without.a2, first.a)
 })
 
 test('the count is the badge of the panel, and asks neither GitHub nor the update address', needsShell, async t => {
@@ -3617,6 +3829,23 @@ test('a finished answer is ready to look at until you write again, and never cou
   assert.equal((await untilReady(s))[0]?.text, 'Took the second.')
 })
 
+test('a question in a chat the "show" setting leaves out is counted apart, an old one not at all', async () => {
+  configure({ ...BASE, show: ['demo'] })
+  const { countRpc } = await import(new URL('../shared/office.ts', import.meta.url).href)
+  const count = () => countRpc.output.parse(countNeeds()), before = count()
+  const hidden = questioning([QUESTION], { isHidden: true }), now = count()
+  const old = makeSession([asked('Start', { ago: 26 * 60 }), said('Shall I send it?', { ago: 25 * 60 })], { name: 'private chat' })
+  startedAt(old, 30 * 24 * 60)
+  try {
+    assert.deepEqual([now.needs, now.others], [before.needs, before.others + 1])
+    const listed = old.read().needs
+    assert.deepEqual([listed.length, listed[0]?.isOther, listed[0]?.isOld], [1, true, true], 'the old one is there to be counted')
+    assert.equal(count().others, now.others)
+  } finally {
+    for (const x of [hidden, old]) fs.rmSync(path.join(process.env.CLAUDE_CONFIG_DIR, 'sessions', x.id + '.json'))
+  }
+})
+
 test('an answer marked as looked at stays away after a reload', async () => {
   configure(BASE)
   const s = makeSession([asked('Start'), said(QUESTIONLESS)])
@@ -3772,6 +4001,66 @@ test('check setup never repeats what gh says about the account', needsShell, asy
   })
 })
 
+// A Codex folder and a stand-in codex, whose login status prints a made-up account and ends as told
+const SIGNED_OUT = /codex 9\.8\.7 is installed, but says it is not signed in\. If Codex chats fail, run codex login in a terminal\./
+async function withSignIn(end, run, { version = 'echo codex-cli 9.8.7', tools = { lsof: 'exit 0' } } = {}) {
+  const log = path.join(HOME, 'sign-in-asked-' + ++made)
+  const codex = `echo "$*" >> '${log}'\nif [ "$*" = --version ]; then ${version}; exit; fi\necho "Logged in to account SECRETACCOUNT"\necho "key sk-SECRET***KEY" >&2\n${end}`
+  fs.mkdirSync(process.env.CODEX_HOME, { recursive: true })
+  try { await withPrograms({ ...tools, codex }, () => run(() => fs.readFileSync(log, 'utf8').trim().split('\n'))) } finally {
+    fs.rmSync(process.env.CODEX_HOME, { recursive: true, force: true })
+    configure(BASE)
+  }
+}
+
+test('check setup says when Codex is signed out, and nothing that codex printed', needsCodex, () => withSignIn('exit 1', async () => {
+  configure(BASE)
+  const rows = await setupRows()
+  assert.deepEqual([rows.codex.state, rows.codex.fix], ['ok', ''], rows.codex.found)
+  assert.match(rows.codex.found, SIGNED_OUT)
+  assert.doesNotMatch(JSON.stringify(rows), /SECRET/)
+}))
+
+test('a signed-out Codex keeps the fix for a missing lsof', needsCodex, () => withSignIn('exit 1', async () => {
+  configure(BASE)
+  const { codex } = await setupRows()
+  assert.deepEqual([codex.state, codex.fix], ['problem', 'Install lsof.'])
+  assert.match(codex.found, SIGNED_OUT)
+}, { tools: {} }))
+
+test('check setup asks a signed-in Codex once more and says it is fine', needsCodex, () => withSignIn('exit 0', async listAsked => {
+  configure(BASE)
+  const { codex } = await setupRows()
+  assert.deepEqual([codex.state, codex.fix], ['ok', ''], codex.found)
+  assert.match(codex.found, /codex 9\.8\.7 is installed\./)
+  assert.deepEqual(listAsked(), ['--version', 'login status'])
+}))
+
+test('a Codex sign-in question with no clear answer is not read as signed out', needsCodex, async () => {
+  // An old codex without the question, and one that never answers it
+  for (const [end, limit] of [['exit 2'], ['exec /bin/sleep 30', 3000]]) await withSignIn(end, async listAsked => {
+    configure(BASE)
+    const { codex } = await setupRows(answering, limit)
+    assert.deepEqual([codex.state, codex.fix], ['ok', ''], codex.found)
+    assert.match(codex.found, /codex 9\.8\.7 is installed\./)
+    assert.deepEqual(listAsked(), ['--version', 'login status'])
+  })
+  // A codex that did not say its version is not asked at all
+  await withSignIn('exit 1', async listAsked => {
+    configure(BASE)
+    const { codex } = await setupRows()
+    assert.deepEqual([codex.state, listAsked()], ['ok', ['--version']])
+  }, { version: 'exit 2' })
+})
+
+test('the Codex review row says when Codex is signed out, asked once for both rows', needsCodex, () => withSignIn('exit 1', async listAsked => {
+  configure({ ...BASE, workflow: true, codexReview: true })
+  const { review, codex } = await setupRows()
+  assert.deepEqual([review.state, review.found, review.fix], ['problem', "Codex is not signed in, so it can't review.", 'Run codex login in a terminal.'])
+  assert.equal(codex.state, 'ok', codex.found)
+  assert.deepEqual(listAsked(), ['--version', 'login status'])
+}))
+
 test('a program or a Paseo that never answers reads as unknown within the limit', needsShell, () => withPrograms({ ...OTHER_TOOLS, gh: 'exec /bin/sleep 30' }, async () => {
   configure(BASE)
   const from = performance.now()
@@ -3819,7 +4108,7 @@ test('check setup names a broken settings file, counts the chats and hides the h
   }
 }))
 
-test('the Codex review row shows only when turned on, and only asks codex for its version', needsShell, async () => {
+test('the Codex review row shows only when turned on, and only asks codex for its version and sign-in', needsShell, async () => {
   const log = path.join(HOME, 'review-row-asked'), codex = `echo "$*" >> '${log}'\necho codex-cli 9.8.7`
   const listAsked = () => fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n') : []
   try {
@@ -3828,14 +4117,14 @@ test('the Codex review row shows only when turned on, and only asks codex for it
       fs.rmSync(log, { force: true })
       configure({ ...BASE, codexReview: true })
       const { review } = await setupRows()
-      assert.deepEqual([review.title, review.state, review.fix], ['Codex review', 'problem', 'Set workflow to true.'])
+      assert.deepEqual([review.title, review.state, review.fix], ['Codex review', 'problem', 'Turn on Team workflow above.'])
       configure({ ...BASE, workflow: true, codexReview: true })
       const on = (await setupRows()).review
       assert.deepEqual([on.state, on.found, on.fix], ['ok', "On for new Claude chats in Paseo. Model: Codex's own default.", ''])
       configure({ ...BASE, workflow: true, codexReview: true, codexModel: 'gpt-6-mini' })
       assert.match((await setupRows()).review.found, /Model: gpt-6-mini\.$/)
       assert.ok(listAsked().length)
-      assert.deepEqual([...new Set(listAsked())], ['--version'])
+      assert.deepEqual([...new Set(listAsked())], ['--version', 'login status'])
     })
     await withPrograms({ lsof: 'exit 0' }, async () => {
       const { review } = await setupRows()
@@ -4002,6 +4291,8 @@ test('Codex chats are unknown, not none, while lsof has not answered', needsCode
   unasked.liveSessions()
   assert.equal(unasked.areHoldersUnknown(), true, 'not answered yet')
   write(path.join(HOME, 'codex-bin', 'lsof'), '#!/bin/sh\n[ "$1" = -v ] && exit 0\nkill -9 $$\n')
+  // Only the stand-ins are left, so the installed codex is never started
+  process.env.PATH = path.join(HOME, 'codex-bin')
   for (let i = 0; i < 100 && (await setupRows()).codex.state !== 'unknown'; i++) await sleep(20)
   const { codex } = await setupRows()
   assert.equal(codex.state, 'unknown', codex.found)
@@ -4013,6 +4304,8 @@ test('Codex chats are unknown when lsof itself fails', needsCodex, () => withCod
   const s = makeThread(prompted('Start demo'))
   await untilCodex(r => r.people.some(p => p.id === s.id))
   write(path.join(HOME, 'codex-bin', 'lsof'), '#!/bin/sh\nexit 2\n')
+  // Only the stand-ins are left, so the installed codex is never started
+  process.env.PATH = path.join(HOME, 'codex-bin')
   const { codex } = await setupRows()
   assert.equal(codex.state, 'unknown', codex.found)
   assert.doesNotMatch(codex.found, /chats? open:/)
@@ -4436,6 +4729,15 @@ test('the remove command is given only while there is still nothing to lose', as
     const made = spawnSync('/bin/sh', ['-c', command], { cwd: HOME, env: { ...process.env, PATH: REAL_PATH }, encoding: 'utf8' })
     assert.deepEqual([made.status, made.stderr, fs.existsSync(one), fs.existsSync(path.join(HOME, 'ran'))], [0, '', false, false])
     assert.match(git(repo.main, 'branch', '--list', 'feat/t0'), /feat\/t0/, 'the branch stays')
+  })
+})
+
+test('no remove command is offered for a folder whose path reads like a secret', async () => {
+  const repo = makeRepo()
+  repo.add('plain'); repo.add('keyed', path.join(repo.root, 'sk-' + 'a1'.repeat(10)))
+  await withChats([repo.main], async () => {
+    const { rows } = await readTrees()
+    assert.deepEqual(['plain', 'keyed'].map(name => rows.find(r => r.branch === 'feat/' + name)).map(r => [r.verdict, r.remove]), [['nothing', 'copy'], ['nothing', 'none']])
   })
 })
 
@@ -5241,6 +5543,24 @@ test('a pull request of a closed chat that GitHub does not answer about is no fa
   opened.delete(s.id); views.delete(url); configure(BASE)
 })
 
+test('a pull request of an open chat that cannot be read is counted for the list', async () => {
+  const { opened, views } = await load('scan.ts'), { fingerprintShow } = await load('settings.ts'), url = 'https://github.com/octo/counted/pull/1'
+  configure({ ...BASE, show: ['only this counted one'] })
+  const s = makeSession([asked('Start')], { name: 'Only this counted one' }), pr = { url, number: 1, title: 'Counted', state: 'open', checks: 'none', review: 'waiting', paths: [] }
+  const entry = { urls: new Map([[url, 1]]), isBusy: true, isRead: true, at: Date.now() }, view = { askedAt: Date.now(), readAt: Date.now(), isBusy: false }
+  const count = () => { const state = officeState('all'); return [state.prsUnread, state.prs.length] }
+  opened.set(s.id, entry)
+  views.set(url, { ...view, pr: null, isFailed: true })
+  assert.deepEqual(count(), [1, 0])
+  views.set(url, { ...view, pr })
+  assert.deepEqual(count(), [0, 1], 'a readable one is not')
+  opened.delete(s.id)
+  opened.set('counted', { ...entry, chat: { seenAt: Date.now(), isShown: true, show: fingerprintShow() } })
+  views.set(url, { ...view, pr: null, isFailed: true })
+  assert.deepEqual(count(), [0, 0], 'nor one of a closed chat')
+  opened.delete('counted'); views.delete(url); configure(BASE)
+})
+
 test('at most thirty pull requests of closed chats are listed, the newest ones', needsShell, async () => {
   configure(BASE)
   const { opened } = await load('scan.ts')
@@ -5265,10 +5585,13 @@ test('a Codex turn that ended on an error or a limit says so, and a stopped or f
     [{ type: 'task_complete', last_agent_message: null, error: { message: 'x', codex_error_info: 'organization_spend_limit_exceeded' } }, 'limit'],
     [{ type: 'task_complete', last_agent_message: null, error: { message: 'usage_limit', codex_error_info: { response_too_many_failed_attempts: { http_status_code: 503 } } } }, 'error'],
     [{ type: 'task_complete', last_agent_message: null, error: { message: 'x' } }, 'error'],
+    [{ type: 'task_complete', last_agent_message: null, error: { message: 'x', codex_error_info: 'model_not_found' } }, 'model'],
+    [{ type: 'task_complete', last_agent_message: null, error: { message: JSON.stringify({ error: { code: 'model_not_found' } }), codex_error_info: 'other' } }, 'model'],
     [{ type: 'turn_aborted', reason: 'budget_limited' }, 'limit'], [{ type: 'turn_aborted', reason: 'interrupted' }, ''], [{ type: 'task_complete', last_agent_message: 'Took it.' }, ''],
   ].map(([last, stopped]) => [open(last), stopped])
   const stoppedOf = (r, s) => r.people.find(p => p.id === s.id)?.stopped
   const r = await untilCodex(r => ends.every(([s]) => r.people.some(p => p.id === s.id && p.tokens)))
+  assert.deepEqual(ends.filter(([, why]) => why === 'model').map(([s]) => r.needs.find(n => n.person === s.id)).map(n => [n?.text, n?.resume]), Array(2).fill(['That model is not available. Pick another in the chat, then send your request again.', null]))
   for (const [s, stopped] of ends) assert.equal(stoppedOf(r, s), stopped)
   for (const [s, stopped] of ends) if (stopped) assert.ok(!r.ready.some(x => x.person === s.id))
   const [first] = ends[0]
@@ -5575,6 +5898,18 @@ test('a chat outside Paseo offers no Continue', async () => {
   const s = makeSession([asked('Start'), failed('server_error')]), { paseo, sent } = fakePaseo()
   assert.deepEqual(stopOf(s.id).resume, { state: 'terminal', at: 0 })
   assert.deepEqual([(await resume({ needId: stopOf(s.id).id }, paseo)).status, sent.length], ['refused', 0])
+})
+test('a Claude chat whose model is not available says so, and is not told to go on', async () => {
+  configure(BASE)
+  const gone = { ...failed('model_not_found', 'API Error: 404 invented', 3), apiErrorStatus: 404 }
+  const s = makeSession([asked('Start'), gone]), other = makeSession([asked('Start'), { ...failed('unknown', 'API Error: 404 invented', 3), apiErrorStatus: 404 }])
+  for (const x of [s, other]) inPaseo(x)
+  const [need] = s.read().needs, { paseo, sent } = fakePaseo({ status: 'error' })
+  assert.deepEqual([s.read().people[0].stopped, need.text, need.resume], ['model', 'That model is not available. Pick another in the chat, then send your request again.', null])
+  assert.deepEqual([(await resume({ needId: need.id }, paseo)).status, sent.length], ['gone', 0])
+  assert.deepEqual([other.read().people[0].stopped, other.read().needs[0].resume], ['error', { state: 'ready', at: 0 }])
+  s.add(asked('Again', { ago: 1 }))
+  assert.deepEqual([s.read().people[0].stopped, s.read().needs], ['', []])
 })
 test('before a usage limit resets the row says when, and nothing is sent', async () => {
   configure(BASE)
