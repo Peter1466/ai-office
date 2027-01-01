@@ -91,7 +91,7 @@ jobs:
         env:
           TEST_SHARD: ${{ matrix.part }}
       # What is not split runs once on each system, beside the first part
-      - run: node --test scripts/loop.test.mjs scripts/logs.test.mjs
+      - run: node --test scripts/loop.test.mjs scripts/logs.test.mjs scripts/mac-missed.test.mjs
         if: startsWith(matrix.part, '1/')
       - name: It runs and contacts only what the README lists
         if: startsWith(matrix.part, '1/')
@@ -108,6 +108,8 @@ jobs:
   # Five parts, as only five macOS jobs run at once
   macs:
     if: ${{ github.event_name == 'push' }}
+    # A part without a machine must not turn the run red by itself; mac-missed reads every part
+    continue-on-error: true
     strategy:
       fail-fast: false
       matrix:
@@ -119,7 +121,7 @@ jobs:
           - { os: macos-15-intel, part: 3/3 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
-    steps:
+    steps: &mac-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -132,12 +134,56 @@ jobs:
         env:
           TEST_SHARD: ${{ matrix.part }}
       - if: startsWith(matrix.part, '1/')
-        run: node --test scripts/loop.test.mjs scripts/logs.test.mjs
+        run: node --test scripts/loop.test.mjs scripts/logs.test.mjs scripts/mac-missed.test.mjs
       - if: startsWith(matrix.part, '2/')
         run: |
           node --test scripts/reach.test.mjs
           node scripts/check.mjs
           node scripts/page.mjs
+
+  # Turns red for a failed Mac job, and lists the parts that GitHub had no machine for
+  mac-missed:
+    needs: macs
+    # Not always(): a cancelled run would read its waiting Mac jobs as "no machine" and try them again
+    if: ${{ !cancelled() && github.event_name == 'push' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      parts: ${{ steps.sort.outputs.parts }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # No npm install in this job: nothing from the registry runs next to the token
+      - name: Find Mac parts that got no machine
+        id: sort
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        # The pipe's exit code is the script's: 2 means read again
+        run: |
+          for try in 1 2 3; do
+            status=0; gh api "repos/$GH_REPO/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" | node scripts/mac-missed.mjs || status=$?
+            [ "$status" = 2 ] || exit "$status"
+            sleep 5
+          done
+          echo "::error::GitHub did not say how the Macs went"; exit 1
+
+  # Not named "macs...", so wait-macs.sh does not read it
+  mac-again:
+    needs: mac-missed
+    # !cancelled() still starts it after a Mac job without a machine, and a cancel stops it
+    if: ${{ !cancelled() && needs.mac-missed.outputs.parts != '' && needs.mac-missed.outputs.parts != '[]' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.mac-missed.outputs.parts) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps: *mac-steps
 
   load:
     runs-on: ubuntu-24.04

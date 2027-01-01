@@ -8,6 +8,8 @@ const SELF = 'scripts/ci.test.mjs'
 // Jobs that report without blocking a pull request
 const REPORTS = [
   'macs', // main only; a failed Mac test stops a release
+  'mac-missed', // main only: reads how macs went
+  'mac-again', // main only: tries again what got no machine
   'load-newest', // a new Paseo must not block
   'release', // runs after ok
   'ok', // is the check itself
