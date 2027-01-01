@@ -191,6 +191,8 @@ function teamOf(s, file, isWaiting) {
   // Asked once for the team: each asking looks at the settings file
   const isStanding = isStandingTeam(s.sessionId), isStandingMember = c => isStanding && hasStandingRole(c.meta)
   const now = Date.now(), typeOf = meta => (meta.agentType || 'agent').split(':').at(-1), hired = new Map(), desks = new Map()
+  // What those who left were called, for a recap
+  const left = new Map()
   // A call still pending means the step is running or held, so it outlasts a quiet log
   const isQuietTooLong = (quiet, isPending) => quiet > (!isPending ? QUIET_MEANS_GONE : isWaiting ? Infinity : CALL_IS_LOST)
   // No file says that a teammate was stopped, only the end of its log
@@ -201,6 +203,7 @@ function teamOf(s, file, isWaiting) {
   for (const c of crew) if (isStandingMember(c)) { const job = jobOf(typeOf(c.meta)); desks.set(job, [...(desks.get(job) || []), c]) }
   for (const [job, all] of desks) {
     const busy = all.filter(c => !isOver(c)), holders = busy.length ? busy : all.slice(-1); hired.set(job, holders.length)
+    for (const c of all) left.set(c.jsonl, model => [modelName(model || c.meta.model, true), job].filter(Boolean).join(' '))
     holders.forEach(({ jsonl, meta, stat }, i) => {
       const t = readMate(jsonl), doing = t.current(), isResting = isOver({ meta, stat, jsonl })
       // A teammate left idle goes home, and walks back in under the same id when the job has work
@@ -220,6 +223,8 @@ function teamOf(s, file, isWaiting) {
     const said = job === 'Helper' ? clip(mask(meta.description || ''), Infinity) : '', label = isTelling(said) ? cutLabel(said) : ''
     const count = label ? (hired.get(`· ${label}`) || 0) + 1 : nth
     if (label) hired.set(`· ${label}`, count)
+    const nameWith = model => [model, label && model && '·', label || job, count > 1 && count].filter(Boolean).join(' ')
+    left.set(jsonl, model => nameWith(modelName(model || meta.model, true)))
     const quiet = Date.now() - stat.mtimeMs
     const isFromEarlierRun = stat.mtimeMs < s.startedAt
     if (isFromEarlierRun || (meta.finished && quiet > STAYS_AFTER_DONE) || isStopped({ meta, stat, jsonl })) return
@@ -227,13 +232,13 @@ function teamOf(s, file, isWaiting) {
     if (!meta.finished && isQuietTooLong(quiet, !!now)) return
     here.push(person(t, {
       id: base(jsonl).slice(0, -6), session: s.sessionId, lead: false,
-      name: [modelName(t.model || meta.model, true), label && modelName(t.model || meta.model) && '·', label || job, count > 1 && count].filter(Boolean).join(' '),
+      name: nameWith(modelName(t.model || meta.model, true)),
       role: mask(meta.name && meta.name !== type ? `${type} · ${meta.name}` : type), task: mask(meta.description || 'No task description'),
       status: meta.finished ? 'done' : now?.asks ? 'waiting' : now ? 'working' : 'thinking', ...markFailed(t, stat),
       hire: describeHelper(meta, s.tool, modelName(t.model || meta.model)),
     }))
   })
-  return { here, logs: crew.map(c => c.jsonl) }
+  return { here, logs: crew.map(c => c.jsonl), crew, left }
 }
 
 // The last long answer; writing in the chat, a shorter one or dismissing its row changes nothing
@@ -366,7 +371,7 @@ const isEscalated = p => [...p.t.pending.values()].some(d => d.isEscalated)
 
 const fileOf = p => tallies.get(p.t.file)
 // Every teammate the session has had, at a desk or not
-const teamTallies = (s, file) => listMates(file, crewFiles(s))
+export const teamTallies = (s, file) => listMates(file, crewFiles(s))
 
 // The last review. Until every teammate's log was read once, nothing says it holds for their changes too
 function readTeamReview(s, read, people, logs) {
@@ -501,7 +506,7 @@ function readOffice(asked, isCounting = false, agentId = '') {
       isScanning ||= isInView && !isRead
       everyone.push(...mine); if (isInView) people.push(...mine)
       needs.push(...asked.map(n => ({ ...n, isOther: false })))
-      rooms.push({ lead: mine[0], record, name: room.name, people: mine, startedAt: s.startedAt })
+      rooms.push({ lead: mine[0], record, name: room.name, people: mine, startedAt: s.startedAt, s, file, crew: team.crew, left: team.left })
       if (asked.some(n => n.person === s.sessionId)) hideAnswers(s.sessionId, Infinity)
     // One unreadable session must not empty the office
     } catch (error) { warnOnce(s.sessionId, 'a chat could not be read', error); addUnread('failed') }
@@ -570,7 +575,8 @@ function readOffice(asked, isCounting = false, agentId = '') {
       // Until Paseo has answered, the chat asked for must not read as ended
       ...(!roster.listed && want.startsWith(OTHER) ? [{ id: want, name: 'Chat', project: '' }] : [])],
   }
-  return { state, isScanning, isReading: isScanning || isReading, isUnread: unread > 0 }
+  // people and rooms keep their logs, for a recap
+  return { state, isScanning, isReading: isScanning || isReading, isUnread: unread > 0, people: [...people, ...seated, ...wentHome.map(o => o.person)], rooms }
 }
 export const officeReading = readOffice
 

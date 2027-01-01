@@ -4,7 +4,7 @@ Each session is a team lead at a desk, and its subagents are teammates. You see 
 
 ## How it works
 
-Open it with the Office button above the message box, or full screen from the AI Office row in the sidebar; both count what needs you. The panel lists questions, plans, permission requests and replies that are waiting for you, then pull requests, warnings, the day so far and the team. Click a person to see their recent actions and the files they changed. Anyone with nothing to do for 3 minutes goes home until they are needed. Other agents that Paseo runs, such as OpenCode or Copilot, get a desk too. With no sessions yet, See a demo fills the office with made-up people.
+Open it with the Office button above the message box, or full screen from the AI Office row in the sidebar; both count what needs you. The panel lists questions, plans, permission requests and replies that are waiting for you, then pull requests, warnings, the day so far and the team. Recap says on one page what every chat is on and what got done in the last 10 minutes. Click a person to see their recent actions and the files they changed. Anyone with nothing to do for 3 minutes goes home until they are needed. Other agents that Paseo runs, such as OpenCode or Copilot, get a desk too. With no sessions yet, See a demo fills the office with made-up people.
 
 The office reads the Claude Code session files in `~/.claude`, the Codex ones in `~/.codex` and the chat records in `~/.paseo` on the computer that runs Paseo.
 

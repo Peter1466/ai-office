@@ -4,6 +4,7 @@ import { show, closeCard } from './hud.js'
 import { drawDecision, drawUnsure, isOffered, watchDecisions } from './decide.js'
 import { focusOn, reframe } from './view.js'
 import { readButton, closeReader } from './reader.js'
+import { closeRecap, resetRecap } from './recap.js'
 import { drawChoices } from './choices.js'
 import { drawShowRows, offerShow, sayHidden, passFocus } from './shows.js'
 import { drawResume, drawResumeBar, getResumeAsked, resetResume } from './resume.js'
@@ -18,7 +19,7 @@ const LOOKED = { sent: 'Looked at', gone: 'Already gone', refused: 'Open the cha
 export const SETTLE = 500
 let movedAt = -Infinity
 export const isSettling = e => e.detail > 0 && performance.now() - movedAt < SETTLE
-const WARNS = { 'same-file': 'Same file', 'prod-write': 'Prod write', stuck: 'Stuck', failing: 'Failing', 'other-branch': 'Other branch' }
+const WARNS = { 'same-file': 'Same file', 'prod-write': 'Prod write', stuck: 'Stuck', failing: 'Failing', 'other-branch': 'Other branch', tokens: 'Tokens' }
 // Listed for the record: never counted, never red, and after the rest
 const isQuiet = w => w.kind === 'other-branch'
 const EMPTY = { needs: 'Nothing needs you', prs: 'No pull requests yet. Those your agents open show up here, read with the GitHub CLI (gh auth login).', warnings: 'No warnings', today: 'Reading the day…' }
@@ -319,7 +320,7 @@ function draw() {
 }
 export const drawPanel = draw
 export function showTab(name) {
-  closeReader()
+  closeReader(); closeRecap()
   if (name === 'today' && (tab !== 'today' || !report)) ask(); if (name === 'setup') askSetup()
   // Read when the tab comes into view, not when it is already there
   if (name === 'worktrees' && (tab !== name || $('#body').hidden || !hasTrees())) readTrees(false)
@@ -331,7 +332,7 @@ export function startFolded() { isOpen ??= false }
 // Only the button is kept for next time, and a demo keeps nothing
 $('#fold').onclick = () => { const isFolded = !$('#body').hidden; if (isFolded) hidePanel(); else showTab(tab); if (!office.isDemo) send({ remember: { isFolded } }) }
 // Nothing typed, sent or summarized crosses between a demo and the real office
-export function resetPanel() { closeReader(); sent.clear(); drafts.clear(); resetResume(); resetTrees(); report = setup = null; if (tab === 'today') ask(); if (tab === 'setup') askSetup(); if (tab === 'worktrees' && !$('#body').hidden) readTrees(false) }
+export function resetPanel() { closeReader(); resetRecap(); sent.clear(); drafts.clear(); resetResume(); resetTrees(); report = setup = null; if (tab === 'today') ask(); if (tab === 'setup') askSetup(); if (tab === 'worktrees' && !$('#body').hidden) readTrees(false) }
 export function takeReport(r) { report = r; draw() }
 // Said here, not by the line: a redraw would say it again
 export function takeSetup(r) { setup = r; draw(); const line = tab === 'setup' && $('#items .setup-line'); if (line) set($('#told'), line.textContent) }

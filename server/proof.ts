@@ -155,12 +155,12 @@ function showPath(file, folder) {
   if (folder && file.startsWith(folder + '/')) return relative(folder, file)
   return file.startsWith(HOME + '/') ? '~' + file.slice(HOME.length) : file
 }
-export function filesOf(tally, cwd = '') {
+export function filesOf(tally, cwd = '', most = FILES_SHOWN) {
   const folder = tidy(cwd)
   const newest = [...tally.files].reverse().filter(([file]) => !isScratch(file, folder))
   return {
     fileCount: newest.length,
-    files: newest.slice(0, FILES_SHOWN).map(([file, { at, via }]) => ({ path: mask(showPath(file, folder)), at, via })),
+    files: newest.slice(0, most).map(([file, { at, via }]) => ({ path: mask(showPath(file, folder)), at, via })),
   }
 }
 

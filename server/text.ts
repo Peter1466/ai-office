@@ -109,7 +109,7 @@ const spoken = text => String(text ?? '')
 const unquoted = line => line.replace(/`[^`\n]*`|"[^"\n]*"|“[^”\n]*”/g, q => q[0] + 'x'.repeat(q.length - 2) + q.at(-1))
   .replace(/\b(e\.g|i\.e|vs|etc)\./gi, m => m.replaceAll('.', '_'))
 const CLOSERS = /[*_"'”’)\]\s]+$/
-function sentencesOf(paragraph) {
+export function sentencesOf(paragraph) {
   return paragraph.split('\n').flatMap(line => {
     const seen = unquoted(line), out = []
     let from = 0

@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { getWanted, setWanted, watchWanted } from "./reading";
 import { View } from "react-native";
-import { answerRpc, askCheckRpc, askCodexRpc, askFixRpc, chooseRpc, decideRpc, dismissRpc, hireRpc, officeRpc, readAnswerRpc, rememberRpc, removeCommandRpc, resumeRpc, setupRpc, showChatRpc, summaryRpc, worktreesRpc } from "../shared/office";
+import { answerRpc, askCheckRpc, askCodexRpc, askFixRpc, chooseRpc, decideRpc, dismissRpc, hireRpc, officeRpc, readAnswerRpc, recapRpc, rememberRpc, removeCommandRpc, resumeRpc, setupRpc, showChatRpc, summaryRpc, worktreesRpc } from "../shared/office";
 import { Hiring } from "./hiring";
 import { page } from "./page";
 import { Tuner } from "./tuner";
@@ -41,6 +41,7 @@ function OfficeView({ theme, navigation, agentId = "" }: Pick<PluginScreenProps,
   const [isBehind, setIsBehind] = useState(isWindowBehind);
   const readOffice = useRpc(officeRpc);
   const readSummary = useRpc(summaryRpc);
+  const readRecap = useRpc(recapRpc);
   const sendAnswer = useRpc(answerRpc);
   const sendAskCheck = useRpc(askCheckRpc);
   const sendAskCodex = useRpc(askCodexRpc);
@@ -56,6 +57,8 @@ function OfficeView({ theme, navigation, agentId = "" }: Pick<PluginScreenProps,
   const readWorktrees = useRpc(worktreesRpc);
   const readRemoveCommand = useRpc(removeCommandRpc);
   const fetchAnswer = useRpc(readAnswerRpc);
+  // The pull requests the last recap listed, which the page may open too
+  const recapPrs = useRef<{ url: string }[]>([]);
   // The worktrees the page was last given, which is all it may ask about or open from
   const worktrees = useRef<Awaited<ReturnType<typeof readWorktrees>>["rows"]>([]);
   // What is on its way, so one click is never sent twice
@@ -95,13 +98,24 @@ function OfficeView({ theme, navigation, agentId = "" }: Pick<PluginScreenProps,
 
   // The page is sandboxed and only asks; everything it asks for is checked here
   const openPr = (url: string) => {
-    const isListed = !!data && [...data.prs, ...data.warnings, ...worktrees.current.map((row) => row.pr)].some((item) => item?.url === url);
+    const isListed = !!data && [...data.prs, ...data.warnings, ...worktrees.current.map((row) => row.pr), ...recapPrs.current].some((item) => item?.url === url);
     if (isListed && url.startsWith("https://github.com/")) void openExternalUrl(url);
   };
   const sendSummary = () => {
     readSummary({ session: data?.selected ?? session }).then(
       ({ text, spent }) => frame.current?.postMessage({ report: { text, spent } }),
       (failure: Error) => frame.current?.postMessage({ report: { error: failure.message } }),
+    );
+  };
+
+  const sendRecap = () => {
+    const view = data?.selected ?? session;
+    readRecap({ session: view }).then(
+      (recap) => {
+        recapPrs.current = recap.chats.flatMap((chat) => chat.did.flatMap((did) => (did.kind === "pr" ? [did] : [])));
+        frame.current?.postMessage({ recap: { ...recap, session: view } });
+      },
+      (failure: Error) => frame.current?.postMessage({ recap: { session: view, error: failure.message } }),
     );
   };
 
@@ -292,6 +306,7 @@ function OfficeView({ theme, navigation, agentId = "" }: Pick<PluginScreenProps,
           if ("open" in message && typeof message.open === "string") openChat(message.open);
           if ("url" in message && typeof message.url === "string") openPr(message.url);
           if ("summary" in message) sendSummary();
+          if ("recap" in message) sendRecap();
           if ("setup" in message) sendSetup();
           if ("readWorktrees" in message && typeof message.readWorktrees === "boolean") sendWorktrees(message.readWorktrees);
           if ("removeCommand" in message && typeof message.removeCommand === "string") sendRemoveCommand(message.removeCommand);

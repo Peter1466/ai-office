@@ -37,7 +37,7 @@ export function makeOther(agent, { number, task, now }) {
   const person = {
     id, session: id, lead: true, tool: 'other', provider, name, role: 'Team lead', task: isFailed ? `${STOPPED}: ${task}` : task, status,
     now: null, lastAction: isFailed ? { kind: 'error', text: STOPPED, at } : null, log: [], model: mask(agent.model || ''), tools: 0,
-    startedAt: Date.parse(agent.createdAt) || at, agentId: agent.id, place: null,
+    startedAt: Date.parse(agent.createdAt) || at, updatedAt: at, agentId: agent.id, place: null,
     blocker: needs.length ? { kind: 'you', text: 'Needs you', since: needs[0].at } : null,
   }
   return { person, needs, at, isFailed }

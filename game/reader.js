@@ -2,6 +2,7 @@
 import { $, set, office, send, canChat, openChat } from './state.js'
 import { el, press, fillAge } from './inbox.js'
 import { showcaseAnswer } from './demo.mjs'
+import { closeRecap } from './recap.js'
 
 const box = $('#reader'), text = $('#reader .text'), LINE = 48
 // The answer asked for, and what to give the focus back to
@@ -15,7 +16,7 @@ export function readButton({ person, who, agentId, answer }) {
   const b = press('peruse', 'Read', () => openReader({ person, name: who, agentId, answer }, b)); b.disabled = office.isStale; b.dataset.role = 'read'; return b
 }
 export function openReader({ person, name, agentId, answer: { id, at } }, from) {
-  opened.add(id); offerLast(); shown = { person, id, at, agentId }; opener = { button: from, row: from.closest('[data-id]')?.dataset.id }
+  closeRecap(); opened.add(id); offerLast(); shown = { person, id, at, agentId }; opener = { button: from, row: from.closest('[data-id]')?.dataset.id }
   set(box.querySelector('h2'), name); say('Getting the answer…')
   box.hidden = false; document.body.classList.add('reading'); drawReader(); $('#reader .close').focus({ preventScroll: true })
   if (office.isDemo) takeRead({ person, id, status: 'ready', at, ...showcaseAnswer })
@@ -140,15 +141,18 @@ export function drawReader() {
   chat.hidden = !latest || !canChat(shown.agentId)
   const isMoved = !shown.isEmpty && !!latest && latest.answer.id !== shown.id, line = $('#reader .moved'); if (line.hidden === isMoved) line.hidden = !isMoved
 }
-const SCROLL = { arrowdown: () => LINE, arrowup: () => -LINE, pagedown: () => page(), pageup: () => -page(), home: () => -text.scrollHeight, end: () => text.scrollHeight }
-const page = () => text.clientHeight - LINE
+const SCROLL = { arrowdown: () => LINE, arrowup: () => -LINE, pagedown: at => page(at), pageup: at => -page(at), home: at => -at.scrollHeight, end: at => at.scrollHeight }
+const page = at => at.clientHeight - LINE
+export function scrollByKey(e, k, at) {
+  // Space presses a button that has the focus
+  const by = k === ' ' ? e.target.tagName !== 'BUTTON' && (e.shiftKey ? -page(at) : page(at)) : SCROLL[k]?.(at)
+  if (by) { e.preventDefault(); at.scrollBy(0, by) }
+}
 // Says whether the key was the reader's, so nobody walks and no panel opens behind it
 export function takeReaderKey(e, k) {
   if (!shown || e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' && k !== 'escape') return false
   if (k === 'escape') { closeReader(); return true }
-  // Space presses a button that has the focus
-  const by = k === ' ' ? e.target.tagName !== 'BUTTON' && (e.shiftKey ? -page() : page()) : SCROLL[k]?.()
-  if (by) { e.preventDefault(); text.scrollBy(0, by) }
+  scrollByKey(e, k, text)
   return k !== 'v'
 }
 $('#reader .close').onclick = closeReader

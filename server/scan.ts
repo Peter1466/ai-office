@@ -26,9 +26,9 @@ export const newTally = () => ({
   ids: new Map(), tokens: { input: 0, cached: 0, output: 0 }, busy: 0, mark: 0,
   asking: new Set(), writing: new Map(), writes: new Map(), risky: new Map(), prod: [],
   files: new Map(), edit: null, checking: new Map(), checks: new Map(), unsure: new Map(), scripts: new Map(), blind: new Map(), ciAt: 0, monitors: new Map(), background: new Map(), context: { used: 0, compactions: 0 },
-  calls: new Map(), reply: { at: 0, cacheTime: 0 }, lead: '',
+  calls: new Map(), spend: new Map(), calledAt: new Map(), reply: { at: 0, cacheTime: 0 }, lead: '',
 })
-const MAPS = ['asked', 'found', 'ids', 'writing', 'writes', 'risky', 'files', 'checking', 'checks', 'unsure', 'scripts', 'blind', 'monitors', 'background', 'calls']
+const MAPS = ['asked', 'found', 'ids', 'writing', 'writes', 'risky', 'files', 'checking', 'checks', 'unsure', 'scripts', 'blind', 'monitors', 'background', 'calls', 'spend', 'calledAt']
 
 function takeUsage(tally, message, at) {
   const u = message.usage
@@ -39,7 +39,13 @@ function takeUsage(tally, message, at) {
   const is = splitUse(u).map((n, i) => Math.max(n, was[i]))
   tally.tokens.input += is[0] - was[0]; tally.tokens.cached += is[1] - was[1]; tally.tokens.output += is[2] - was[2]
   tally.ids.set(message.id, is)
-  if (tally.calls.has(message.id) || message.content.some(b => b.type === 'tool_use' && isHelperCall(b.name))) tally.calls.set(message.id, is)
+  // By the time the log names, so a log read late never looks like a burst
+  const minute = Math.floor(at / 60_000), isNow = at > Date.now() - RECENT, used = is[0] + is[1] + is[2] - was[0] - was[1] - was[2]
+  if (isNow && used) tally.spend.set(minute, (tally.spend.get(minute) || 0) + used)
+  if (tally.calls.has(message.id) || message.content.some(b => b.type === 'tool_use' && isHelperCall(b.name))) {
+    tally.calls.set(message.id, is)
+    if (isNow) tally.calledAt.set(message.id, minute)
+  }
   if (tally.ids.size > IDS_KEPT) tally.ids.delete(tally.ids.keys().next().value)
 }
 
@@ -126,6 +132,9 @@ function takeLine(tally, line, isSide, translate) {
 function forgetOld(tally, now) {
   for (const [file, at] of tally.writes) if (now - at > RECENT) tally.writes.delete(file)
   tally.prod = tally.prod.filter(p => now - p.at <= RECENT)
+  const oldest = Math.floor((now - RECENT) / 60_000)
+  for (const [minute] of tally.spend) if (minute <= oldest) tally.spend.delete(minute)
+  for (const [id, minute] of tally.calledAt) if (minute <= oldest) tally.calledAt.delete(id)
 }
 
 // Every "subagents" folder a log is under: the teams it counts for
@@ -249,7 +258,8 @@ async function scanSession(state, id, file, crew) {
   }
   // By the name kept with their counts, as Codex moves a log away once its chat is archived
   const lead = tallies.get(file), named = [...tallies].filter(([, t]) => t.lead === id).map(([f]) => f)
-  Object.assign(state, { isUnread, isRead: true, use: lead?.isRead ? sumUse(lead, listMates(file, named), isUnread || team.isUnsure) : null })
+  const all = lead?.isRead ? [lead, ...listMates(file, named)] : []
+  Object.assign(state, { isUnread, isRead: true, team: all, use: all.length ? sumUse(lead, all.slice(1), isUnread || team.isUnsure) : null })
 }
 // Starts the next background reading of a session when the last one is old, and answers from what is known
 export function openedBy(id, file, crew = []) {

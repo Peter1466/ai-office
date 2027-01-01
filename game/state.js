@@ -9,7 +9,7 @@ export const waited = ms => { const m = Math.floor(ms / 60000); return m < 1 ? '
 // Text from the server is drawn without control characters or ones that reorder a line
 export const stripControls = s => String(s ?? '').replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/g, '')
 // 999,600 is a million, not a thousand thousands
-export const count = n => n < 1000 ? String(n) : n < 999500 ? Math.round(n / 1000) + 'k' : n < 999950000 ? (n / 1e6).toFixed(1) + 'M' : (n / 1e9).toFixed(1) + 'B'
+export { count } from '../shared/count.ts'
 export const sayCount = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`
 // The branch, and the folder of a linked worktree unless the place beside it already names it
 const listCheckout = (checkout, place) => [['branch', checkout?.branch], ['worktree', checkout?.isLinked && checkout.folder !== place?.folder && checkout.folder]]

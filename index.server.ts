@@ -4,6 +4,7 @@ import { answer, askCheck, askCodex, askFix, decide, dismiss } from "./server/an
 import { noteWatched } from "./server/github";
 import { choose, stopNotify, syncNotify } from "./server/notify";
 import { countNeeds, officeState, officeSummary, readAnswer } from "./server/office";
+import { readRecap } from "./server/recap";
 import { readSpent } from "./server/spent";
 import { rememberView } from "./server/keep";
 import { resume } from "./server/resume";
@@ -12,7 +13,7 @@ import { readSetup } from "./server/setup";
 import { showChat } from "./server/shows";
 import { addWorkflow } from "./server/workflow";
 import { checkArchive, readRemoveCommand, readWorktrees } from "./server/worktrees";
-import { answerRpc, askCheckRpc, askCodexRpc, askFixRpc, chooseRpc, countRpc, decideRpc, dismissRpc, hireRpc, officeRpc, readAnswerRpc, rememberRpc, removeCommandRpc, resumeRpc, setupRpc, showChatRpc, summaryRpc, worktreesRpc } from "./shared/office";
+import { answerRpc, askCheckRpc, askCodexRpc, askFixRpc, chooseRpc, countRpc, decideRpc, dismissRpc, hireRpc, officeRpc, readAnswerRpc, recapRpc, rememberRpc, removeCommandRpc, resumeRpc, setupRpc, showChatRpc, summaryRpc, worktreesRpc } from "./shared/office";
 
 export default function contribute(server: PluginServerContext) {
   server.handle(officeRpc, async ({ session, isPanel, agentId }, { paseo }) => {
@@ -41,6 +42,10 @@ export default function contribute(server: PluginServerContext) {
   });
   server.handle(dismissRpc, async (input) => dismiss(input));
   server.handle(summaryRpc, async ({ session }) => ({ ...officeSummary(session), spent: await readSpent().catch((error: any) => (console.warn(`AI Office: tokens could not be counted. ${error?.code || error?.name}`), null)) }));
+  server.handle(recapRpc, async ({ session }, { paseo }) => {
+    watchPaseo(paseo);
+    return readRecap(session);
+  });
   server.handle(readAnswerRpc, async (input) => readAnswer(input));
   server.handle(rememberRpc, async (input) => rememberView(input));
   server.handle(setupRpc, async (_, { paseo }) => readSetup(paseo));

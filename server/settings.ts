@@ -11,13 +11,14 @@ const words = z.array(z.string()).default([])
 const schema = z.object({ show: words, nicknames: z.record(z.string(), z.string()).default({}), standingTeams: words, cannotMerge: words, checks: words, workflow: z.boolean().default(false), explain: z.boolean().default(false), progress: z.boolean().default(true),
   codexReview: z.boolean().default(false), codexModel: z.string().max(80).regex(/^$|^\w[\w.:\/-]*$/).default(''),
   replies: z.boolean().default(true), decide: z.boolean().default(false), notify: z.boolean().default(true), checkUpdates: z.boolean().default(true),
+  tokenAlert: z.number().min(0).default(30),
   databases: z.object({ production: words, staging: words }).default({ production: [], staging: [] }),
 })
 const DEFAULTS = schema.parse({})
 // What the office may switch; anything else in the file is the user's to write
 export const CHOICES = ['progress', 'explain', 'replies', 'notify', 'decide', 'workflow', 'codexReview', 'checkUpdates']
 // A file that cannot be understood may have turned any of them off
-const UNREADABLE = { ...DEFAULTS, ...Object.fromEntries(CHOICES.map(name => [name, false])) }
+const UNREADABLE = { ...DEFAULTS, ...Object.fromEntries(CHOICES.map(name => [name, false])), tokenAlert: 0 }
 
 function readRaw() {
   try {

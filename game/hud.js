@@ -36,6 +36,7 @@ import {
 } from './state.js'
 import { camera, renderer, frameAll, focusOn } from './view.js'
 import { openReader, closeReader } from './reader.js'
+import { closeRecap } from './recap.js'
 import { flipChoice, sayChoice } from './choices.js'
 import { drawProgress, drawSteps, shortStep } from './progress.js'
 import { sayHeld, sayCold } from './spend.js'
@@ -345,7 +346,7 @@ export function show(id, isKeepFocus) {
     // They may be in another chat, so everyone is read and the card opens with that reading
     office.wanted = id; return send({ session: 'all' })
   }
-  closeReader()
+  closeReader(); closeRecap()
   if (!office.openId) opener = document.activeElement
   office.openId = id; focusOn(id); $('#card').hidden = false; $('#card').scrollTop = 0; document.body.classList.add('carded'); detail()
   if (!isKeepFocus) $('#card .close').focus({ preventScroll: true })
