@@ -10,6 +10,11 @@ export default async function checkStopped(check) {
   await size(1400, 900); await open('#virtual'); await run('__step(2)'); const data = halted(); await post(data); await run('__step(30)')
   check('the sign says why it stopped', await sign(data.people[6].name) === 'stopped|Stopped: usage limit' && await sign(data.people[10].name) === 'stopped|Stopped: the provider failed')
   const signedOut = halted(); signedOut.people[6].stopped = 'login'; await post(signedOut); await run('__step(10)'); check('a signed-out chat says so', await sign(data.people[6].name) === 'stopped|Stopped: could not sign in'); await post(data); await run('__step(10)')
+  const gone = halted(), who = gone.people[6]; who.stopped = 'model'
+  gone.needs = [{ ...office(12).needs[0], id: 'st-model', person: who.id, isOther: false, isOld: false, kind: 'stopped', text: 'That model is not available.', context: '', options: [], answer: 'none', isOffer: false, canDismiss: true, resume: null }]
+  await post(gone); await run('__step(10)'); const label = await sign(who.name); await click('#tabs [data-tab=needs]')
+  check('a chat without its model says so, and offers no Continue', label === 'stopped|Stopped: model not available' && (await text('#items [data-id=st-model]')).includes('That model is not available.') && await run(`!document.querySelector('#items [data-id=st-model] [data-role=resume]')`))
+  await click('#tabs [data-tab=team]'); await click('#list [data-id=p6]'); check('and its card says the same', await text('#card em') === 'Stopped: model not available'); await click('#card .close'); await post(data); await run('__step(10)')
   check('the header counts them as stopped, not finished', await text('#chips [data-status=stopped]') === '2 stopped' && await run(`document.querySelector('#chips [data-status=done]').hidden`))
   const dot = sel => run(`(() => { const c = getComputedStyle(document.querySelector(${JSON.stringify(sel)}), '::before'); return c.backgroundColor + ' ' + c.borderRadius })()`)
   const stop = await dot('#chips [data-status=stopped]')
