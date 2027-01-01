@@ -55,12 +55,20 @@ export function sharpenCard() {
 
 const isProdWrite = p => p.now?.kind === 'prod' && p.now.isWrite
 const SHELL = 'Background command still running'
+const sayFullAge = ms => { const m = Math.floor(ms / 60000); return m < 1 ? '' : m < 60 ? m + ' min' : Math.floor(m / 60) + ' h' }
+// What waits for you comes first, so it is never hidden behind a retry
+const isRetrying = p => !!p.retry && !p.isUnreadable && !p.stopped && !p.isMaybeWaiting && p.status !== 'waiting' && p.blocker?.kind !== 'you' && !watched(office.data.needs).some(n => n.person === p.id)
+export function sayRetry(p, isShort) {
+  if (!isRetrying(p)) return ''
+  const { at, attempt, max, isOffline } = p.retry, age = sayFullAge(office.data.now - at), text = age ? `Retrying · ${age}` : 'Retrying'
+  return isShort ? text : isOffline ? `No network. ${text}` : `The API request failed. ${text}${attempt && max ? ` (try ${attempt} of ${max})` : ''}`
+}
 // Only from a full minute on, so a short command reads as it always did
 export function findLongRun(p) {
-  if (p.isUnreadable || p.isMaybeWaiting || p.stopped || isProdWrite(p)) return null
+  if (p.isUnreadable || p.isMaybeWaiting || p.stopped || isProdWrite(p) || isRetrying(p)) return null
   const run = isShellBusy(p) ? p.shell : p.status === 'working' && (p.now?.peek?.isShell || p.tool === 'codex' && p.now?.kind === 'terminal') ? p.now : null
-  const m = run ? Math.floor((office.data.now - run.at) / 60000) : 0
-  return m < 1 ? null : { text: run.text, at: run.at, age: m < 60 ? m + ' min' : Math.floor(m / 60) + ' h' }
+  const age = run ? sayFullAge(office.data.now - run.at) : ''
+  return age ? { text: run.text, at: run.at, age } : null
 }
 export function says(p, isTimed = true) {
   const doubt = doubtLine(p)
@@ -70,10 +78,11 @@ function doing(p, run) {
   if (isProdWrite(p)) return '⚠ Looks like a write on PROD'
   if (p.isMaybeWaiting && p.status !== 'waiting') return maybeLine(p)
   if (p.stopped) return sayStopped(p)
+  const retry = sayRetry(p); if (retry) return retry
   if (isShellBusy(p)) return !run ? SHELL : run.text ? `In the background: ${run.text} · ${run.age}` : `${SHELL} · ${run.age}`
   if (p.status === 'working') return run ? `${run.text} · ${run.age}` : p.now?.text || 'Working'
   if (p.status === 'waiting') return p.now?.text || 'Waiting for your answer'
-  if (p.status === 'thinking') return p.lastAction ? 'Just did: ' + p.lastAction.text : 'Reading the brief'
+  if (p.status === 'thinking') return p.lastAction ? 'Just did: ' + p.lastAction.text : 'Reading the task'
   if (p.status === 'done') return 'Report handed in'
   return p.lastAction?.kind === 'error' ? p.lastAction.text : RESTING
 }
@@ -194,6 +203,7 @@ export function postSign(w, p, d) { const sign = w.tag.children[1], trouble = si
 }
 // What somebody busy is on: the job a teammate was given, or the step a lead is at
 function workLine(p) {
+  const retry = sayRetry(p, true); if (retry) return retry
   if (p.status !== 'working' && p.status !== 'thinking') return ''
   const run = findLongRun(p); if (run) return `${run.age} · ${run.text}`
   const hasJob = !p.lead && p.task && p.task !== 'No task description'
@@ -205,6 +215,7 @@ function signFor(p, d) {
   if (p.isUnreadable) return unreadLabel(p)
   if (isHalted(p)) return sayStopped(p)
   if (isMaybe(p)) return 'May be waiting'
+  if (isRetrying(p)) return ''
   const b = p.blocker, run = !b && isShellBusy(p) && findLongRun(p); if (run) return `Command still running · ${run.age}`
   if (!b) return isShellBusy(p) ? SHELL : hasStoppedOnFailure(p) ? 'Check failed' : ''
   if (b.kind === 'you') return 'Needs you'
@@ -234,11 +245,11 @@ export function writeHeader(d) {
   // One who is listed as needing you is counted there only
   const told = new Set(watched(d.needs).filter(x => x.kind === 'stopped').map(x => x.person))
   const halted = d.people.filter(p => p.stopped && !told.has(p.id)).length, stop = $('#chips [data-status=stopped]'); stop.hidden = !halted; set(stop, `${halted} stopped`)
-  const title = d.selected === 'all' && !d.isHidden ? 'Everyone in the office' : d.sessions.find(s => s.id === d.selected)?.name || (d.isHidden ? d.selected === 'all' ? 'All chats are hidden' : 'This chat is hidden' : 'This session has ended')
+  const title = d.selected === 'all' && !d.isHidden ? 'Everyone in the office' : d.sessions.find(s => s.id === d.selected)?.name || (d.isHidden ? d.selected === 'all' ? 'All chats are hidden' : 'This chat is hidden' : 'This chat has ended')
   const counts = [`${d.people.length} in`, `${n('working') + n('thinking')} busy`, n('waiting') && `${n('waiting')} ${n('waiting') > 1 ? 'need' : 'needs'} you`, d.left && `${d.left} went home`].filter(Boolean).join(' · ')
   set($('#title'), title); set($('#counts'), d.left ? `${d.left} went home` : '')
-  const pick = $('#pick'), opts = [['all', 'Everyone (all live sessions)'], ...d.sessions.map(s => [s.id, `${s.name} (${s.project})`])]
-  if (d.selected !== 'all' && !d.sessions.some(s => s.id === d.selected)) opts.push([d.selected, d.isHidden ? 'Hidden chat' : 'Ended session'])
+  const pick = $('#pick'), opts = [['all', 'Everyone (all live chats)'], ...d.sessions.map(s => [s.id, `${s.name} (${s.project})`])]
+  if (d.selected !== 'all' && !d.sessions.some(s => s.id === d.selected)) opts.push([d.selected, d.isHidden ? 'Hidden chat' : 'Ended chat'])
   const key = JSON.stringify(opts)
   if (pick.dataset.key !== key) { pick.dataset.key = key; pick.replaceChildren(...opts.map(([v, t]) => new Option(t, v))) }
   if (document.activeElement !== pick) pick.value = d.selected

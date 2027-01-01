@@ -7,8 +7,8 @@ import { $, set, office, workers, taken, isStill, watched, settle, ago, waited }
 import { renderer, scene, camera, orbit, daylight, fitSun, fitDisplay, fitFog, frameAll, glide, keepInside, setLighter, focusOn, findFollowed } from './view.js'
 import { player, youTag, keys, movePlayer, resetPlayer } from './player.js'
 import { writeHeader, sharpenCard, tags, detail, postSign, drawAlerts, showWanted } from './hud.js'
-import { drawPanel, takeReport, takeSetup, onDemo, resetPanel, drawUpdate, startFolded } from './inbox.js'
-import { showcase } from './demo.mjs'
+import { offerUnreadDemo, showTab, drawPanel, takeReport, takeSetup, onDemo, resetPanel, drawUpdate, drawNotRead, startFolded } from './inbox.js'
+import { showcase, office as makeReading } from './demo.mjs'
 import { drawBoard } from './board.js'
 import { Worker } from './worker.js'
 import { startLoop } from './loop.js'
@@ -49,7 +49,7 @@ function announce(d, isSwitch) {
 function renderPage(d) {
   office.data = d
   const head = writeHeader(d)
-  drawUpdate(d.update); drawShows(); drawPanel(); drawList()
+  drawUpdate(d.update); drawNotRead(d); drawShows(); drawPanel(); drawList()
   if (office.openId) detail()
   drawReader(); offerLast()
   return head
@@ -168,7 +168,17 @@ function setDemo(isOn) {
   // Nobody walks from the demo into the real office, or the other way
   office.selected = null
   checkStale()
-  render(isOn ? { ...showcase(Date.now() - 14 * 60000), selected: 'all' } : reading)
+  if (isOn || reading) render(isOn ? { ...showcase(Date.now() - 14 * 60000), selected: 'all' } : reading); else clearDemo()
+}
+// Before the first reading there is nothing to keep, so the page says it has none
+let unread = ''
+function drawUnread() {
+  set($('#title'), 'AI Office'); set($('#pick option'), "Can't read your chats"); set($('#counts'), `Can't read your chats: ${unread.replace(/\.$/, '')}. Trying again…`); offerUnreadDemo()
+}
+// No reload: the panel's frame blocks navigation, so an empty reading clears the demo out
+function clearDemo() {
+  render({ ...makeReading(0, true), choices: undefined }); showTab('needs'); office.data = office.selected = known = null
+  delete $('#pick').dataset.key; if (!office.isList) drawBoard('AI Office', '', []); drawUnread()
 }
 onDemo(() => setDemo(true)); $('#demo button').onclick = () => setDemo(false)
 
@@ -194,6 +204,6 @@ addEventListener('message', e => {
   else if (typeof e.data?.command === 'object') { if (!office.isDemo) takeCommand(e.data.command) }
   else if (e.data?.tuning) { takeTuning(e.data.tuning); if (office.openId) detail() }
   else if (e.data?.tuned) { takeTuned(e.data.tuned); if (office.openId) detail() }
-  else if (e.data?.answered) { const { key, status } = e.data.answered; (key.startsWith('decide:') ? takeDecision : settle)(key, status); if (office.data) { drawShows(); drawList() } drawPanel(); if (office.data) drawAlerts(); if (office.openId) detail() } else if (e.data?.error) { set($('#counts'), 'Lost touch with the office: ' + e.data.error); isFailed = true; office.wanted = null; checkStale() }
+  else if (e.data?.answered) { const { key, status } = e.data.answered; (key.startsWith('decide:') ? takeDecision : settle)(key, status); if (office.data) { drawShows(); drawList() } drawPanel(); if (office.data) drawAlerts(); if (office.openId) detail() } else if (e.data?.error) { if (reading) set($('#counts'), 'Lost touch with the office: ' + e.data.error); else { unread = e.data.error; if (!office.isDemo) drawUnread() } isFailed = true; office.wanted = null; checkStale() }
 })
 parent.postMessage({ ready: true }, '*')

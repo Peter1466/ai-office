@@ -21,19 +21,24 @@ function readResume({ id, resume: { state, at } }) {
   return { isReady: true, words: RESULTS[status] || '', isOff: office.isStale || isTaken(status) }
 }
 
+// A click writes into the chat, so both Continue buttons say what it sends
+function describeContinue(go) {
+  go.title = 'Sends "Continue where you stopped." to this chat'; go.setAttribute('aria-description', go.title)
+}
+
 export function drawResume(need, redraw) {
   const { isReady, words, isOff } = readResume(need), note = words && el('span', isReady ? 'state' : 'where', words)
   if (!isReady) return [note]
   if (note) note.setAttribute('role', 'status')
   const box = el('span', 'opts'), go = press('', 'Continue', e => { if (!isSettling(e) && sendResume(need.id)) redraw() })
-  go.disabled = isOff; go.dataset.role = 'resume'; box.append(go)
+  go.disabled = isOff; go.dataset.role = 'resume'; describeContinue(go); box.append(go)
   return [box, note]
 }
 export function drawCardResume(person, redraw) {
   const need = office.data.needs?.find(n => n.kind === 'stopped' && n.person === person && n.resume), line = $('#card .resume')
   line.hidden = !need; if (!need) return
   const [says, go] = line.children, { isReady, words, isOff } = readResume(need)
-  set(says, words); go.hidden = !isReady; go.disabled = !!isOff; go.onclick = () => { if (sendResume(need.id)) redraw() }
+  set(says, words); describeContinue(go); go.hidden = !isReady; go.disabled = !!isOff; go.onclick = () => { if (sendResume(need.id)) redraw() }
 }
 
 // The ids named at the first click; only those are sent at the second

@@ -29,7 +29,7 @@ export default async function checkUpdate(check) {
   await click('#update .later'); await post(newer('0.3.0')); await run('__step(5)'); check('Not now hides it for that version', !(await shown()))
   await post(newer('0.4.0')); await run('__step(5)'); check('a still newer version is mentioned again', await shown() && !await isShown('#update .cmd'))
   await post(office(0)); await run('__step(10)')
-  check('a new user is told what to do', await run(`document.querySelector('#items .empty').textContent.startsWith('No Claude Code or Codex sessions yet')`))
+  check('a new user is told what to do', await run(`document.querySelector('#items .empty').textContent.startsWith('No Claude Code or Codex chats yet')`))
   const many = office(12); for (let i = 0; i < 130; i++) many.prs.push({ ...many.prs[5], number: 200 + i }); await post(many); await run('__step(10)'); await openTab('prs')
   check('a long history of pull requests is cut short', await run(`document.querySelectorAll('#items .item').length`) === 15 && await run(`document.querySelector('#items .empty').textContent`) === '122 older not shown')
 }

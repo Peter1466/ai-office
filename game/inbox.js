@@ -8,6 +8,7 @@ import { drawChoices } from './choices.js'
 import { drawShowRows, offerShow, sayHidden, passFocus } from './shows.js'
 import { drawResume, drawResumeBar, getResumeAsked, resetResume } from './resume.js'
 import { readTrees, drawTreeRows, readTreesState, resetTrees, hasTrees } from './worktrees.js'
+import { drawSpent, readSpentState, DEMO_SPENT } from './spent.js'
 
 const ASKS = { question: 'Question', plan: 'Plan to approve', permission: 'Permission', reply: 'Reply', background: 'Background agent', stopped: 'Stopped' }
 // A dismissal reads differently from an answer
@@ -48,10 +49,18 @@ function setHowOpen(isOn) { $('#update .cmd').hidden = !isOn; $('#update .how').
 $('#update .how').onclick = () => setHowOpen($('#update .cmd').hidden)
 $('#update .later').onclick = () => { skipped = office.data.update.latest; setHowOpen(false); drawUpdate(office.data.update) }
 $('#update .take').onclick = e => copy(e.target, $('#update code').textContent, $('#update code'))
+// What the last reading could not see, said until it can be read again
+const UNREAD = { claude: "Can't tell which Claude Code chats are open, so some may be missing.", codex: "Can't tell which Codex chats are open, so some may be missing.", settings: "Your settings file can't be read: every switch is off and hidden chats show." }
+export function drawNotRead(d) {
+  const box = $('#notread'), says = (d.unread || []).map(k => UNREAD[k]).join(' '), isHeld = box.contains(document.activeElement)
+  box.hidden = !says; set(box.querySelector('span'), says)
+  if (isHeld && !says) $('#open-setup').focus()
+}
+$('#notread button').onclick = () => showTab('setup')
 // Merged and closed pull requests pile up, so only the latest of them are listed
 const PAST = 10
 // What to do when there is nobody to show
-export const emptyOffice = d => d.isHidden ? sayHidden(d) : !d.sessions.length ? 'No Claude Code or Codex sessions yet. Run claude or codex in any project and your team walks in.' : !d.people.length && !d.home?.length ? 'This session has ended. Pick another one at the top left.' : ''
+export const emptyOffice = d => d.isHidden ? sayHidden(d) : !d.people.length && !d.home?.length && d.unread?.some(k => k !== 'settings') ? "Nobody found, but the office can't see every open chat." : !d.sessions.length ? 'No Claude Code or Codex chats yet. Run claude or codex in any project and your team walks in.' : !d.people.length && !d.home?.length ? 'This chat has ended. Pick another one at the top left.' : ''
 
 // Words typed but not sent yet, kept while the rows are rebuilt
 const drafts = new Map()
@@ -150,7 +159,7 @@ function readyRow(r) {
 }
 const rowFor = n => n.isReady ? readyRow(n) : n.isOther ? otherRow(n) : needRow(n)
 // A heading that folds the rows under it away
-function fold(label, list, isShown, flip, make = rowFor) {
+export function fold(label, list, isShown, flip, make = rowFor) {
   if (!list.length) return []
   const head = el('button', 'group', label); head.append(el('span', '', String(list.length)))
   head.setAttribute('aria-expanded', isShown); head.dataset.role = 'fold:' + label; head.onclick = () => { flip(); draw() }
@@ -158,6 +167,11 @@ function fold(label, list, isShown, flip, make = rowFor) {
 }
 // Somebody with no sessions can look around first
 export const offerDemo = () => !office.data.sessions.length && !office.data.isHidden && !office.isDemo ? [press('act', 'See a demo', () => startDemo())] : []
+// Before any reading there is still the demo to look around in
+export function offerUnreadDemo() {
+  if (drawn === 'unread') return
+  drawn = 'unread'; $('#items').replaceChildren(el('p', 'empty'), press('act', 'See a demo', () => startDemo()))
+}
 // An empty office may be an empty one or a broken one, so both ways out are offered
 export function offerHelp() {
   if (!emptyOffice(office.data)) return []
@@ -217,7 +231,7 @@ function warningRows(all) {
   const ranked = [...all].sort((a, b) => isQuiet(a) - isQuiet(b)), away = ranked.filter(w => w.people.length && w.people.every(isElsewhere)), isShown = isAwayOpen ?? away.length <= 3
   return [...ranked.filter(w => !away.includes(w)).map(warningRow), ...fold('Other chats', away, isShown, () => { isAwayOpen = !isShown }, warningRow)]
 }
-const ask = () => { report = office.isDemo ? { text: DEMO_DAY } : null; if (!office.isDemo) send({ summary: true }) }
+const ask = () => { report = office.isDemo ? { text: DEMO_DAY, spent: { ...DEMO_SPENT, at: office.data?.now } } : null; if (!office.isDemo) send({ summary: true }) }
 // Says whether it was copied; when not, the text is left selected
 export async function copy(button, text, shown) {
   try { await navigator.clipboard.writeText(text) } catch {
@@ -264,7 +278,7 @@ function todayRows() {
   if (!report) return [el('p', 'empty', EMPTY.today)]
   if (report.error) { const again = el('button', 'act', 'Try again'); again.disabled = office.isStale; again.onclick = () => { ask(); draw() }; return [el('p', 'empty', 'Could not read the day: ' + report.error), again] }
   const bar = el('div', 'bar'), take = el('button', 'act', 'Copy'), again = el('button', 'act', 'Refresh'); take.onclick = () => copy(take, report.text, $('#side pre')); take.dataset.role = 'copy'; again.dataset.role = 'again'; again.disabled = office.isStale; again.onclick = () => send({ summary: true }); bar.append(take, again)
-  return [bar, el('pre', '', report.text)]
+  return [...drawSpent(report.spent), bar, el('pre', '', report.text)]
 }
 
 function drawFold(open) {
@@ -279,12 +293,12 @@ function draw() {
   const all = items(d), open = isOpen ?? (!isSheet() || !office.isList && (watched(all.needs).length > 0 || !d.people.length))
   const counts = { needs: watched(all.needs).length, prs: all.prs.filter(p => !isDone(p)).length, warnings: all.warnings.filter(w => !isQuiet(w)).length }
   for (const b of $('#tabs').children) { const t = b.dataset.tab, n = b.querySelector('span'); b.setAttribute('aria-selected', open && t === tab); if (n) { n.hidden = !counts[t]; set(n, String(counts[t])) } }
-  const isToggled = $('#body').hidden === open; $('#body').hidden = !open; drawFold(open)
+  const isToggled = $('#body').hidden === open, isSameTab = tab === drawnTab; $('#body').hidden = !open; drawFold(open)
   $('#list').hidden = tab !== 'team'; const box = $('#items'); box.hidden = tab === 'team'
-  const list = all[tab], unread = tab === 'prs' && d.prsUnread, key = JSON.stringify([tab, list, unread, tab === 'worktrees' && readTreesState(), tab === 'setup' && d.choices, d.shows, tab === 'needs' && d.ready, report, setup, seenAt, d.selected, d.people.map(p => p.id), isOthersOpen, isAwayOpen, isOlderOpen, isReadyOpen, d.canOpen, office.isDemo, office.isList, office.isStale, (d.home || []).map(h => h.id), [...sent], getResumeAsked(), emptyOffice(d), list && names(all.warnings.flatMap(w => w.people))])
+  const list = all[tab], unread = tab === 'prs' && d.prsUnread, key = JSON.stringify([tab, list, unread, tab === 'worktrees' && readTreesState(), tab === 'today' && readSpentState(), tab === 'setup' && d.choices, d.shows, tab === 'needs' && d.ready, report, setup, seenAt, d.selected, d.people.map(p => p.id), isOthersOpen, isAwayOpen, isOlderOpen, isReadyOpen, d.canOpen, office.isDemo, office.isList, office.isStale, (d.home || []).map(h => h.id), [...sent], getResumeAsked(), emptyOffice(d), list && names(all.warnings.flatMap(w => w.people))])
   if (tab !== 'team' && key !== drawn) {
     // Coming from another tab is not the rows moving under the pointer
-    const isGuarded = tab === 'needs' || tab === drawnTab && (tab === 'prs' || tab === 'worktrees')
+    const isGuarded = tab === 'needs' || tab === drawnTab && (tab === 'prs' || tab === 'worktrees' || tab === 'today')
     drawn = key; drawnTab = tab; const active = box.contains(document.activeElement) ? document.activeElement : null, held = active?.closest('[data-id]'), at = held ? -1 : [...box.children].indexOf(active)
     const caret = active?.tagName === 'INPUT' ? [active.selectionStart, active.selectionEnd] : null
     const tops = () => new Map([...box.querySelectorAll('.item[data-id]')].map(e => [e.dataset.id, e.offsetTop])), before = tops()
@@ -294,6 +308,9 @@ function draw() {
     else if (at >= 0) box.children[at]?.focus()
     const again = held && box.querySelector(`[data-id="${CSS.escape(held.dataset.id)}"]`), target = again && (active.dataset.role && again.querySelector(`[data-role="${active.dataset.role}"]:not(:disabled)`) || again)
     target?.focus(); if (caret && target?.tagName === 'INPUT') target.setSelectionRange(...caret)
+    // A row that left passes the keyboard to the row now at its place, never to a button, so a second Enter answers nothing
+    const home = $(`#tabs [data-tab=${tab}]`)
+    if (home && held && !again && isSameTab && before.has(held.dataset.id)) { const left = box.querySelectorAll('.item[data-id]'), next = left[Math.min([...before.keys()].indexOf(held.dataset.id), left.length - 1)] || home; if (next.tagName === 'DIV') next.tabIndex = -1; next.focus() }
     passFocus(active, box)
   }
   for (const t of box.querySelectorAll('time')) fillAge(t, d.now)
@@ -319,9 +336,12 @@ export function takeReport(r) { report = r; draw() }
 // Said here, not by the line: a redraw would say it again
 export function takeSetup(r) { setup = r; draw(); const line = tab === 'setup' && $('#items .setup-line'); if (line) set($('#told'), line.textContent) }
 $('#open-setup').onclick = () => showTab('setup')
+let atId = ''
 export function nextNeed() {
-  showTab('needs'); const rows = $('#items').querySelectorAll('.item[data-person]'); if (!rows.length) return
-  at = (at + 1) % rows.length; rows[at].focus(); focusOn(rows[at].dataset.person)
+  showTab('needs'); const rows = [...$('#items').querySelectorAll('.item[data-person]')]; if (!rows.length) return
+  const was = rows.findIndex(r => r.dataset.id === atId)
+  // When the last one visited has left, the one now at its place is next
+  at = (was < 0 ? Math.max(at, 0) : was + 1) % rows.length; atId = rows[at].dataset.id; rows[at].focus(); focusOn(rows[at].dataset.person)
 }
 for (const b of $('#tabs').children) b.onclick = () => b.getAttribute('aria-selected') === 'true' ? hidePanel() : showTab(b.dataset.tab)
 addEventListener('resize', draw)

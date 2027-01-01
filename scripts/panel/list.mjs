@@ -75,7 +75,7 @@ export default async function checkList(check) {
   await run(`document.querySelector('#switch').click(); __step(5)`); await sent(); await run(`document.querySelector('#switch').click(); __step(5)`)
   check('a visible button does the same', await isListed() && (await sent()) === '{"remember":{"isList":true}}' && await run(`document.querySelector('#switch').textContent === 'Office'`))
   await post({ ...office(0), isList: true }); await run('__step(5)')
-  check('an empty list says what to do', await run(`document.querySelector('#nobody').textContent.startsWith('No Claude Code or Codex sessions yet') && !!document.querySelector('#nobody .act')`))
+  check('an empty list says what to do', await run(`document.querySelector('#nobody').textContent.startsWith('No Claude Code or Codex chats yet') && !!document.querySelector('#nobody .act')`))
   await run(`document.querySelector('#nobody .act').click(); __step(5)`); await sent(); await key('v'); await key('v')
   check('a demo keeps nothing', (await sent()) === '' && await run(`!document.querySelector('#demo').hidden`))
   await send('Emulation.setDeviceMetricsOverride', { width: 400, height: 800, deviceScaleFactor: 1, mobile: false })

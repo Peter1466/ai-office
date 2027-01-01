@@ -1,6 +1,6 @@
 // The plain list view: everyone in view as rows, the most urgent first, without the 3D office.
 import { $, set, office, watched, canChat, openChat, send, isShellBusy, labelOf, sent, toolName, waited, orderChildren, doubtLine, hasModifier, sayStopped, sayCheckout, nameCheckout, sayCount } from './state.js'
-import { show, closeCard, says, findLongRun, proofLine } from './hud.js'
+import { show, closeCard, says, sayRetry, findLongRun, proofLine } from './hud.js'
 import { drawSteps, sayLeft, sayStep } from './progress.js'
 import { emptyOffice, offerHelp } from './inbox.js'
 import { passFocus } from './shows.js'
@@ -42,7 +42,7 @@ function readRow(p, d) {
     name: p.name,
     role: [toolName(p), p.role].filter(Boolean).join(' · '),
     task: p.task,
-    running: findLongRun(p)?.text,
+    running: sayRetry(p) || findLongRun(p)?.text,
     agentId: p.agentId,
     checkout: p.checkout,
     doubt: doubtLine(p),

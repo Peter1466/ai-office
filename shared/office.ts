@@ -101,6 +101,8 @@ export const officeRpc = defineRpc({
   input: z.object({ session: z.string().default(""), isPanel: z.boolean().default(false), agentId: z.string().default("") }),
   output: z.object({
     now: z.number(), selected: z.string(), left: z.number(),
+    // What the office itself could not read for a while; the page owns the words
+    unread: z.array(z.enum(["claude", "codex", "settings"])).default([]),
     // Leads who went home: no desk, still listed with their chat
     home: z.array(z.object({ id: z.string(), name: z.string(), task: z.string(), agentId: z.string(), at: z.number(), last: z.string(), place: place.nullable().default(null), review: review.nullable().default(null), checkout: checkout.nullable().default(null), answer: longAnswer, recall, files: z.array(file).default([]), usage: usage.nullable().default(null), cold: cold.nullable().default(null), context: context.nullable().default(null) })).default([]),
     // Set when a newer version is published
@@ -166,6 +168,7 @@ export const officeRpc = defineRpc({
       isShellRunning: z.boolean().default(false),
       // The newest command still running in the background: its start, and its words (empty when not known)
       shell: z.object({ text: z.string(), at: z.number() }).nullable().default(null),
+      retry: z.object({ at: z.number(), attempt: z.number(), max: z.number(), isOffline: z.boolean() }).nullable().default(null),
       // The last turn did not finish: an error of the provider, a usage limit, no sign-in or no model. An answer from before it is not its result
       stopped: z.enum(["", "error", "limit", "login", "model"]).default(""),
       // Codex only: it may be waiting for an approval, which its log never says; or its log is in a shape not read yet
@@ -176,11 +179,22 @@ export const officeRpc = defineRpc({
   }),
 });
 
+const spentRest = z.object({ chats: z.number(), tokens: z.number() });
+// Who used the tokens of the last 5 hours, per tool; a chat that "show" leaves out is only counted in hidden
+const spent = z.object({
+  at: z.number(),
+  tools: z.array(z.object({
+    tool: z.enum(["claude", "codex"]), tokens: z.number(), isAtLeast: z.boolean(),
+    chats: z.array(z.object({ id: z.string(), name: z.string(), isClosed: z.boolean(), tokens: z.number(), byHelpers: z.number(), helpers: z.number(), most: z.object({ task: z.string(), tokens: z.number() }).nullable() })),
+    more: spentRest, hidden: spentRest,
+  })),
+});
+
 // The day in plain text, ready to paste; made only when asked for
 export const summaryRpc = defineRpc({
   name: "office.summary",
   input: z.object({ session: z.string() }),
-  output: z.object({ text: z.string() }),
+  output: z.object({ text: z.string(), spent: spent.nullable().default(null) }),
 });
 
 // Answers a waiting question on the user's click; the server finds the real question again and never trusts the page's text
