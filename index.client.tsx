@@ -8,6 +8,9 @@ import { countRpc } from "./shared/office";
 
 const needsLabel = (needs: number) => `${needs} ${needs > 1 ? "need" : "needs"} you`;
 
+const elsewhereLabel = (needs: number, others: number) =>
+  needs ? `${needsLabel(needs)}, ${others} more in other chats` : `${others} ${others > 1 ? "wait" : "waits"} in other chats`;
+
 const UNREAD = "The office can't be read";
 
 // One query for the sidebar row and the pill, so the count is asked for once
@@ -15,29 +18,39 @@ function useNeeds() {
   const readCount = useRpc(countRpc);
   const { data, error } = useQuery({ queryKey: ["office-count"], queryFn: () => readCount({}), refetchInterval: 10000, retry: false });
   // No answer yet is not a failure, and a failure is never shown as nothing
-  return { needs: data?.needs ?? 0, answers: data?.answers ?? [], isUnread: !!error };
+  return { needs: data?.needs ?? 0, others: data?.others ?? 0, answers: data?.answers ?? [], isUnread: !!error };
 }
 
 function OfficeRow({ theme, currentScreen, openScreen }: PluginSidebarItemProps) {
-  const { needs, isUnread } = useNeeds();
+  const { needs, others, isUnread } = useNeeds();
   const count = isUnread ? "?" : needs;
+  const more = isUnread ? 0 : others;
+  const label = isUnread ? UNREAD : more ? elsewhereLabel(needs, more) : needsLabel(needs);
   return (
     <SidebarRow
       icon="Building2"
       active={currentScreen?.screenId === "office"}
       onPress={() => openScreen({ screenId: "office" })}
-      trailing={count ? <Text accessibilityLabel={isUnread ? UNREAD : needsLabel(needs)} style={{ color: theme.colors.statusWarning, fontWeight: "700" }}>{count}</Text> : null}
+      trailing={
+        count || more ? (
+          <Text accessibilityLabel={label} style={{ color: theme.colors.statusWarning, fontWeight: "700" }}>
+            {count || null}
+            {more ? <Text style={{ color: theme.colors.foregroundMuted }}>{`${count ? " " : ""}+${more}`}</Text> : null}
+          </Text>
+        ) : null
+      }
     />
   );
 }
 
 export default function contribute(client: PluginClientContext) {
   function OfficePill({ workspaceId, agentId }: PluginComposerPillItemProps) {
-    const { needs, isUnread } = useNeeds();
+    const { needs, others, isUnread } = useNeeds();
+    const waiting = needs ? needsLabel(needs) : others ? `${others} in other chats` : "";
     return (
       <ComposerPill
         icon="Building2"
-        label={isUnread ? "Office · ?" : needs ? `Office · ${needsLabel(needs)}` : "Office"}
+        label={isUnread ? "Office · ?" : waiting ? `Office · ${waiting}` : "Office"}
         title={isUnread ? UNREAD : undefined}
         onPress={() => {
           client

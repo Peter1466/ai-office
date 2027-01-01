@@ -76,7 +76,7 @@ export const watched = needs => (needs || []).filter(n => !n.isOther && !n.isOld
 export const placeLine = place => [place?.app, place?.folder].filter(Boolean).join(' · ')
 // The turn is over but a command it started in the background is not
 export const isShellBusy = p => !!p.isShellRunning && p.status === 'idle'
-const STOPPED = { error: 'Stopped: the provider failed', limit: 'Stopped: usage limit', login: 'Stopped: could not sign in' }
+const STOPPED = { error: 'Stopped: the provider failed', limit: 'Stopped: usage limit', login: 'Stopped: could not sign in', model: 'Stopped: model not available' }
 // The last turn did not finish, so it is never shown as finished or on a break
 export const sayStopped = p => STOPPED[p.stopped] || ''
 // The stop itself is listed as a need, which the reading may also show as waiting
