@@ -23,7 +23,7 @@ export const BOOKKEEPING = new Set(['agent-name', 'agent-setting', 'ai-title', '
   'last-prompt', 'mode', 'permission-mode', 'pr-link', 'progress', 'queue-operation', 'relocated', 'session-owner', 'summary', 'system', 'tools-used'])
 const UNREAD_ROWS = 20
 // Claude writes this row only once its retries are over; a rate limit that is "API Error" is the provider's own trouble
-const readFailure = ({ error, message }) => error === 'authentication_failed' ? 'login' : error === 'billing_error' || (error === 'rate_limit' && !/^API Error/.test(resultText(message.content))) ? 'limit' : 'error'
+const readFailure = ({ error, message }) => error === 'authentication_failed' ? 'login' : error === 'model_not_found' ? 'model' : error === 'billing_error' || (error === 'rate_limit' && !/^API Error/.test(resultText(message.content))) ? 'limit' : 'error'
 // The answer ends before its end, and nothing goes on by itself
 const CUT_OFF = new Set(['max_tokens', 'model_context_window_exceeded', 'refusal'])
 const isTalk = row => ((row.type === 'user' || row.type === 'assistant') && row.message?.content != null) || row.type === 'call-started'
@@ -79,7 +79,7 @@ export class Transcript {
     // The last request of the person, and the longer one before it when it is only a word or two
     this.asks = []; this.askFrom = 0
     this.steps = new Steps()
-    // Why the last turn did not finish: "error" or "limit", and since when
+    // Why the last turn did not finish: "error", "limit", "login" or "model", and since when
     this.stopped = ''; this.stoppedAt = 0
     // When the usage limit it stopped at resets; 0 when the log does not say
     this.resetsAt = 0
@@ -109,22 +109,28 @@ export class Transcript {
       skipPartial = this.offset > 0
     }
     if (stat.size === this.offset) return this
-    const buf = Buffer.alloc(stat.size - this.offset)
+    const buf = Buffer.alloc(Math.min(stat.size - this.offset, FIRST_READ))
     const fd = fs.openSync(this.file, 'r')
-    let got, context
+    // The unfinished line, joined only once its end is read
+    let held = [this.rest]
     try {
-      got = fs.readSync(fd, buf, 0, buf.length, this.offset)
-      if (skipPartial && this.translate) context = findBack(fd, this.offset + buf.indexOf(10) + 1, line => line.includes('"type":"turn_context"') && line)
-    } finally { fs.closeSync(fd) }
-    if (skipPartial) this.searchFrom = this.askFrom = this.offset + buf.indexOf(10) + 1
-    this.offset += got
-    let data = Buffer.concat([this.rest, buf.subarray(0, got)])
-    if (skipPartial) data = data.subarray(data.indexOf(10) + 1)
-    if (skipPartial && this.translate) { this.readLine(context, isSidechainFile); this.translate.startMidway() }
-    const end = data.lastIndexOf(10)
-    this.rest = Buffer.from(data.subarray(end + 1))
-    if (end < 0) return this
-    for (const line of data.subarray(0, end).toString('utf8').split('\n')) this.readLine(line, isSidechainFile)
+      let got
+      // Piece by piece, so a log that grew a lot is never held whole
+      do {
+        got = fs.readSync(fd, buf, 0, Math.min(buf.length, stat.size - this.offset), this.offset)
+        let context
+        if (skipPartial && this.translate) context = findBack(fd, this.offset + buf.indexOf(10) + 1, line => line.includes('"type":"turn_context"') && line)
+        if (skipPartial) this.searchFrom = this.askFrom = this.offset + buf.indexOf(10) + 1
+        this.offset += got
+        const piece = buf.subarray(skipPartial ? buf.subarray(0, got).indexOf(10) + 1 : 0, got), end = piece.lastIndexOf(10)
+        if (skipPartial && this.translate) { this.readLine(context, isSidechainFile); this.translate.startMidway() }
+        skipPartial = false
+        if (end < 0) { held.push(Buffer.from(piece)); continue }
+        const whole = Buffer.concat([...held, piece.subarray(0, end)])
+        held = [Buffer.from(piece.subarray(end + 1))]
+        for (const line of whole.toString('utf8').split('\n')) this.readLine(line, isSidechainFile)
+      } while (got && this.offset < stat.size)
+    } finally { fs.closeSync(fd); this.rest = Buffer.concat(held) }
     return this
   }
   // The last long answer, looked for once in the part of the log that the first reading skipped
