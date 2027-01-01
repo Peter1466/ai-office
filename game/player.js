@@ -7,6 +7,7 @@ import { show, closeCard } from './hud.js'
 import { showTab, hidePanel, nextNeed } from './inbox.js'
 import { nabil } from './nabil.js'
 import { takeReaderKey } from './reader.js'
+import { takeRecapKey, toggleRecap } from './recap.js'
 import { chooseView, takeListKey, clearFilter, focusList } from './list.js'
 
 // You
@@ -73,11 +74,12 @@ addEventListener('keydown', e => {
   const k = keyOf(e)
   // A held Enter would press whatever the first one moved the focus to
   if (k === 'enter' && e.repeat) return e.preventDefault()
-  if (takeReaderKey(e, k)) return
+  if (takeReaderKey(e, k) || takeRecapKey(e, k)) return
   // In the reply box Escape only leaves the box; a filter is left before the card is closed
   if (k === 'escape') return e.target.tagName === 'INPUT' && e.target.id !== 'find' ? e.target.blur() : office.isList && clearFilter() ? undefined : office.openId ? closeCard() : hidePanel()
   if (/^(SELECT|INPUT|TEXTAREA)$/.test(e.target.tagName)) return
   if (k === 'v') return e.repeat ? undefined : chooseView(!office.isList)
+  if (k === 'r') return e.repeat ? undefined : toggleRecap()
   if (office.isList && takeListKey(e, k)) return e.preventDefault()
   if (k === 'n') return nextNeed()
   if (k === 'p') return showTab('prs')

@@ -125,3 +125,19 @@ export const showcaseAnswer = {
     { title: 'What I would change next', blocks: [list(false, ['Move the tax rates out of the code, so a new rate needs no release.'], ['Show the coupon as its own line in the cart. People ask support where it went.'], ['Ask someone who knows the rules before selling to a new country.'])] },
   ],
 }
+
+// What the recap says of that office: made-up chats, at most one for each state
+export function showcaseRecap(now) {
+  const ago = minutes => now - minutes * 60000
+  const one = (id, name, task, state, doing, minutes, steps = null) => ({ id, name, task, state, doing, since: ago(minutes), steps })
+  const steps = (done, total, text, left = null) => ({ done, total, text, left })
+  const chat = (person, asked, said, did, helpers = [], moreHelpers = 0) => ({ ...person, tool: 'claude', provider: '', agentId: 'agent-' + person.id.slice(1), asked: { text: asked, at: ago(30) }, said: said.map(([minutes, text]) => ({ text, at: ago(minutes) })), did, helpers, moreHelpers })
+  return { now, minutes: 10, quiet: 3, chats: [
+    chat(one('p8', 'Lead · Opus', 'Payments page', 'you', 'Keep the old total, or take the new one?', 4, steps(1, 4, 'Save the total')), 'Add a coupon field to the payments page.', [], [{ kind: 'files', at: ago(6), names: ['total.js', 'coupon.js'], total: 2 }]),
+    chat(one('p0', 'Lead · Opus', 'Demo shop checkout', 'working', 'Writing the tests', 7, steps(2, 5, 'Writing the tests', { min: 480000, max: 1200000 })), 'Build the cart page, and make the total right when somebody uses a coupon.',
+      [[1, 'The coupon field works, now I am adding its tests.'], [6, 'The total is now worked out on the server.']],
+      [{ kind: 'files', at: ago(2), names: ['cart.js', 'coupon.js', 'items.js'], total: 5 }, { kind: 'check', at: ago(3), command: 'npm test', result: 'passed' }, { kind: 'pr', at: ago(5), number: 106, title: 'Coupon field', url: 'https://github.com/demo/demo/pull/106', state: 'open' }],
+      [one('p1', 'Sonnet Builder', 'Build the cart API', 'working', 'Editing login.js', 5, steps(1, 4, 'Test the cart API')), one('p6', 'GPT-6 Writer', 'Review the cart', 'finished', '', 3)], 2),
+    chat(one('p4', 'Lead · Opus', 'Update the docs', 'finished', '', 5), 'Say in the docs how the total is worked out.', [[5, 'The docs now explain how the total is worked out.']], []),
+  ] }
+}

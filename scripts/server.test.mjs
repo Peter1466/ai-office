@@ -74,13 +74,13 @@ const result = (id, content = 'fine', isError = false, minutes = 1) => ({ type: 
 
 let made = 0
 // A live session with its own transcript and, when asked, a team of subagents
-function makeSession(rows, { status = 'idle', team = {}, name, id: fixed, cwd = '/tmp/demo' } = {}) {
+function makeSession(rows, { status = 'idle', team = {}, name, id: fixed, cwd = '/tmp/demo', startedAt = Date.now() - 3600_000 } = {}) {
   made++
   const id = fixed || `00000000-0000-0000-0000-${String(made).padStart(12, '0')}`
   const dir = path.join(process.env.CLAUDE_CONFIG_DIR, 'projects', '-tmp-demo'), file = path.join(dir, id + '.jsonl')
   // A session with a fixed id starts without the teammates an earlier test left at its desks
   if (fixed) fs.rmSync(path.join(dir, id, 'subagents'), { recursive: true, force: true })
-  write(path.join(process.env.CLAUDE_CONFIG_DIR, 'sessions', id + '.json'), JSON.stringify({ pid: process.pid, sessionId: id, cwd, name: name || `Demo ${made}`, startedAt: Date.now() - 3600_000, status }))
+  write(path.join(process.env.CLAUDE_CONFIG_DIR, 'sessions', id + '.json'), JSON.stringify({ pid: process.pid, sessionId: id, cwd, name: name || `Demo ${made}`, startedAt, status }))
   write(file, lines(rows))
   for (const [name, member] of Object.entries(team)) {
     write(path.join(dir, id, 'subagents', `agent-${name}.meta.json`), JSON.stringify({ agentType: member.type || 'executor', description: member.task || 'Invented task' }))
@@ -1377,6 +1377,76 @@ test('a total is summed once for each pass over the logs, not at every reading',
   await untilUsed(s)
   const kept = opened.get(s.id).use
   for (let i = 0; i < 5; i++) assert.equal(leadIn(officeState(s.id), s.id).usage, kept)
+})
+
+// Output tokens of one message, in millions
+const burn = (id, millions, minutes = 5) => said(id, { id, usage: tokensOf(0, 0, 0, millions * 1e6), ago: minutes })
+const tokenWarnings = r => r.warnings.filter(w => w.kind === 'tokens')
+const untilCounted = async s => { await untilUsed(s); return tokenWarnings(s.read()) }
+
+test('a chat over the token line in the last 30 minutes is warned about, by the times in its log', async t => {
+  configure(BASE)
+  const over = makeSession([asked('Start'), burn('over-a', 20, 29), burn('over-a', 20, 29), burn('over-b', 10)])
+  const under = makeSession([asked('Start'), burn('under-a', 20), burn('under-a', 20), burn('under-b', 9.9)])
+  const late = makeSession([asked('Start'), burn('late-a', 90, 31), burn('late-b', 29)])
+  const [warning] = await untilCounted(over)
+  assert.deepEqual([warning.id, warning.text, warning.people], ['tokens:' + over.id, 'Demo used 30.0M tokens in the last 30 minutes', [over.id]])
+  assert.deepEqual(await untilCounted(under), [], 'just under, a repeated row counted once')
+  assert.deepEqual(await untilCounted(late), [], 'old use read just now is no burst')
+  for (const off of [{ ...BASE, tokenAlert: 0 }, { ...BASE, tokenAlert: 'thirty' }, 'not json at all']) {
+    configure(off)
+    assert.deepEqual(tokenWarnings(officeState('all')), [], JSON.stringify(off))
+  }
+  configure({ ...BASE, tokenAlert: 29, checks: 'typo' })
+  assert.equal(tokenWarnings(under.read()).length, 1, 'a line of one\'s own, beside a typo elsewhere')
+  configure(BASE)
+  const real = Date.now
+  t.mock.method(Date, 'now', () => real() + 2 * MINUTE)
+  assert.deepEqual(tokenWarnings(over.read()), [], 'it goes once the use is older than 30 minutes')
+})
+
+test('the token line counts helpers, and a message copied into one of them once', async () => {
+  configure(BASE)
+  const call = () => { const row = called('burn-fork', 'Agent', { description: 'Look too' }, 5); return { ...row, message: { ...row.message, usage: tokensOf(0, 0, 0, 20e6) } } }
+  const team = own => ({ fork: { rows: [call(), result('burn-fork', 'Go', false, 5), burn('fork-own-' + own, own)] } })
+  const once = makeSession([asked('Start'), call()], { team: team(9) })
+  assert.deepEqual(await untilCounted(once), [])
+  const more = makeSession([asked('Start'), call()], { team: team(11) })
+  // The copy is the first chat's message again, so it is counted with each chat, once
+  assert.equal((await untilCounted(more))[0]?.text, 'Demo used 31.0M tokens in the last 30 minutes, 35% by 1 helper')
+})
+
+test('one burst is one alert, with no word of the chat, and a tap opens it', async () => {
+  // Runs alone too, before the top of the file gets to load it
+  const { notifyPass, stopNotify } = await load('notify.ts')
+  configure({ ...BASE, notify: true })
+  stopNotify()
+  const alerts = [], notifications = { send: async n => { alerts.push(n); return { status: 'sent' } } }
+  const passes = async () => { for (let i = 0; i < 3; i++) { await sleep(150); await notifyPass(notifications) } }
+  await passes()
+  const s = makeSession([asked('Start'), burn('alert-a', 31)])
+  inPaseo(s)
+  const mine = () => alerts.filter(a => a.key === 'tokens:' + s.id)
+  await untilCounted(s)
+  await passes()
+  configure({ ...BASE, notify: true, tokenAlert: 100 })
+  await passes()
+  configure({ ...BASE, notify: true })
+  await passes()
+  assert.deepEqual(mine().map(a => [a.body, a.open.type, !!a.open.agentId]), [['A chat used 31.0M tokens in the last 30 minutes', 'agent', true]])
+  // Gone a while and back is another burst
+  const { loadKept, saveKept } = await load('keep.ts'), known = loadKept('notified')
+  const goneFor = minutes => { const at = known.get('tokens:' + s.id) - minutes * MINUTE; known.set('tokens:' + s.id, at); saveKept('notified', known) }
+  configure({ ...BASE, notify: true, tokenAlert: 100 })
+  await passes(); goneFor(8); await passes()
+  configure({ ...BASE, notify: true }); await passes()
+  assert.equal(mine().length, 1)
+  configure({ ...BASE, notify: true, tokenAlert: 100 })
+  await passes(); goneFor(11); await passes()
+  configure({ ...BASE, notify: true }); await passes()
+  assert.equal(mine().length, 2)
+  stopNotify()
+  configure(BASE)
 })
 
 // Counts put straight into the store under made-up paths, and taken out again
@@ -6773,3 +6843,129 @@ test('a Codex helper is told in Codex words, only of listed models, and only onc
     assert.equal((await hire({ person: idOf(mate), model: 'gpt-7', effort: '' }, bare.paseo)).status, 'sent')
   } finally { codexAnswers.isOn = false }
 }))
+
+const { readRecap } = await load('recap.ts')
+const { recapRpc } = await import(new URL('../shared/office.ts', import.meta.url).href)
+const recapOf = session => recapRpc.output.parse(readRecap(session))
+const chatOf = s => recapOf(s.id).chats[0]
+const untilRecap = async (s, check) => { for (let i = 0; i < 500 && !check(chatOf(s)); i++) await sleep(20); return chatOf(s) }
+// A helper's files, written as if its last change was this many minutes ago
+function addHelper(s, name, rows, { touched, ...meta } = {}) {
+  const dir = path.join(s.file.slice(0, -6), 'subagents'), log = path.join(dir, `agent-${name}.jsonl`), record = path.join(dir, `agent-${name}.meta.json`)
+  write(record, JSON.stringify({ agentType: 'general-purpose', description: name, ...meta }))
+  write(log, lines(rows))
+  if (touched !== undefined) for (const file of [log, record]) fs.utimesSync(file, new Date(ago(touched)), new Date(ago(touched)))
+}
+
+test('recap lists what the whole team did in the last ten minutes, and only then', async () => {
+  const url = 'https://github.com/octo/recap/pull/106', { views } = await load('scan.ts')
+  views.set(url, { pr: { url, number: 106, title: 'Coupon field', state: 'merged', endedAt: Date.now() - 2 * MINUTE, checks: 'none', review: 'approved', paths: [] }, askedAt: Date.now(), readAt: Date.now(), isBusy: false })
+  const key = 'ghp_' + 'a1'.repeat(12)
+  const s = makeSession([
+    asked(`Add a coupon field with ${key}`, { ago: 20 }),
+    ...edited('old', '/tmp/demo/old.js', 15), ...ran('c0', 'npm run lint', 14),
+    ...ran('p1', 'gh pr create --fill', 18, url),
+    ...edited('f1', '/tmp/demo/a.js', 9), ...edited('f2', '/tmp/demo/b.js', 8), ...edited('f3', '/tmp/demo/c.js', 7),
+    going('**The field is there.** Next come its tests.', { ago: 5 }), going('Step 2/3: Write the tests', { ago: 5 }),
+    ...ran('c1', 'npm test', 4), ...ran('c2', 'npm run build; echo ok', 3), ...edited('f4', '/tmp/demo/a.js', 3),
+    said(`The coupon field is done for ${key}. I also tidied the cart.`, { ago: 1 }),
+  ])
+  addHelper(s, 'Styles', [...edited('h1', '/tmp/demo/d.css', 6)], { finished: true })
+  const chat = await untilRecap(s, c => c?.did.some(d => d.kind === 'pr') && c.did.find(d => d.kind === 'files')?.total === 4)
+  assert.deepEqual(chat.did.map(d => d.kind), ['pr', 'files', 'check'])
+  const [pr, files, check] = chat.did
+  assert.deepEqual(chat.said.map(m => m.text), ['The coupon field is done for ghp_•••.', 'The field is there.'])
+  assert.deepEqual([pr.number, pr.title, pr.state], [106, 'Coupon field', 'merged'])
+  assert.deepEqual([files.names, files.total], [['a.js', 'd.css', 'c.js'], 4])
+  assert.deepEqual([check.command, check.result], ['npm test', 'passed'])
+  assert.deepEqual([chat.state, chat.doing, chat.asked.text], ['finished', '', 'Add a coupon field with ghp_•••'])
+  assert.ok(Math.abs(Date.now() - chat.since - MINUTE) < 5000)
+  const earlier = makeSession([asked('Start'), said('An old one.', { ago: 14 }), ...ran('c9', 'npm test', 14), ...[6, 5, 4, 3, 1].map(n => going(`Look ${n}.`, { ago: n }))])
+  assert.deepEqual((await untilRecap(earlier, c => c?.said.length)).did, [], 'an older check is left out')
+  assert.deepEqual(chatOf(earlier).said.map(m => m.text), ['Look 1.', 'Look 3.', 'Look 4.', 'Look 5.'])
+  await sleep(100)
+  assert.deepEqual(chatOf(earlier).did, [])
+})
+
+test('recap says where each chat is, in order, and only counts the ones that did nothing', () => {
+  const resting = makeSession([asked('Start'), said('All set.', { ago: 30 })])
+  const finished = makeSession([asked('Start'), said('All set.', { ago: 2 })])
+  const working = makeSession([asked('Start', { ago: 5 }), going('Step 2/4: Write the tests', { ago: 2 }), called('w', 'Bash', { command: 'npm test', description: 'Run the tests' })], { status: 'busy' })
+  const waiting = makeSession([asked('Start'), called('a', 'Agent', { description: 'Fix it' })], { status: 'busy', team: { fixer: { rows: [called('x', 'Read', { file_path: '/tmp/demo/a' })] } } })
+  const stopped = makeSession([asked('Start'), { ...said('You have hit your limit', { ago: 20 }), error: 'rate_limit', isApiErrorMessage: true }])
+  const needing = makeSession([asked('Start'), said('Shall I open the pull request?', { ago: 2 })])
+  const strange = makeSession([asked('Start'), said('All set.', { ago: 30 })], { status: 'dreaming' })
+  const ids = [resting, finished, working, waiting, stopped, needing, strange].map(s => s.id)
+  const all = recapOf('all'), mine = all.chats.filter(c => ids.includes(c.id))
+  assert.deepEqual(mine.map(c => c.state), ['you', 'stopped', ...mine.slice(2, 4).map(c => c.state), 'finished', 'unknown'])
+  assert.deepEqual(mine.slice(2, 4).map(c => c.state).sort(), ['waiting', 'working'])
+  assert.ok(!mine.some(c => c.id === resting.id))
+  assert.deepEqual([recapOf(resting.id).quiet, recapOf(resting.id).chats], [1, []])
+  assert.equal(mine[0].doing, 'Shall I open the pull request?')
+  assert.deepEqual(mine[0].said, [], 'the question is not said twice')
+  const busy = mine.find(c => c.id === working.id)
+  assert.deepEqual([busy.doing, busy.steps.done, busy.steps.total, busy.steps.text], ['Run the tests', 1, 4, 'Write the tests'])
+  assert.equal(mine.find(c => c.id === waiting.id).helpers[0].state, 'working')
+})
+
+test('recap lists helpers at work and those who just finished, also after they left the office', () => {
+  const s = makeSession([asked('Start')], { status: 'busy' })
+  const row = minutes => said('Done.', { ago: minutes })
+  addHelper(s, 'Gone', [row(5)], { finished: true, touched: 5 })
+  addHelper(s, 'Just', [row(1)], { finished: true, touched: 1 })
+  // Its file changed a moment ago, but it ended long before
+  addHelper(s, 'Long ago', [row(40)], { finished: true, touched: 0 })
+  addHelper(s, 'Busy', [called('b', 'Bash', { command: 'ls', description: 'List the files' })])
+  addHelper(s, 'Asking', [called('q', 'AskUserQuestion', { questions: [QUESTION] }, 2)])
+  const { helpers, moreHelpers, state } = chatOf(s)
+  assert.deepEqual(helpers.map(h => [h.task, h.state]), [['Asking', 'you'], ['Busy', 'working'], ['Just', 'finished'], ['Gone', 'finished']])
+  assert.deepEqual([helpers[0].doing, helpers[1].doing, helpers[3].doing, moreHelpers, state], [QUESTION.question, 'List the files', '', 0, 'you'])
+  assert.equal(helpers[3].name, 'Opus · Gone')
+  for (let i = 0; i < 6; i++) addHelper(s, `More ${i}`, [row(2)], { finished: true })
+  assert.deepEqual([chatOf(s).helpers.length, chatOf(s).moreHelpers], [8, 2])
+})
+
+test('recap tells a helper that was cut off from one that finished', () => {
+  const s = makeSession([asked('Start')], { status: 'busy' }), limit = { ...said('You have hit your limit', { ago: 2 }), error: 'rate_limit', isApiErrorMessage: true }
+  addHelper(s, 'Limit', [limit], { touched: 2 })
+  addHelper(s, 'Limit, on record', [limit], { finished: true, touched: 2 })
+  addHelper(s, 'Ended', [said('Done.', { ago: 2 })], { finished: true, touched: 2 })
+  assert.deepEqual(Object.fromEntries(chatOf(s).helpers.map(h => [h.task, h.state])), { Limit: 'stopped', 'Limit, on record': 'stopped', Ended: 'finished' })
+  // Opened again a minute ago: whoever was in the middle of a step is gone
+  const again = makeSession([asked('Start')], { status: 'busy', startedAt: Date.now() - MINUTE })
+  addHelper(again, 'Killed', [called('k', 'Bash', { command: 'npm test' }, 3)], { touched: 3 })
+  addHelper(again, 'Ended', [said('Done.', { ago: 3 })], { touched: 3 })
+  assert.deepEqual(Object.fromEntries(chatOf(again).helpers.map(h => [h.task, h.state])), { Killed: 'stopped', Ended: 'finished' })
+})
+
+test('recap waits for a quiet helper, and a chat that worked is never counted as quiet', async () => {
+  const s = makeSession([asked('Start'), said('I started a helper and will report.', { ago: 5 })])
+  addHelper(s, 'Quiet', [...ran('q1', 'ls', 4)], { touched: 4 })
+  assert.deepEqual([chatOf(s).state, chatOf(s).helpers[0].state], ['waiting', 'working'])
+  const worked = makeSession([asked('Start'), ...ran('w1', 'ls', 4)])
+  const { tallies } = await load('scan.ts')
+  for (let i = 0; i < 500 && !tallies.get(worked.file)?.isRead; i++) { chatOf(worked); await sleep(20) }
+  assert.deepEqual([recapOf(worked.id).quiet, chatOf(worked)?.state], [0, 'resting'])
+})
+
+test('recap keeps a failed check until the same command passes', async () => {
+  const failed = [called('t1', 'Bash', { command: 'npm test' }, 8), result('t1', 'Exit code 1\n3 failed', true, 8)], types = ran('t2', 'npx tsc --noEmit', 5)
+  const listed = async rows => (await untilRecap(makeSession([asked('Start', { ago: 9 }), ...rows, said('Hm.', { ago: 1 })]), c => c?.did.length)).did.map(d => [d.command, d.result])
+  assert.deepEqual(await listed([...failed, ...types]), [['tsc --noEmit', 'passed'], ['npm test', 'failed']])
+  assert.deepEqual(await listed([...failed, ...types, ...ran('t3', 'npm test', 3)]), [['npm test', 'passed']])
+  const helped = makeSession([asked('Start', { ago: 9 }), ...failed, said('Hm.', { ago: 1 })])
+  addHelper(helped, 'Fixer', ran('t4', 'npm test', 3))
+  assert.deepEqual((await untilRecap(helped, c => c?.did[0]?.result === 'passed')).did.map(d => [d.command, d.result]), [['npm test', 'passed']], 'passed by a helper')
+})
+
+test('recap cuts long words, and never shows a hidden chat', () => {
+  const long = 'word '.repeat(80), hidden = makeSession([asked('Start'), said('Shall I send it?', { ago: 1 })], { name: 'Some other chat' })
+  const s = makeSession([asked(long, { ago: 5 }), said(long, { ago: 2 })])
+  addHelper(s, 'x', [said('Done.', { ago: 5 })], { finished: true, touched: 5, description: `ghp_${'a1'.repeat(12)} ${long}` })
+  const chat = chatOf(s)
+  assert.deepEqual([chat.asked.text.length, chat.said[0].text.length, chat.helpers[0].task.length], [160, 200, 80])
+  assert.match(chat.helpers[0].task, /^ghp_••• word/)
+  assert.deepEqual(recapOf(hidden.id).chats, [])
+  assert.ok(!recapOf('all').chats.some(c => c.id === hidden.id))
+  assert.deepEqual(recapOf(s.id).chats.map(c => c.id), [s.id])
+})

@@ -39,6 +39,14 @@ export default async function checkAway(check) {
   const alone = warned(); alone.warnings = alone.warnings.filter(w => w.kind === 'other-branch'); await post(alone); await run('__step(10)')
   check('alone it leaves the tab without a count', await badge('warnings') === '' && await kinds() === 'Other branch')
 
+  const burning = () => { const d = projects(); d.warnings = [{ id: 'tokens:p0', kind: 'tokens', used: '24.0M', text: 'Build the cart used 24.0M tokens in the last 30 minutes, 80% by 7 helpers', people: ['p0'], at: d.now }]; return d }
+  await start(burning()); await openTab('warnings')
+  check('a chat using tokens fast is tagged Tokens and counted', await kinds() === 'Tokens' && await badge('warnings') === '1')
+  await shot('new-warnings-tokens')
+  await run('__step(30)'); await click('#items .item')
+  check('and it opens that chat like other warnings', await text('#card h2') === burning().people[0].name)
+  await click('#card .close')
+
   // One chat in view, and rows about another
   const whole = () => {
     const d = projects(), gone = { id: 'r9', person: 'p9', agentId: '', who: 'Far builder', session: 'Payments page', text: 'The refund path is done.', at: d.now - 60000, isOld: false, tool: 'claude', provider: '', place: null }

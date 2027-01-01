@@ -3,9 +3,11 @@
 import path from 'node:path'
 import { locate, readCheckout } from './checkout.ts'
 import { isAnswered, readPermission } from './decide.ts'
-import { RECENT } from './scan.ts'
+import { opened, RECENT } from './scan.ts'
 import { settings } from './settings.ts'
 import { base, clip, findQuestion, mask, plainWords } from './text.ts'
+import { sumRecent } from './usage.ts'
+import { count as formatTokens } from '../shared/count.ts'
 
 const MINUTE = 60_000
 // A subagent with no step running and nothing written for this long is not counted as still working
@@ -146,11 +148,24 @@ function listOtherBranches(files) {
   })
 }
 
+// When each chat went over the line, so its warning keeps one age while the use goes on
+const overSince = new Map()
+function warnTokens(lead, now) {
+  const line = settings().tokenAlert * 1e6, used = sumRecent(opened.get(lead.id)?.team || [], now - RECENT)
+  const total = used.reduce((a, b) => a + b, 0), helpers = used.slice(1).filter(n => n > 0)
+  if (!line || total < line) { overSince.delete(lead.id); return [] }
+  if (!overSince.has(lead.id)) overSince.set(lead.id, now)
+  const share = Math.round(helpers.reduce((a, b) => a + b, 0) / total * 100)
+  const by = helpers.length ? `, ${share}% by ${helpers.length} helper${helpers.length > 1 ? 's' : ''}` : ''
+  return [{ id: `tokens:${lead.id}`, kind: 'tokens', used: formatTokens(total), text: `${clip(lead.chat || lead.name, 40)} used ${formatTokens(total)} tokens in the last 30 minutes${by}`, people: [lead.id], at: overSince.get(lead.id) }]
+}
+
 // Writes and risky calls come from the background reading of each person's transcript
 export function warningsOf(people, tallyOf, now) {
   const warnings: any[] = [], writes = []
   for (const p of people) {
     const tally = tallyOf(p)
+    if (p.lead) warnings.push(...warnTokens(p, now))
     // A handover is not a clash: both writers have to be at work, not idle or waiting for the other
     if (['working', 'thinking', 'waiting'].includes(p.status) && p.blocker?.kind !== 'agent') for (const [file, at] of tally?.writes || []) if (now - at <= RECENT) writes.push({ p, at, file })
     const done = (tally?.prod || []).map(x => x.at).filter(at => now - at <= RECENT)

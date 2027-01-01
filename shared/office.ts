@@ -85,7 +85,7 @@ const ready = z.object({
 
 // "other-branch": the same file of one repository changed in two worktrees; listed, never counted
 const warning = z.object({
-  id: z.string(), kind: z.enum(["same-file", "other-branch", "prod-write", "stuck", "failing"]),
+  id: z.string(), kind: z.enum(["same-file", "other-branch", "prod-write", "stuck", "failing", "tokens"]), used: z.string().optional(),
   text: z.string(), people: z.array(z.string()), url: z.string().optional(), at: z.number(),
 });
 
@@ -195,6 +195,36 @@ export const summaryRpc = defineRpc({
   name: "office.summary",
   input: z.object({ session: z.string() }),
   output: z.object({ text: z.string(), spent: spent.nullable().default(null) }),
+});
+
+// What happened in the last minutes and where everybody is now, for one look; made from the logs when asked for, and uses no tokens. The page owns the words
+const recapState = z.enum(["you", "stopped", "working", "waiting", "finished", "resting", "unknown"]);
+const recapDid = z.discriminatedUnion("kind", [
+  // names are the newest few, total counts every file
+  z.object({ kind: z.literal("files"), at: z.number(), names: z.array(z.string()), total: z.number() }),
+  z.object({ kind: z.literal("check"), at: z.number(), command: z.string(), result: z.enum(["passed", "failed"]) }),
+  z.object({ kind: z.literal("pr"), at: z.number(), number: z.number(), title: z.string(), url: z.string(), state: z.enum(["draft", "open", "merged", "closed"]) }),
+]);
+// doing: the question when it waits on you, else the step at hand, else empty. since: how long it has been in that state
+const recapPerson = z.object({ id: z.string(), name: z.string(), task: z.string(), state: recapState, doing: z.string(), since: z.number(), steps: steps.nullable() });
+export const recapRpc = defineRpc({
+  name: "office.recap",
+  input: z.object({ session: z.string().max(200).default("") }),
+  output: z.object({
+    now: z.number(), minutes: z.number(),
+    // Chats in view that are at rest and did nothing in these minutes
+    quiet: z.number(),
+    chats: z.array(recapPerson.extend({
+      tool, provider: z.string().default(""), agentId: z.string(),
+      asked: z.object({ text: z.string(), at: z.number() }).nullable(),
+      // How the lead itself told it: the first sentence of its newest messages, newest first
+      said: z.array(z.object({ text: z.string(), at: z.number() })),
+      // Of the whole team, newest first
+      did: z.array(recapDid),
+      // Who is at work, and who finished in these minutes; moreHelpers are not listed
+      helpers: z.array(recapPerson), moreHelpers: z.number(),
+    })),
+  }),
 });
 
 // Answers a waiting question on the user's click; the server finds the real question again and never trusts the page's text

@@ -32,6 +32,7 @@ Claude follows [SETUP.md](SETUP.md) and asks you before it installs an app or tu
 - **Read:** opens the last long answer as a calm page: the opening words first, each part folded under its heading, with room for steps, tables and code. Open it with the **Read** button above the message box of a Paseo chat, with **Read the answer from …** at the top of the office, or from a **Ready to look at** row or a card. It uses no tokens, and stays until the chat has a newer long answer.
 - **What a chat used:** the card and the list show the tokens of a whole Claude Code or Codex chat with its helpers, and their share. It is what the logs say, so side calls such as compacting are not in it.
 - **Most tokens, last 5 hours:** Today names the Claude Code and Codex chats that used the most, from the logs on this computer. These are tokens, not a share of your limit.
+- **Tokens used fast:** a chat that used more than 30M tokens with its helpers in the last 30 minutes is listed under Warnings, and one alert says so. What is read again from the cache counts too. The time is the one in the logs, so an old log read late is no burst. Set the line with `tokenAlert`.
 - **Cold chat:** a resting Claude Code chat that would read a large conversation again with your next message says so, with no alert. Codex logs name no cache time, so it is Claude Code only.
 - **Follow somebody:** pick a person and the view goes with them while they walk, and stays when they sit down. Turn and zoom as you like. Moving the view sideways, walking with the keys, **Whole office** or closing the card lets go.
 - **Model and effort:** change either one on the card of a chat in Paseo, without opening the chat. The lists come from Paseo, and only that chat changes. A turn that is running may finish on the old one. For a large chat the card says first that its next message may read the chat again.
@@ -52,6 +53,7 @@ Claude follows [SETUP.md](SETUP.md) and asks you before it installs an app or tu
 - **Settings:** the gear at the top turns features on and off, and shows what the office found on your computer.
 - **Ask it to fix:** for failing checks or merge conflicts, one click asks the idle Claude chat in Paseo that opened the pull request.
 - **Warnings:** two agents editing the same file, also in two worktrees of one repository, a step that has hung, what looks like a write on a production database. They are hints, not a safety net: no warning does not mean nothing happened.
+- **Recap:** one page for "what are we doing now?": each chat with its state and step, what you asked, what got done in the last 10 minutes and how each helper is doing, those who need you first. It is read from the logs, uses no tokens, and **Copy** gives it as bullet points.
 - **Today:** what was merged, what is open and what is waiting, ready to copy.
 
 It shows **your own** agents, read from the Claude Code and Codex sessions on your computer. It opens on everyone, or on the chat and view you chose last.
@@ -94,6 +96,7 @@ Plugins are trusted code: they run with your user's access. Read the code first 
 | P | Pull requests |
 | T | Team list; in the list view, to the list |
 | V | List view and back |
+| R | Recap of the last 10 minutes |
 | J / K | List view: next and previous row |
 | Enter | List view: open the chat, or the card when there is no chat |
 | Space | List view: open or close the card |
@@ -127,7 +130,8 @@ The switches and the rest live in `~/.config/agent-office/settings.json`. You ca
 - `explain`: ask every new Claude or Codex chat you start in Paseo to explain things short and visual: the answer first, then small steps, tables and arrow lines, which **Read** draws as boxes. Off unless you turn it on.
 - `codexReview`: after Claude's own review, let Codex review medium and large tasks, at most twice. Needs `workflow` and a signed-in Codex. **It sends your code to OpenAI.** Off unless you turn it on.
 - `codexModel`: the model Codex reviews with. Empty means Codex's own default.
-- `notify`: a notification when an agent is stuck or stops with a failed check, or a chat outside Paseo asks you something. It contains no chat text. On unless you turn it off, here, in the settings or with the **Alerts** switch at the top.
+- `tokenAlert`: warn when one chat and its helpers use this many millions of tokens within 30 minutes. 30 unless you change it; `0` turns it off. A value that isn't a number of 0 or more turns it off too.
+- `notify`: a notification when an agent is stuck, stops with a failed check or uses tokens fast, or a chat outside Paseo asks you something. It contains no chat text. On unless you turn it off, here, in the settings or with the **Alerts** switch at the top.
 - `replies`: type a reply to a chat's question from the office. On unless you turn it off.
 - `decide`: allow once or deny a waiting shell command from the office. Off unless you turn it on.
 - `checks`: your own scripts that count as a check, for example `["scripts/verify.sh"]`.

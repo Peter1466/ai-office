@@ -19,6 +19,7 @@ import { takeTrees, takeCommand } from './worktrees.js'
 import { takeDecision } from './decide.js'
 import { takeTuning, takeTuned } from './tuning.js'
 import { takeRead, drawReader, openAnswer, offerLast } from './reader.js'
+import { drawRecap, takeRecap } from './recap.js'
 
 const cat = new Cat(); scene.add(cat.g)
 
@@ -51,7 +52,7 @@ function renderPage(d) {
   const head = writeHeader(d)
   drawUpdate(d.update); drawNotRead(d); drawShows(); drawPanel(); drawList()
   if (office.openId) detail()
-  drawReader(); offerLast()
+  drawReader(); offerLast(); drawRecap()
   return head
 }
 
@@ -157,6 +158,7 @@ function checkStale() {
   if (isStale === office.isStale) return
   office.isStale = isStale; document.body.classList.toggle('stale', isStale)
   if (!office.data) return
+  drawRecap()
   drawShows(); drawPanel(); drawAlerts(); drawList(); if (office.openId) detail()
 }
 setInterval(checkStale, 1000)
@@ -198,6 +200,7 @@ addEventListener('message', e => {
     if (!office.isDemo) render(e.data); else if (e.data.sessions.length) setDemo(false)
   } else if (e.data?.report) { if (!office.isDemo) takeReport(e.data.report) }
   else if (typeof e.data?.setup === 'object') { if (!office.isDemo) takeSetup(e.data.setup) }
+  else if (typeof e.data?.recap === 'object') { if (!office.isDemo) takeRecap(e.data.recap) }
   else if (typeof e.data?.worktrees === 'object') { if (!office.isDemo) { takeTrees(e.data.worktrees); drawPanel() } }
   else if (e.data?.openAnswer) { if (!office.isDemo && office.data) openAnswer(e.data.openAnswer) }
   else if (e.data?.read) { if (!office.isDemo) takeRead(e.data.read) }

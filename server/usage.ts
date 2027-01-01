@@ -29,6 +29,17 @@ export function sumUse(lead, mates, isAtLeast) {
   return tokens ? { tokens, byHelpers, helpers: others.filter(Boolean).length, isAtLeast: isAtLeast || isUncounted } : null
 }
 
+// What each log of a chat used after "since", lead first; a copied message counts once, as above
+export function sumRecent(team, since) {
+  const seen = new Set(), oldest = Math.floor(since / 60_000)
+  return team.map(tally => {
+    let used = 0
+    for (const [minute, n] of tally.spend) if (minute > oldest) used += n
+    for (const [id, counts] of tally.calls) if (seen.has(id)) { if (tally.calledAt.get(id) > oldest) used -= sum(counts) } else seen.add(id)
+    return used
+  })
+}
+
 export function readCold({ context, reply }, now) {
   const isCold = reply.cacheTime > 0 && now - reply.at > reply.cacheTime && context.used > LARGE_CHAT
   return isCold ? { since: reply.at, tokens: context.used } : null

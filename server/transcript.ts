@@ -58,6 +58,7 @@ const findLong = row => row.type === 'assistant' && Array.isArray(row.message?.c
 // "yes" or "go on" says little, so the last longer request is kept beside it
 const SHORT_ASK = 25
 const isEnough = asks => asks.at(-1)?.text.length >= SHORT_ASK
+const SPOKEN_KEPT = 8
 const keepAsks = asks => isEnough(asks) ? asks.slice(-1) : [asks.findLast(a => a.text.length >= SHORT_ASK), asks.at(-1)].filter(Boolean)
 const askOf = row => row.type === 'user' && (isUserRow(row) || isCommandRow(row)) ? readAsk(row.message.content) : row.type === 'attachment' && row.attachment?.type === 'queued_command' && isUserQueued(row.attachment) ? readAsk(row.attachment.prompt) : ''
 
@@ -74,6 +75,8 @@ export class Transcript {
     this.cwd = ''
     // said is the latest text of this turn; ask is a question from an earlier turn that nobody answered
     this.said = null; this.ask = null; this.isEnded = false; this.lastAt = 0
+    // The newest messages of its own, of any turn, for a recap
+    this.spoken = []
     // The last finished answer, which only the person's next message ends
     this.final = null
     // The last one worth opening in the reader, also from the middle of the work; it stays until a newer long one
@@ -249,6 +252,7 @@ export class Transcript {
           this.note({ kind: 'say', text: clip(mask(plainWords(b.text)), 400), at })
           if (!isOwn) continue
           this.steps.announce(b.text, at)
+          this.spoken = [...this.spoken, { text: b.text.slice(0, 1000), at }].slice(-SPOKEN_KEPT)
           this.said = { text: b.text, at }; this.isEnded = row.message.stop_reason === 'end_turn'
           if (this.isEnded) this.final = this.said
           if (b === findLong(row)) this.long = this.said

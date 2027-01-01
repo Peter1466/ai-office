@@ -4,6 +4,11 @@ To update: `paseo plugin update ai-office`
 
 **From 0.1.0:** run `paseo plugin update agent-office`. Your copy keeps the id `agent-office`, shows the new name, and keeps your settings. Only if you want the new id too: `paseo plugin remove agent-office`, then `paseo plugin install git:Peter1466/ai-office`.
 
+## 1.14.0
+
+- **Recap button:** one page answers "what are we doing now?". For each chat: its state and step, what you asked, what it said and got done in the last 10 minutes, and how each helper is doing. Those who need you come first. Press **Recap** at the top or the R key, and **Copy** takes it along as bullet points. It is read from the logs on your computer and uses no tokens.
+- **Tokens used fast:** when one chat and its helpers use more than 30 million tokens within 30 minutes, you get one alert and a line under Warnings. Change the number with `tokenAlert` in the settings file; 0 turns it off. In the first half hour after the update it can count too low.
+
 ## 1.13.0
 
 - **Where your tokens went:** Today now starts with the chats that used the most tokens in the last 5 hours, and how much of that their helpers used. Counted from your logs when you open the tab; your limit may count differently. For Claude Code and Codex.

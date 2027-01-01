@@ -7,6 +7,8 @@ import { settings, writeChoice } from './settings.ts'
 const EVERY = 30_000
 // Something gone this long is forgotten, and would be news if it came back
 const FORGOTTEN = 60 * 60_000
+// A burst of tokens that went is over sooner, and the next one is an alert of its own
+const BURST_FORGOTTEN = 10 * 60_000
 const NEEDS = { question: 'has a question', plan: 'is waiting for plan approval', permission: 'needs a permission', reply: 'is waiting for your reply', background: 'has a background job waiting for you', stopped: 'stopped before it was done' }
 const WARNINGS = { stuck: 'An agent has been on one step for a long time', failing: 'An agent stopped with a failed check' }
 // Where a tap leads when there is no chat to open
@@ -36,10 +38,13 @@ export function choose({ name, isOn }, notifications) {
 function listNews({ needs, warnings, people }) {
   const news = needs.filter(n => !n.agentId && !n.isOld).map(n => ({ key: n.id, body: `A ${n.tool === 'codex' ? 'Codex' : 'Claude'} chat ${NEEDS[n.kind]}`, open: OFFICE }))
   for (const w of warnings) {
-    if (!WARNINGS[w.kind]) continue
+    if (!WARNINGS[w.kind] && w.kind !== 'tokens') continue
     const agentId = people.find(p => p.id === w.people[0])?.agentId
+    const open = agentId ? { type: 'agent', agentId } : OFFICE
+    // Keyed by the chat alone: one burst is one alert, and it is news again once forgotten
+    if (w.kind === 'tokens') news.push({ key: w.id, body: `A chat used ${w.used} tokens in the last 30 minutes`, open })
     // A later stuck step or a later failed check is news again
-    news.push({ key: `${w.id}:${w.kind === 'stuck' ? w.at : w.checkedAt}`, body: WARNINGS[w.kind], open: agentId ? { type: 'agent', agentId } : OFFICE })
+    else news.push({ key: `${w.id}:${w.kind === 'stuck' ? w.at : w.checkedAt}`, body: WARNINGS[w.kind], open })
   }
   return news
 }
@@ -62,7 +67,7 @@ export async function notifyPass(notifications) {
         known.set(key, now)
       }
     } finally {
-      for (const [key, at] of known) if (now - at > FORGOTTEN) known.delete(key)
+      for (const [key, at] of known) if (now - at > (key.startsWith('tokens:') ? BURST_FORGOTTEN : FORGOTTEN)) known.delete(key)
       saveKept('notified', known)
       isPrimed ||= !isScanning
     }
