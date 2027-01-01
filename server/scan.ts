@@ -2,13 +2,13 @@
 // Reads whole transcripts in the background: pull requests opened, tokens, busy time and recent writes.
 import fs from 'node:fs'
 import path from 'node:path'
-import { createReader, isCodexLog, listTeamLogs } from './codex.ts'
+import { CODEX, createReader, isCodexLog, listTeamLogs } from './codex.ts'
 import { databaseOf } from './describe.ts'
 import { CACHE } from './paths.ts'
 import { settle, startScript, takeEdit, takeShellEdits } from './proof.ts'
 import { fingerprintShow } from './settings.ts'
 import { resultText } from './text.ts'
-import { isHelperCall, readCacheTime, sumUse } from './usage.ts'
+import { isHelperCall, readCacheTime, splitUse, sumUse } from './usage.ts'
 
 export const RECENT = 30 * 60_000
 // Rows of one message are written together, so only the latest ids need remembering
@@ -36,7 +36,7 @@ function takeUsage(tally, message, at) {
   const held = (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0)
   if (held) { tally.context.used = held; tally.reply = { at, cacheTime: readCacheTime(u, tally.reply.cacheTime) } }
   const was = tally.ids.get(message.id) || [0, 0, 0]
-  const is = [(u.input_tokens || 0) + (u.cache_creation_input_tokens || 0), u.cache_read_input_tokens || 0, u.output_tokens || 0].map((n, i) => Math.max(n, was[i]))
+  const is = splitUse(u).map((n, i) => Math.max(n, was[i]))
   tally.tokens.input += is[0] - was[0]; tally.tokens.cached += is[1] - was[1]; tally.tokens.output += is[2] - was[2]
   tally.ids.set(message.id, is)
   if (tally.calls.has(message.id) || message.content.some(b => b.type === 'tool_use' && isHelperCall(b.name))) tally.calls.set(message.id, is)
@@ -136,7 +136,7 @@ function listTeamFolders(file) {
 }
 // Indexed in "set" itself, so no writer can miss it: a team is listed every second, and the logs of long closed chats stay
 class Tallies extends Map {
-  // A deleted log stays indexed and is skipped as it has no tally; "places" is the order of the map itself
+  // "places" is the order of the map itself
   folders = new Map(); places = new Map(); next = 0
   set(file, tally) {
     if (!this.has(file)) {
@@ -145,6 +145,15 @@ class Tallies extends Map {
     }
     return super.set(file, tally)
   }
+  delete(file) {
+    if (this.places.delete(file)) for (const folder of listTeamFolders(file)) {
+      const files = this.folders.get(folder)
+      files.delete(file)
+      if (!files.size) this.folders.delete(folder)
+    }
+    return super.delete(file)
+  }
+  clear() { this.folders.clear(); this.places.clear(); super.clear() }
 }
 
 // What was learned is kept on disk, so the board is full again straight after a reload
@@ -259,11 +268,40 @@ export function carryShownChats(before) {
   for (const { chat } of opened.values()) if (chat?.isShown && chat.show === before) { chat.show = show; save() }
 }
 
+// Claude names a log after its chat, Codex ends the name with it
+const isLogOf = (file, id) => { const name = path.basename(file, '.jsonl'); return name === id || (isCodexLog(file) && name.endsWith('-' + id)) }
+const openIds = new Set()
+// Its own log, one under its "subagents" folder, or one that named it as lead
+function isCountedForOpenChat(file, tally) {
+  const logs = [file, ...listTeamFolders(file).map(folder => path.dirname(folder) + '.jsonl')]
+  return openIds.has(tally.lead) || [...openIds].some(id => logs.some(log => isLogOf(log, id)))
+}
+// A failed look never counts as "not there"
+const isMissing = async file => { try { await fs.promises.stat(file); return false } catch (error) { return error.code === 'ENOENT' } }
+// Codex moves the log of an archived chat, and a lead resumed later still counts it
+const isGone = async (file, tally) => await isMissing(file) && (!tally.lead || !isCodexLog(file) || await isMissing(path.join(CODEX, 'archived_sessions', path.basename(file))))
+// One stat at a time, so thousands of logs never hold up a reading
+async function forgetGone() {
+  for (const [file, tally] of [...tallies]) {
+    if (isCountedForOpenChat(file, tally) || !await isGone(file, tally)) continue
+    // Its chat may have been opened, or the log counted anew, while the disk was asked
+    if (isCountedForOpenChat(file, tally) || tallies.get(file) !== tally) continue
+    tallies.delete(file)
+    save()
+  }
+}
+
 // A pull request outlives its chat on the list for this long
 const CHAT_GONE_KEPT = 14 * 24 * 60 * 60_000
 // Whether each open chat is shown, kept for when it is closed. Told again now and then, so its last day is known
 const SEEN_EVERY = 60 * 60_000
-export function rememberChats(chats, now) {
+// Looking for deleted logs costs a stat for each counted one
+const LOOK_EVERY = 60 * 60_000
+let lookedAt = 0
+// "isSure" is false while an open chat could be missing from the list
+export function rememberChats(chats, now, isSure = false) {
+  if (isSure) openIds.clear()
+  for (const { id } of chats) openIds.add(id)
   const show = fingerprintShow()
   for (const { id, isShown } of chats) {
     const state = opened.get(id), was = state?.chat
@@ -278,4 +316,5 @@ export function rememberChats(chats, now) {
     if (chat.seenAt > now) chat.seenAt = now
     if (now - chat.seenAt > CHAT_GONE_KEPT) { opened.delete(id); save() }
   }
+  if (isSure && Math.abs(now - lookedAt) >= LOOK_EVERY) { lookedAt = now; return forgetGone() }
 }

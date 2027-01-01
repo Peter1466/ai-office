@@ -1,7 +1,7 @@
 // What a chat has used, holds and would read again, in the words of the card and the list
 import { count, sayCount, waited } from './state.js'
 
-const sayShare = (part, whole) => { const share = Math.round(100 * part / whole); return share < 1 ? 'under 1%' : Math.min(99, share) + '%' }
+export const sayShare = (part, whole) => { const share = Math.round(100 * part / whole); return share < 1 ? 'under 1%' : Math.min(99, share) + '%' }
 const sayUsed = u => u ? `${u.isAtLeast ? 'At least ' : ''}${count(u.tokens)} tokens used${u.helpers ? `, ${sayShare(u.byHelpers, u.tokens)} by ${sayCount(u.helpers, 'helper')}` : ''}` : ''
 const sayCompacted = times => times ? `, compacted ${times === 1 ? 'once' : `${times} times`}` : ''
 

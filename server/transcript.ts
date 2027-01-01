@@ -15,6 +15,8 @@ const MINUTE = 60_000
 // Bash is stopped or moved to the background after 10 minutes at most, so 15 is never an honest run
 const SHELL_LIMIT = 15 * MINUTE
 const TOOL_LIMIT = 10 * MINUTE
+// A retry with nothing after it for this long may be a dead chat, which the stuck and stopped rules tell
+const RETRY_HOLDS = 15 * MINUTE
 // These take as long as the work or the person they wait for
 const OPEN_ENDED = new Set(['Agent', 'Task', 'TaskOutput', 'Monitor', 'AskUserQuestion', 'ExitPlanMode', 'Workflow'])
 // Rows Claude keeps beside the chat; a new one can start with dozens, so they say nothing about the format
@@ -89,6 +91,8 @@ export class Transcript {
     this.isBusy = false; this.isDone = false; this.rowAt = 0
     // Somebody stopped it, and nothing was asked of it since
     this.wasInterrupted = false
+    // The API did not answer the latest requests: since the first retry, until anything else is logged
+    this.retry = null
     this.strangeRows = 0
     this.translate = isCodexLog(this.file) ? createReader() : null
   }
@@ -208,8 +212,16 @@ export class Transcript {
   // What a turn that is over came to, in words or without any
   get outcome() { return this.final || (this.workedAt && !this.stopped ? this.said || { text: '', at: this.workedAt } : null) }
   question(isTurnOver) { return isTurnOver && this.said && findQuestion(this.said.text) ? this.said : this.ask }
+  readRetry(now) {
+    if (!this.retry || now - this.retry.seenAt > RETRY_HOLDS) return null
+    const { seenAt, ...shown } = this.retry
+    return shown
+  }
   take(row) {
     const at = Date.parse(row.timestamp) || Date.now(), asked = askOf(row)
+    if (row.type === 'user' || row.type === 'assistant' || row.subtype === 'turn_duration') this.retry = null
+    // Only numbers and the flag are kept: the error itself may hold a request id or a URL
+    if (row.type === 'system' && row.subtype === 'api_error') return this.retry = { at: this.retry?.at ?? at, seenAt: at, attempt: Number(row.retryAttempt) || 0, max: Number(row.maxRetries) || 0, isOffline: row.error?.isNetworkDown === true }
     if (asked) this.asks = keepAsks([...this.asks, { text: asked, at }])
     if (row.cwd && typeof row.cwd === 'string') this.cwd = row.cwd
     // Shown as what is happening, but not a step of its own: the commands inside are counted

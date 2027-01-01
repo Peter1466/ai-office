@@ -100,7 +100,7 @@ function OfficeView({ theme, navigation, agentId = "" }: Pick<PluginScreenProps,
   };
   const sendSummary = () => {
     readSummary({ session: data?.selected ?? session }).then(
-      ({ text }) => frame.current?.postMessage({ report: { text } }),
+      ({ text, spent }) => frame.current?.postMessage({ report: { text, spent } }),
       (failure: Error) => frame.current?.postMessage({ report: { error: failure.message } }),
     );
   };

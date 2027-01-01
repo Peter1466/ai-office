@@ -500,7 +500,7 @@ export function describeTool(name, input = {}) {
     case 'ExitPlanMode': return { ...at('ask', 'Waiting for plan approval'), asks: true }
     case 'WebSearch': return at('web', `Searching the web: ${input.query || ''}`)
     case 'WebFetch': return at('web', `Reading ${input.url || 'a web page'}`)
-    case 'Skill': return at('read', `Following the ${input.skill || ''} playbook`)
+    case 'Skill': return at('read', `Using the ${input.skill || ''} skill`)
     case 'ToolSearch': return at('read', 'Looking for the right tool')
   }
   const mcp = /^mcp__(.+?)__(.+)$/.exec(name)

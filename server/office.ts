@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto'
 import { dismissedAt, hasAskedCheck, hasAskedCodex, hasAskedFix, isDismissed } from './answer.ts'
 import { CLAUDE, areSessionsUnsure, listCrew, liveSessions as claudeSessions, readJson, sessionFile } from './claude.ts'
 import { readCheckout } from './checkout.ts'
-import { areHoldersUnknown, liveSessions as codexSessions, readStrays } from './codex.ts'
+import { areHoldersUnknown, areHoldersUnread, liveSessions as codexSessions, readStrays } from './codex.ts'
 import { blockerOf, hasBusyMate, isFromBefore, isHeld, needsOf, stopOf, warningsOf, OLD_AFTER } from './attention.ts'
 import { canDecide } from './decide.ts'
 import { layOut } from './explain.ts'
@@ -22,7 +22,7 @@ import { view } from './keep.ts'
 import { PASEO } from './paths.ts'
 import { placeOf } from './place.ts'
 import { findNewestRun, listMates, opened, openedBy, rememberChats, tallies } from './scan.ts'
-import { fingerprintShow, isShownName, isStandingTeam, listChoices, nicknameOf } from './settings.ts'
+import { areSettingsUnread, fingerprintShow, isShownName, isStandingTeam, listChoices, nicknameOf } from './settings.ts'
 import { listShows } from './shows.ts'
 import { writeSummary } from './summary.ts'
 import { newVersion } from './update.ts'
@@ -59,6 +59,10 @@ const JOBS = {
   'code-simplifier': 'Simplifier', fork: 'Lead Copy', 'general-purpose': 'Helper', claude: 'Helper', agent: 'Helper',
 }
 const jobOf = type => JOBS[type] || type.split(/[-_]/).map(w => w && w[0].toUpperCase() + w.slice(1)).join(' ')
+// A label that is only a secret, or next to nothing, says less than "Helper"
+const isTelling = label => label.replace(/•••/g, '').trim().length >= 3
+// Cut at a word, so a name never ends in half of one
+const cutLabel = (label, space = label.lastIndexOf(' ', 23)) => label.length > 24 ? `${label.slice(0, space > 2 ? space : 23)}…` : label
 // "claude-opus-5-6" reads "Opus 5.6"; the family alone reads "Opus"; "gpt-6-astra" reads "GPT-6 Astra".
 function modelName(id = '', isShort = false) {
   if (id.startsWith('gpt-')) {
@@ -212,6 +216,10 @@ function teamOf(s, file, isWaiting) {
   crew.filter(c => !isStandingMember(c)).forEach(({ jsonl, meta, stat }) => {
     const type = typeOf(meta), job = jobOf(type), nth = (hired.get(job) || 0) + 1
     hired.set(job, nth)
+    // A plain helper is named by its task; one task twice is numbered like one job twice
+    const said = job === 'Helper' ? clip(mask(meta.description || ''), Infinity) : '', label = isTelling(said) ? cutLabel(said) : ''
+    const count = label ? (hired.get(`· ${label}`) || 0) + 1 : nth
+    if (label) hired.set(`· ${label}`, count)
     const quiet = Date.now() - stat.mtimeMs
     const isFromEarlierRun = stat.mtimeMs < s.startedAt
     if (isFromEarlierRun || (meta.finished && quiet > STAYS_AFTER_DONE) || isStopped({ meta, stat, jsonl })) return
@@ -219,7 +227,7 @@ function teamOf(s, file, isWaiting) {
     if (!meta.finished && isQuietTooLong(quiet, !!now)) return
     here.push(person(t, {
       id: base(jsonl).slice(0, -6), session: s.sessionId, lead: false,
-      name: [modelName(t.model || meta.model, true), job, nth > 1 && nth].filter(Boolean).join(' '),
+      name: [modelName(t.model || meta.model, true), label && modelName(t.model || meta.model) && '·', label || job, count > 1 && count].filter(Boolean).join(' '),
       role: mask(meta.name && meta.name !== type ? `${type} · ${meta.name}` : type), task: mask(meta.description || 'No task description'),
       status: meta.finished ? 'done' : now?.asks ? 'waiting' : now ? 'working' : 'thinking', ...markFailed(t, stat),
       hire: describeHelper(meta, s.tool, modelName(t.model || meta.model)),
@@ -253,7 +261,7 @@ function listReady(p, { record, name, people, startedAt, hiddenUntil, now }) {
 }
 
 // Paseo keeps one record per agent; the newest one that resumed a session speaks for it
-function paseoRecords() {
+export function paseoRecords() {
   const root = path.join(PASEO, 'agents'), bySession = new Map(), archived = new Map()
   let folders = []
   try { folders = fs.readdirSync(root) } catch { return bySession }
@@ -375,6 +383,15 @@ export function listOpenChats() {
   return { records, live, agents: listOthers(readRoster(Date.now()).listed?.agents || [], live) }
 }
 
+// A file being rewritten or one slow lsof is over sooner
+const UNREAD_AFTER = 10_000
+const unreadSince = new Map()
+function listUnread(now): ("claude" | "codex" | "settings")[] {
+  const failing = Object.entries({ claude: areSessionsUnsure(), codex: areHoldersUnread(), settings: areSettingsUnread() })
+  for (const [what, isFailing] of failing) if (!isFailing) unreadSince.delete(what); else if (!unreadSince.has(what)) unreadSince.set(what, now)
+  return failing.map(([what]) => what).filter(what => now - unreadSince.get(what) >= UNREAD_AFTER)
+}
+
 // The reading, and whether the first pass over the logs or GitHub is still under way
 function readOffice(asked, isCounting = false, agentId = '') {
   const records = paseoRecords(), live = liveSessions(records), sessions = live.filter(isShown), now = Date.now()
@@ -447,6 +464,7 @@ function readOffice(asked, isCounting = false, agentId = '') {
         p.isUnreadable = p.t.isUnreadable || /^(missing|failed)$/.test(p.doubt || '')
         p.doubt ||= p.isUnreadable ? 'format' : ''
         p.stopped = stopOf(p)
+        p.retry = p.t.readRetry(now)
         p.answer = offerAnswer(p)
         p.recall = isCounting ? null : recallOf(p)
         p.place = place
@@ -519,7 +537,7 @@ function readOffice(asked, isCounting = false, agentId = '') {
   // Last, when every need of this reading is known
   const ready = rooms.flatMap(({ lead, ...room }) => listReady(lead, { ...room, hiddenUntil: hidden.get(lead.id) || 0, now })).sort((a, b) => b.at - a.at)
   // Hidden ones too, and on every count: the last name a chat had says whether its pull requests are shown
-  rememberChats(live.map(s => ({ id: s.sessionId, isShown: isShown(s) })), now)
+  rememberChats(live.map(s => ({ id: s.sessionId, isShown: isShown(s) })), now, !areSessionsUnsure() && !areHoldersUnknown())
   // A count is asked all day long, so it never reaches GitHub
   const { prs, isReading, unread } = isCounting ? { prs: [], isReading: false, unread: 0 } : pullRequests(chosen, records, live, want === 'all')
   const warnings = isCounting ? [] : warningsOf(everyone, fileOf, now)
@@ -530,7 +548,7 @@ function readOffice(asked, isCounting = false, agentId = '') {
   const listed = others.filter(o => o.isListed)
   const isOwn = n => n.person === want || n.person.startsWith(want + ':')
   const state = {
-    now, selected: want, isList: !!view.get('isList'), isFolded: !!view.get('isFolded'), left: home.length, home, ready,
+    now, selected: want, unread: listUnread(now), isList: !!view.get('isList'), isFolded: !!view.get('isFolded'), left: home.length, home, ready,
     answers: everyone.filter(p => p.answer).map(p => ({ person: p.id, name: p.task, agentId: p.agentId, answer: p.answer })).sort((a, b) => b.answer.at - a.answer.at),
     // Alive but left out by the "show" setting, which must not read as ended
     isHidden: want === 'all' ? !sessions.length && !listed.length && live.length + others.length > 0

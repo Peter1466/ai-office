@@ -32,7 +32,7 @@ button,select{font:inherit;color:inherit}
 #chips{display:flex;flex-wrap:wrap;gap:4px 12px;margin:6px 0 0}
 .chip{display:inline-flex;align-items:center;gap:5px;color:var(--s);font-weight:600;font-size:12px}
 #counts{margin:4px 0 0;color:var(--muted);font-size:12px}#counts:empty{display:none}#blind{margin:6px 0 0;padding:5px 9px;border-radius:9px;background:#ece5d6;font-size:12px}#note{margin:4px 0 0;font-size:12px;font-weight:700}#note:empty,.top .doing:empty,.away #screen,.halted #screen,.recalled #screen{display:none}
-#stale{margin:6px 0 0;padding:5px 9px;border-radius:9px;background:#f6e3b4;font-size:12px}#stale b{font-weight:700}
+#stale,#notread{margin:6px 0 0;padding:5px 9px;border-radius:9px;background:#f6e3b4;font-size:12px}#stale b{font-weight:700}
 /* Greyed by colour and ground, not faded, so the words stay as readable */
 .stale #chips,.stale #items .item,.stale #list button,.stale #groups,.stale #card{filter:grayscale(1)}.stale #items .item,.stale #list button,.stale #groups button,.stale #card{background:#ece9e2}
 .row{display:flex;gap:6px;margin-top:10px;align-items:center;flex-wrap:wrap}
@@ -94,6 +94,7 @@ button.item{cursor:pointer}button.item:hover{background:#f7f0e0}button.item:focu
 .setup-line{display:block;width:calc(100% - 28px);height:20px;margin:10px 14px 0;padding:0;border:0;background:none;font:inherit;font-size:12px;font-weight:700;line-height:20px;text-align:start;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}button.setup-line{color:#2c5f9e;text-decoration:underline;cursor:pointer}.bar h2{margin:0 auto 0 0;font-size:14px;align-self:center}.item.setup .what{margin-top:3px}.choice{display:flex;align-items:center;gap:12px}.choice .words{flex:1;min-width:0}.choice b{display:block;unicode-bidi:plaintext}.choice .ctx,.choice .state{display:block;-webkit-line-clamp:none}.choice .alerts{flex:none;border:0;background:none;padding:6px 0;cursor:pointer}
 .meta .ok,.meta .problem,.meta .off,.meta .unknown{background:#187a48}.meta .problem{background:#b3341f}.meta .off{background:#64716f}.meta .unknown{background:#8f5b00}
 #items pre{margin:0;padding:10px 14px 14px;font:inherit;white-space:pre-wrap;overflow-wrap:anywhere}
+#items .sum{margin:0;padding:6px 14px 0;font-size:12px;color:var(--muted);overflow-wrap:anywhere}
 #list button small{display:block;color:var(--p);font-weight:600}
 #list button{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);background:none;padding:10px 14px;cursor:pointer;overflow-wrap:anywhere}
 #list button:last-child{border:0!important}#list button{box-shadow:inset 3px 0 var(--s)}#list h4{margin:0;padding:7px 14px;background:#f4ecdb;border-bottom:1px solid var(--line);font-size:12px;color:var(--muted)}#list button:hover:enabled{background:#f7f0e0}#list button:disabled{cursor:default;color:inherit}[data-state=chat]{--p:#2c5f9e}#list b{font-size:14px;margin-right:6px}#list em{font-style:normal;color:var(--s);font-weight:600}#list span{color:var(--muted);display:block}#list i{display:block;font-style:normal;font-size:12px;color:var(--muted);unicode-bidi:plaintext}
@@ -168,7 +169,7 @@ button.item{cursor:pointer}button.item:hover{background:#f7f0e0}button.item:focu
 #reader table{border-collapse:collapse;min-width:100%;font-size:13.5px;line-height:1.45}#reader :is(th,td){padding:7px 12px;text-align:left;vertical-align:top;min-width:84px;max-width:260px;overflow-wrap:break-word;unicode-bidi:plaintext}#reader th{font-size:12.5px;color:var(--muted);border-bottom:1px solid var(--line)}#reader table:dir(rtl) :is(th,td){text-align:right}#reader tr+tr td{border-top:1px solid #f1e9d8}
 #reader .says{color:var(--muted)}#reader .cut{display:block;margin-top:18px;font-size:13.5px;font-weight:700}
 #last{display:block;width:100%;margin-top:9px;padding:6px 12px;border:1px solid #2456a6;border-radius:99px;background:#fff;color:#2456a6;font-weight:700;font-size:12px;text-align:left;cursor:pointer;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}#last:hover{background:#eaf0fa}#last[hidden]{display:none}
-#reader .moved button{border:0;background:none;padding:0;font:inherit;color:#2456a6;text-decoration:underline;cursor:pointer}
+#reader .moved button,#notread button{border:0;background:none;padding:0;font:inherit;color:#2456a6;text-decoration:underline;cursor:pointer}
 #reader .moved{margin:0;padding:8px 28px;border-top:1px solid var(--line);background:#f6e3b4;font-size:12.5px;font-weight:600}
 .peruse{border:1px solid #2c5f9e;border-radius:99px;background:#fff;color:#2c5f9e;padding:3px 14px;cursor:pointer;font-weight:700;font-size:12px}.peruse:hover:enabled{background:#2c5f9e;color:#fff}.peruse:disabled{border-color:var(--line);color:var(--muted);cursor:default}.top .peruse{display:block;margin-top:8px}
 /* Panels */
@@ -188,9 +189,9 @@ button.item{cursor:pointer}button.item:hover{background:#f7f0e0}button.item:focu
 </style></head><body>
 <canvas id="view" aria-label="3D office. The Team tab has the same information as text."></canvas>
 <section class="panel" id="head"><h1 id="title">AI Office</h1>
-<select id="pick" aria-label="Which session to watch"><option>Opening the office…</option></select>
+<select id="pick" aria-label="Which chat to watch"><option>Opening the office…</option></select>
 <div id="chips"><span class="chip" data-status="working" hidden></span><span class="chip" data-status="thinking" hidden></span><span class="chip" data-status="waiting" hidden></span><span class="chip" data-status="shell" hidden></span><span class="chip" data-status="stopped" hidden></span><span class="chip" data-status="idle" hidden></span><span class="chip" data-status="done" hidden></span></div>
-<p id="counts" role="status"></p><div id="shows" hidden><p><button type="button" class="one"></button><button type="button" class="many"></button><span></span></p></div><p id="showsaid" class="unseen" role="status"></p><p id="blind" role="status" hidden></p><p id="note" role="status"></p><p id="stale" hidden><span></span> <b role="status">What you see may have changed.</b></p>
+<p id="counts" role="status"></p><div id="shows" hidden><p><button type="button" class="one"></button><button type="button" class="many"></button><span></span></p></div><p id="showsaid" class="unseen" role="status"></p><p id="blind" role="status" hidden></p><p id="notread" hidden><span role="status"></span> <button type="button">Check setup</button></p><p id="note" role="status"></p><p id="stale" hidden><span></span> <b role="status">What you see may have changed.</b></p>
 <p id="demo" hidden><b>Demo</b><span role="status"></span><button>Exit demo</button></p>
 <div id="update" hidden><p><span role="status"></span><button class="how" aria-expanded="false">How to update</button><button class="later">Not now</button></p><p class="cmd" hidden><span class="about"></span><span class="run">Run this in a terminal:</span><code></code><button class="take">Copy</button></p></div>
 <div class="row"><button id="fit">Whole office</button><button id="switch" aria-keyshortcuts="v" title="Plain list view (V)">List</button><button id="open-setup" title="Settings and setup check" aria-label="Settings and setup check">&#9881;&#65038;</button><button id="alerts" class="alerts" role="switch" aria-checked="false" aria-describedby="why" hidden>Alerts</button><span id="score"></span></div><p id="why" role="status"></p><button id="last" hidden></button></section>

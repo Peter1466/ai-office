@@ -17,6 +17,10 @@ export default async function checkKeys(check) {
   await press('t'); check('T opens the team', await onTab() === 'team' && await run(`document.querySelectorAll('#list > button').length`) === 12)
   await press('n'); const first = await run(`document.activeElement.dataset.person`); await press('n'); check('N steps through the needs', first === 'p3' && await run(`document.activeElement.dataset.person`) === 'p4')
   await feed(12); await run('__step(5)'); check('a new reading keeps the keyboard focus', await run(`document.activeElement.dataset.person`) === 'p4')
+  const needs = await run(`[...document.querySelectorAll('#items .item[data-person]')].map(e => e.dataset.id)`), seen = await run(`document.activeElement.dataset.id`)
+  const left = office(12); left.needs = left.needs.filter(n => n.id !== seen); await post(left); await run('__step(5)'); await press('n'); const after = await run(`document.activeElement.dataset.id || document.activeElement.tagName`)
+  check('N after an answered row does not skip the next one', after === needs[needs.indexOf(seen) + 1])
+  await feed(12); await run('__step(5)')
   await click('#tabs [data-tab=today]'); check('Today asks for the summary', (await sent()).includes('"summary":true'))
   await post({ report: { text: '<img src=x onerror=alert(1)>' } }); check('summary text is shown as text', await run(`document.querySelector('#items pre').textContent.startsWith('<img') && !document.querySelector('#items img')`))
   const bad = office(12); bad.needs[0].text = '<img src=x>'; bad.prs[0].url = 'javascript:alert(1)'; bad.canOpen = false

@@ -55,6 +55,8 @@ export function settings() {
   return known.values
 }
 
+export const areSettingsUnread = () => settings() === UNREADABLE
+
 // Plain text, any case; an empty entry matches nothing
 export const mentions = (name, text) => !!text && String(name ?? '').toLowerCase().includes(text.toLowerCase())
 export const isShownName = name => { const show = settings().show.filter(Boolean); return !show.length || show.some(t => mentions(name, t)) }

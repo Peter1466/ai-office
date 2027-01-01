@@ -20,23 +20,25 @@ export const KNOWN_LINES = new Set(['session_meta', 'turn_context', 'event_msg',
 export const isCodexLog = file => path.basename(file).startsWith('rollout-')
 
 // Which process holds each lock; the lock itself is never taken, which could block a real chat
-let owners = new Map(), asked = { names: '', at: 0, isBusy: false }, isWithoutLsof = false, hasAnswered = false, isLsofHung = false
+let owners = new Map(), asked = { names: '', at: 0, isBusy: false }, isWithoutLsof = false, hasAnswered = false, misses = 0, hasUnheld = false
 function isNewLock(id) {
   try { return Date.now() - fs.statSync(path.join(LOCKS, id + '.lock')).mtimeMs < ASK_AGAIN } catch { return false }
 }
 function askOwners(ids) {
-  const names = ids.join(), isOrphaned = ids.some(id => !owners.has(id) || !isAlive(owners.get(id)))
+  const names = ids.join()
+  hasUnheld = ids.some(id => !isAlive(owners.get(id)))
   // A new lock can be listed a moment before its process holds it
-  const again = ids.some(id => !owners.has(id) && isNewLock(id)) ? ASK_AGAIN_WHEN_NEW : ASK_AGAIN
-  if (asked.isBusy || (asked.names === names && !(isOrphaned && Date.now() - asked.at > again))) return
+  const again = misses === 1 || ids.some(id => !owners.has(id) && isNewLock(id)) ? ASK_AGAIN_WHEN_NEW : ASK_AGAIN
+  if (asked.isBusy || (asked.names === names && !(hasUnheld && Date.now() - asked.at > again))) return
   asked = { names, at: Date.now(), isBusy: true }
-  run('lsof', ['-F', 'pn', '+d', LOCKS], { timeout: 5000 }, (error, out) => {
+  run('lsof', ['-w', '-F', 'pn', '+d', LOCKS], { timeout: 5000 }, (error, out, words) => {
     asked.isBusy = false
     // lsof exits 1 when nothing is open, which is an answer; without the program there is none
     isWithoutLsof = error?.code === 'ENOENT'
-    // A stopped lsof listed only part of the holders, or none
-    isLsofHung = !!(error?.killed || error?.signal)
-    if (isLsofHung) return
+    // It exits 1 for a failure too, and then only its words tell; a stopped one listed only part of the holders
+    const isMiss = !!error && !isWithoutLsof && (error.code !== 1 || !out && !!words)
+    misses = isMiss ? misses + 1 : 0
+    if (isMiss) return
     hasAnswered = true
     const found = new Map()
     let pid = 0
@@ -66,7 +68,7 @@ function findLog(id) {
 
 // The first line says where the chat runs and what started it, and can be long
 const metas = new Map()
-function readMeta(file) {
+export function readMeta(file) {
   if (metas.has(file)) return metas.get(file)
   const fd = fs.openSync(file, 'r')
   try {
@@ -156,12 +158,16 @@ function listLocks() {
   try { return fs.readdirSync(LOCKS).filter(f => f.endsWith('.lock')).map(f => f.slice(0, -5)).sort() } catch { return [] }
 }
 // Locks are there, and lsof has not said who holds them: not yet, or its last look hung
-export const areHoldersUnknown = () => (!hasAnswered || isLsofHung) && listLocks().length > 0
+export const areHoldersUnknown = () => (!hasAnswered || misses > 0) && listLocks().length > 0
+// A lock whose holder is not known, and lsof that does not say
+export const areHoldersUnread = () => misses > 0 && hasUnheld
+
+export const isLsofMissing = () => isWithoutLsof
 
 // Every open thread that has a log and a live holder
 function openThreads() {
   const ids = listLocks()
-  if (ids.length) askOwners(ids)
+  if (ids.length) askOwners(ids); else hasUnheld = false
   return ids.flatMap(id => {
     try {
       const pid = owners.get(id)

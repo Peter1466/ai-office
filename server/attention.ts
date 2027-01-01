@@ -80,7 +80,7 @@ export function needsOf({ session, record, name, people, now, requests = [], rea
     // With more than one call running there is no telling which of them is being asked about
     if (calls.length === 1) add(first.p, 'permission', first.doing.id, first.doing.at, `Allow this? ${first.doing.text}`, first.doing.peek?.lines?.[0])
     else if (calls.length) add(calls.every(c => c.p === first.p) ? first.p : people[0], 'permission', 'held', since, `Allow one of ${calls.length} steps?`)
-    else add(people[0], 'permission', 'held', since, 'This session is waiting for you')
+    else add(people[0], 'permission', 'held', since, 'This chat is waiting for you')
   }
   const lead = people[0]
   if (lead && !needs.some(n => n.person === lead.id)) {

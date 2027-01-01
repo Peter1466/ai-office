@@ -3,7 +3,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { CLAUDE } from './claude.ts'
+import { areSessionsUnsure, CLAUDE } from './claude.ts'
 import { areHoldersUnknown, CODEX } from './codex.ts'
 import { checkChat, isShown, listChats } from './office.ts'
 import { run } from './run.ts'
@@ -46,12 +46,39 @@ function describeChats(chats) {
   return { unreadable: of('unreadable'), text: `${count(chats.length, 'chat')} open: ${of('read')} read, ${of('unreadable')} unreadable, ${of('unasked')} with nothing asked yet.` }
 }
 
+// Past this many logs the folder is not judged, so Check setup stays quick
+const MOST_LOGS = 5000
+// Claude Code deletes old chats by itself, so say it while they are still there. Only file times are read
+function describeOldestChat() {
+  try {
+    const root = path.join(CLAUDE, 'projects')
+    let logs = 0, oldest = Date.now()
+    const kept = oldest - 30 * 86400000
+    for (const project of fs.readdirSync(root, { withFileTypes: true })) {
+      if (!project.isDirectory()) continue
+      for (const entry of fs.readdirSync(path.join(root, project.name), { withFileTypes: true })) {
+        if (!entry.isFile() || !entry.name.endsWith('.jsonl')) continue
+        if (++logs > MOST_LOGS) return ''
+        // Claude Code's clean-up can take a log between the listing and here
+        const at = fs.statSync(path.join(root, project.name, entry.name), { throwIfNoEntry: false })?.mtimeMs
+        // A log older than that is kept by something else, so it says nothing of the rest
+        if (at >= kept) oldest = Math.min(oldest, at)
+      }
+    }
+    const days = Math.floor((Date.now() - oldest) / 86400000)
+    return days < 23 ? '' : `One of your chats was last used ${days} days ago. Claude Code deletes a chat 30 days after its last use, unless cleanupPeriodDays in its settings says otherwise.`
+  } catch { return '' }
+}
+
 function checkClaude() {
   const folder = showFolder(CLAUDE, 'CLAUDE_CONFIG_DIR'), chats = listChats().filter(s => s.tool !== 'codex')
-  if (!chats.length) return makeRow('claude', 'Claude Code', 'off', `${fs.existsSync(CLAUDE) ? 'No chats open' : 'Nothing found'} in ${folder}.`, 'If your Claude Code folder is elsewhere, set CLAUDE_CONFIG_DIR for Paseo.')
+  // Asked after the chats were listed, which is what reads the list
+  const age = describeOldestChat(), isUnsure = areSessionsUnsure()
+  if (!chats.length && !isUnsure) return makeRow('claude', 'Claude Code', 'off', [`${fs.existsSync(CLAUDE) ? 'No chats open' : 'Nothing found'} in ${folder}.`, age].filter(Boolean).join(' '), 'If your Claude Code folder is elsewhere, set CLAUDE_CONFIG_DIR for Paseo.')
   const { unreadable, text } = describeChats(chats), versions = [...new Set(chats.map(s => readVersion(s.version)).filter(Boolean))]
-  const found = [`Reads ${folder}.`, text, versions.length && `Claude Code ${versions.join(', ')}.`].filter(Boolean).join(' ')
-  return makeRow('claude', 'Claude Code', unreadable ? 'problem' : 'ok', found, unreadable ? 'Update AI Office. If it stays, open the chat to see it.' : '')
+  const found = [`Reads ${folder}.`, chats.length > 0 && text, isUnsure && 'Its list of open chats cannot be fully read, so some may be missing.', versions.length && `Claude Code ${versions.join(', ')}.`, age].filter(Boolean).join(' ')
+  const fix = unreadable ? 'Update AI Office. If it stays, open the chat to see it.' : isUnsure ? 'Check again in a moment. If it stays, check the permissions of that folder, or update AI Office.' : ''
+  return makeRow('claude', 'Claude Code', unreadable ? 'problem' : isUnsure ? 'unknown' : 'ok', found, fix)
 }
 
 async function checkCodex(askCodex, limit) {
@@ -68,7 +95,7 @@ async function checkCodex(askCodex, limit) {
   const holder = lsof.is === 'missing' ? 'lsof was not found, so a chat shows only while its log was written in the last 15 minutes.'
     : isUnknown ? 'Which chats are open is not known, as lsof gave no answer.' : ''
   const state = unreadable || lsof.is === 'missing' ? 'problem' : isUnknown ? 'unknown' : 'ok'
-  const fix = unreadable ? 'Update AI Office. If it stays, open the chat to see it.' : lsof.is === 'missing' ? 'Install lsof.' : isUnknown ? 'Check again in a moment.' : ''
+  const fix = unreadable ? 'Update AI Office. If it stays, open the chat to see it.' : lsof.is === 'missing' ? 'Install lsof.' : isUnknown ? 'Check again in a moment. If it stays, run lsof in a terminal to see why.' : ''
   return makeRow('codex', 'Codex', state, [`Reads ${folder}.`, !isUnknown && text, holder, command].filter(Boolean).join(' '), fix)
 }
 

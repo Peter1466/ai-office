@@ -19,6 +19,8 @@ export default async function checkResume(check) {
   const message = ids => ids.map(id => `{"resume":"${id}"}`).join(' ')
   await size(1400, 900); await fresh(stops('ready'))
   check('a stopped chat has Continue, and one alone has no bar', await text(one) === 'Continue' && !await isThere(all))
+  const tells = sel => run(`(b => [b.title, b.getAttribute('aria-description')].every(t => t === 'Sends "Continue where you stopped." to this chat'))(document.querySelector('${sel}'))`)
+  check('Continue says what it sends before it is pressed', await tells(one))
   await run(`const b = document.querySelector('${one}'); b.click(); b.click(); __step(10)`)
   check('two quick clicks send one message', await sent() === message(['s0']) && await isOff(one) && await text(said) === 'Sending…')
   const results = { sent: 'Sent', gone: 'It already went on', asking: 'It waits for your OK. Open the chat', queued: 'A message is already waiting in the chat', refused: 'Open the chat to continue it', failed: 'Could not send. Try again', unsure: 'It may have arrived. Open the chat', again: 'Already asked to continue. Open the chat if nothing happens.', busy: 'It is working again' }
@@ -58,7 +60,7 @@ export default async function checkResume(check) {
   check('the second click sends one message for each, and the bar goes', await sent() === message(['s0', 's1']) && !await isThere(all) && await run(`document.activeElement.dataset.id`) === 's0')
   await fresh(stops('ready', 'early')); await click('#tabs [data-tab=team]'); await click('#list [data-id=p0]')
   const card = '#card .resume button', line = '#card .resume span'
-  check('the card has the same button', await text(card) === 'Continue' && await isThere(card))
+  check('the card has the same button, which says what it sends', await text(card) === 'Continue' && await isThere(card) && await tells(card))
   await run(`document.querySelector('${card}').focus()`); await post(stops('ready', 'early')); await run('__step(5)')
   check('and a new reading keeps the focus on it', await run(`document.activeElement === document.querySelector('${card}')`))
   await run(`const c = document.querySelector('${card}'); c.click(); c.click(); __step(10)`)
